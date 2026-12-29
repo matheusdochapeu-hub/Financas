@@ -181,6 +181,46 @@ test('persistência em texto/localStorage preserva lançamentos, orçamentos e m
   assert.equal(summary.livreCents, -173456);
 });
 
+test('contas fixas recorrem todo mês, ajustam dia 31 em fevereiro e marcam atrasado/pago/a pagar', () => {
+  const ref = new Date(2026, 11, 29); // 2026-12-29
+  const state = C.createEmptyState();
+  state.transactions.push({ id: 'inc1', type: 'income', amountCents: 500000, category: 'salario_matheus', owner: 'matheus', description: 'Salário', date: '2026-12-05' });
+  state.bills = [
+    { id: 'b_aluguel', name: 'Aluguel', amountCents: 180000, dueDay: 10, category: 'casa', owner: 'casal', variableAmount: false, startMonth: '2026-12', active: true },
+    { id: 'b_energia', name: 'Energia', amountCents: 25000, dueDay: 31, category: 'casa', owner: 'casal', variableAmount: true, startMonth: '2026-12', active: true }
+  ];
+
+  // Em Dez/2026 dia 29: Aluguel (dia 10) está atrasado, Energia (dia 31) está a pagar
+  let decBills = C.getMonthBillsStatus(state, 2026, 11, 'todos', ref);
+  assert.equal(decBills[0].status, 'overdue');
+  assert.equal(decBills[1].status, 'pending');
+  let decSummary = C.calcMonthSummary(state, 2026, 11, 'todos', ref);
+  assert.equal(decSummary.aPagarCents, 205000);
+  assert.equal(decSummary.livreCents, 295000);
+
+  // Marca Energia como paga com valor real R$ 300,00 -> vira gasto e sai de "a pagar"
+  state.transactions.push({ id: 'tx_b2', type: 'expense', amountCents: 30000, category: 'casa', owner: 'casal', description: 'Energia', date: '2026-12-29', billId: 'b_energia', billMonth: '2026-12' });
+  state.billPayments['2026-12'] = { b_energia: { txId: 'tx_b2', amountCents: 30000, date: '2026-12-29' } };
+  decBills = C.getMonthBillsStatus(state, 2026, 11, 'todos', ref);
+  assert.equal(decBills[1].status, 'paid');
+  decSummary = C.calcMonthSummary(state, 2026, 11, 'todos', ref);
+  assert.equal(decSummary.saiuCents, 30000);
+  assert.equal(decSummary.aPagarCents, 180000);
+  assert.equal(decSummary.livreCents, 290000);
+
+  // Em Fev/2027 (28 dias): ambas voltam automaticamente e dia 31 ajusta para 28
+  const febBills = C.getMonthBillsStatus(state, 2027, 1, 'todos', ref);
+  assert.equal(febBills.length, 2);
+  assert.equal(febBills[1].effectiveDay, 28);
+  assert.equal(febBills[1].status, 'pending');
+
+  // Backup preserva contas e pagamentos
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.bills.length, 2);
+  assert.equal(reloaded.state.billPayments['2026-12'].b_energia.amountCents, 30000);
+});
+
 test('regras de segurança /blindar e ausência de alert/confirm no código', () => {
   const root = path.resolve(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');

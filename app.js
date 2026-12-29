@@ -15,11 +15,13 @@
     modalType: 'expense',
     modalOwner: 'casal',
     goalOwner: 'casal',
+    billOwner: 'casal',
     moveType: 'deposit',
     storageBlocked: false,
     pendingRestoreState: null,
     pendingCloudState: null,
     confirmDeleteGoalId: null,
+    confirmDeleteBillId: null,
     lastUndo: null,
     undoTimer: null,
     deferredInstallPrompt: null,
@@ -83,17 +85,18 @@
       .join('');
 
     const monthBtns = C.MONTHS.map((m) => {
-      const isActive = m.idx === ui.month;
-      const bg = isActive ? 'var(--bg)' : m.tint;
-      return `<button type="button" class="month-chip${isActive ? ' active' : ''}" data-month="${m.idx}" style="background:${bg}">${m.short}</button>`;
+      const active = m.idx === ui.month ? ' active' : '';
+      return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${m.tint}">${m.short}</button>`;
     }).join('');
 
     document.getElementById('periodContainer').innerHTML = `
-      <div class="planner-top-bar">
-        <span class="planner-top-label">Meses · ${ui.year}</span>
-        <select id="yearSelect" class="year-select" aria-label="Selecionar ano">${yearOpts}</select>
+      <div class="period-bar">
+        <div class="year-row">
+          <span class="page-sub" style="margin:0;font-weight:600;">Período</span>
+          <select id="yearSelect" class="year-select" aria-label="Selecionar ano">${yearOpts}</select>
+        </div>
+        <div class="months-grid" role="group" aria-label="Meses do ano">${monthBtns}</div>
       </div>
-      <div class="months-tabs-edge" role="group" aria-label="Meses do ano">${monthBtns}</div>
     `;
 
     document.getElementById('summaryShell').style.setProperty('--month-tint', C.MONTHS[ui.month].tint);
@@ -318,6 +321,125 @@
     }).join('');
   }
 
+  function renderBillsAndCalendar() {
+    document.getElementById('billsPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
+    const bills = C.getMonthBillsStatus(state, ui.year, ui.month, ui.ownerFilter);
+
+    // Resumo de status
+    let paidTotal = 0;
+    let pendingTotal = 0;
+    let overdueTotal = 0;
+    for (const b of bills) {
+      if (b.status === 'paid') paidTotal += b.effectiveAmountCents;
+      else if (b.status === 'overdue') overdueTotal += b.effectiveAmountCents;
+      else pendingTotal += b.effectiveAmountCents;
+    }
+    document.getElementById('billsSummaryStrip').textContent =
+      `Pago: ${C.formatBRL(paidTotal)} · A pagar: ${C.formatBRL(pendingTotal)} · Atrasado: ${C.formatBRL(overdueTotal)}`;
+
+    // Calendário mensal
+    const firstDayWeekday = new Date(ui.year, ui.month, 1).getDay();
+    const daysInMonth = new Date(ui.year, ui.month + 1, 0).getDate();
+    const todayISO = C.localDateISO(new Date());
+    const monthKey = C.getMonthKey(ui.year, ui.month);
+
+    const byDay = new Map();
+    for (const b of bills) {
+      if (!byDay.has(b.effectiveDay)) byDay.set(b.effectiveDay, []);
+      byDay.get(b.effectiveDay).push(b);
+    }
+
+    const cells = [];
+    for (let i = 0; i < firstDayWeekday; i++) {
+      cells.push('<div class="cal-cell empty"></div>');
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${monthKey}-${String(day).padStart(2, '0')}`;
+      const isToday = iso === todayISO ? ' today' : '';
+      const dayBills = byDay.get(day) || [];
+      const pills = dayBills.map((b) =>
+        `<button type="button" class="cal-pill ${b.status}" data-toggle-bill="${C.escapeHtml(b.id)}" title="${C.escapeHtml(b.name)} · ${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))} (${C.escapeHtml(b.statusLabel)})">${C.escapeHtml(b.name)}</button>`
+      ).join('');
+      cells.push(`<div class="cal-cell${isToday}"><div class="cal-day">${day}</div>${pills}</div>`);
+    }
+    document.getElementById('billsCalendar').innerHTML = cells.join('');
+
+    // Lista detalhada de contas fixas do mês
+    const listBox = document.getElementById('billsList');
+    if (!bills.length) {
+      listBox.innerHTML = '<div class="empty-txt">Nenhuma conta fixa cadastrada. Toque em "Nova conta" para adicionar.</div>';
+    } else {
+      listBox.innerHTML = '<div class="tx-list">' + bills.map((b) => {
+        const cat = C.getCategoryInfo('expense', b.category);
+        const ownerLabel = (C.OWNERS.find((o) => o.id === (b.owner || 'casal')) || C.OWNERS[0]).label;
+        const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
+        const toggleLabel = b.status === 'paid' ? 'Desmarcar' : 'Marcar paga';
+        const confirmHtml = ui.confirmDeleteBillId === b.id ? `
+          <div class="confirm-box" style="width:100%;margin-top:8px;">
+            <div>Remover "${C.escapeHtml(b.name)}" dos próximos meses?</div>
+            <div class="confirm-actions">
+              <button type="button" class="btn-sm danger" data-confirm-del-bill="${C.escapeHtml(b.id)}">Confirmar</button>
+              <button type="button" class="btn-sm" data-cancel-del-bill="1">Cancelar</button>
+            </div>
+          </div>
+        ` : '';
+
+        return `
+          <div class="tx-row" style="flex-wrap:wrap;">
+            <div class="tx-main">
+              <div class="tx-desc">${C.escapeHtml(b.name)} <span class="status-badge ${badgeCls}">${C.escapeHtml(b.statusLabel)}</span></div>
+              <div class="tx-meta">
+                <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
+                <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
+                <span>Dia ${b.effectiveDay}${b.variableAmount ? ' · valor variável' : ''}</span>
+              </div>
+            </div>
+            <div class="tx-right">
+              <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
+              <div class="tx-actions">
+                <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${toggleLabel}</button>
+                <button type="button" class="btn-sm" data-edit-bill="${C.escapeHtml(b.id)}">Editar</button>
+                <button type="button" class="btn-sm danger" data-ask-del-bill="${C.escapeHtml(b.id)}">Excluir</button>
+              </div>
+            </div>
+            ${confirmHtml}
+          </div>
+        `;
+      }).join('') + '</div>';
+    }
+
+    // Card "Próximas contas" no Início
+    const upcomingBox = document.getElementById('upcomingBillsBox');
+    const prioritized = [
+      ...bills.filter((b) => b.status === 'overdue'),
+      ...bills.filter((b) => b.status === 'pending'),
+      ...bills.filter((b) => b.status === 'paid')
+    ].slice(0, 5);
+
+    if (!prioritized.length) {
+      upcomingBox.innerHTML = '<div class="empty-txt">Nenhuma conta fixa cadastrada para este mês.</div>';
+    } else {
+      upcomingBox.innerHTML = '<div class="tx-list">' + prioritized.map((b) => {
+        const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
+        return `
+          <div class="tx-row">
+            <div class="tx-main">
+              <div class="tx-desc">${C.escapeHtml(b.name)}</div>
+              <div class="tx-meta">
+                <span>Dia ${b.effectiveDay}</span>
+                <span class="status-badge ${badgeCls}">${C.escapeHtml(b.statusLabel)}</span>
+              </div>
+            </div>
+            <div class="tx-right">
+              <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
+              <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${b.status === 'paid' ? 'Desmarcar' : 'Pagar'}</button>
+            </div>
+          </div>
+        `;
+      }).join('') + '</div>';
+    }
+  }
+
   function render() {
     document.getElementById('storageAlert').classList.toggle('hidden', !ui.storageBlocked);
 
@@ -326,9 +448,8 @@
       : ui.ownerFilter === 'scarlet'
         ? 'Scarlet'
         : 'Scarlet e Matheus';
-    document.getElementById('plannerYearTag').textContent = `Planner Financeiro · ${ui.year}`;
     document.getElementById('greetingTitle').textContent = `${C.getGreeting()}, ${who}`;
-    document.getElementById('greetingSub').textContent = `${C.MONTHS[ui.month].name} de ${ui.year} · seu ritmo, do seu jeito`;
+    document.getElementById('greetingSub').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
 
     document.querySelectorAll('[data-owner-filter]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.ownerFilter === ui.ownerFilter);
@@ -368,6 +489,7 @@
 
     renderBudgets();
     renderGoals();
+    renderBillsAndCalendar();
 
     document.querySelectorAll('.nav-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.tab);
@@ -491,14 +613,126 @@
     document.getElementById('goalMoveAmount').focus();
   }
 
+  function openBillModal(bill) {
+    document.getElementById('billFormError').classList.add('hidden');
+    const catSel = document.getElementById('billCategory');
+    catSel.innerHTML = C.EXPENSE_CATEGORIES
+      .map((c) => `<option value="${c.id}">${C.escapeHtml(c.label)}</option>`)
+      .join('');
+
+    document.getElementById('billPresetGrid').innerHTML = C.BILL_PRESETS.map((p) =>
+      `<button type="button" class="preset-btn" data-bill-preset="${C.escapeHtml(p.id)}">${C.escapeHtml(p.name)}</button>`
+    ).join('') + '<button type="button" class="preset-btn" data-bill-preset="outra">Outra</button>';
+
+    if (bill) {
+      document.getElementById('billModalTitle').textContent = 'Editar conta fixa';
+      document.getElementById('billEditId').value = bill.id;
+      document.getElementById('billName').value = bill.name;
+      document.getElementById('billAmount').value = (bill.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('billDueDay').value = bill.dueDay;
+      catSel.value = bill.category || 'casa';
+      document.getElementById('billVariable').checked = Boolean(bill.variableAmount);
+      ui.billOwner = bill.owner || 'casal';
+    } else {
+      document.getElementById('billModalTitle').textContent = 'Nova conta fixa';
+      document.getElementById('billEditId').value = '';
+      document.getElementById('billName').value = '';
+      document.getElementById('billAmount').value = '';
+      document.getElementById('billDueDay').value = '10';
+      catSel.value = 'casa';
+      document.getElementById('billVariable').checked = false;
+      ui.billOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
+    }
+    document.querySelectorAll('[data-bill-owner]').forEach((b) => b.classList.toggle('active', b.dataset.billOwner === ui.billOwner));
+    document.getElementById('billModal').classList.remove('hidden');
+    document.getElementById('billName').focus();
+  }
+
+  function markBillPaid(bill, amountCents, payDateISO) {
+    const monthKey = C.getMonthKey(ui.year, ui.month);
+    const txId = 'tx_bill_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+
+    state.transactions.push({
+      id: txId,
+      type: 'expense',
+      amountCents,
+      category: bill.category || 'casa',
+      owner: bill.owner || 'casal',
+      description: bill.name,
+      date: payDateISO,
+      billId: bill.id,
+      billMonth: monthKey,
+      createdAt: Date.now()
+    });
+    state.billPayments = state.billPayments || {};
+    state.billPayments[monthKey] = state.billPayments[monthKey] || {};
+    state.billPayments[monthKey][bill.id] = { txId, amountCents, date: payDateISO };
+    saveState();
+    render();
+  }
+
+  function unmarkBillPaid(billId) {
+    const monthKey = C.getMonthKey(ui.year, ui.month);
+    const paidMap = state.billPayments && state.billPayments[monthKey];
+    const payment = paidMap && paidMap[billId];
+    if (!payment) return;
+    delete paidMap[billId];
+    if (!Object.keys(paidMap).length) delete state.billPayments[monthKey];
+    if (payment.txId) {
+      state.transactions = state.transactions.filter((t) => t.id !== payment.txId);
+    }
+    saveState();
+    render();
+  }
+
+  function handleToggleBill(billId) {
+    const bills = C.getMonthBillsStatus(state, ui.year, ui.month, 'todos');
+    const bill = bills.find((b) => b.id === billId);
+    if (!bill) return;
+
+    if (bill.payment) {
+      unmarkBillPaid(bill.id);
+      return;
+    }
+
+    const today = new Date();
+    const defaultPayDate = (today.getFullYear() === ui.year && today.getMonth() === ui.month)
+      ? C.localDateISO(today)
+      : bill.dueDateISO;
+
+    if (bill.variableAmount) {
+      document.getElementById('billPayError').classList.add('hidden');
+      document.getElementById('billPayId').value = bill.id;
+      document.getElementById('billPayTitle').textContent = `Pagar · ${bill.name}`;
+      document.getElementById('billPayDesc').textContent = `${C.MONTHS[ui.month].name}/${ui.year} · valor estimado ${C.formatBRL(bill.amountCents)}`;
+      document.getElementById('billPayAmount').value = (bill.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('billPayDate').value = defaultPayDate;
+      document.getElementById('billPayModal').classList.remove('hidden');
+      document.getElementById('billPayAmount').focus();
+      return;
+    }
+
+    markBillPaid(bill, bill.amountCents, defaultPayDate);
+  }
+
   function deleteTransaction(id) {
     const idx = state.transactions.findIndex((t) => t.id === id);
     if (idx === -1) return;
     const [removed] = state.transactions.splice(idx, 1);
+    let removedPayment = null;
+    if (removed.billId && removed.billMonth && state.billPayments && state.billPayments[removed.billMonth]) {
+      removedPayment = state.billPayments[removed.billMonth][removed.billId] || null;
+      delete state.billPayments[removed.billMonth][removed.billId];
+    }
     saveState();
     render();
     showUndoToast('Lançamento excluído.', () => {
       state.transactions.splice(Math.min(idx, state.transactions.length), 0, removed);
+      if (removedPayment && removed.billId && removed.billMonth) {
+        state.billPayments = state.billPayments || {};
+        state.billPayments[removed.billMonth] = state.billPayments[removed.billMonth] || {};
+        state.billPayments[removed.billMonth][removed.billId] = removedPayment;
+      }
     });
   }
 
@@ -599,6 +833,10 @@
       ui.tab = 'extrato';
       render();
     });
+    document.getElementById('btnGoContas').addEventListener('click', () => {
+      ui.tab = 'contas';
+      render();
+    });
 
     document.querySelectorAll('[data-owner-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -690,6 +928,54 @@
       if (delHist) {
         const [goalId, entryId] = delHist.dataset.delHist.split(':');
         deleteGoalHistoryEntry(goalId, entryId);
+        return;
+      }
+      const toggleBill = e.target.closest('[data-toggle-bill]');
+      if (toggleBill) {
+        handleToggleBill(toggleBill.dataset.toggleBill);
+        return;
+      }
+      const editBill = e.target.closest('[data-edit-bill]');
+      if (editBill) {
+        const b = (state.bills || []).find((x) => x.id === editBill.dataset.editBill);
+        if (b) openBillModal(b);
+        return;
+      }
+      const askDelBill = e.target.closest('[data-ask-del-bill]');
+      if (askDelBill) {
+        ui.confirmDeleteBillId = askDelBill.dataset.askDelBill;
+        render();
+        return;
+      }
+      const cancelDelBill = e.target.closest('[data-cancel-del-bill]');
+      if (cancelDelBill) {
+        ui.confirmDeleteBillId = null;
+        render();
+        return;
+      }
+      const confirmDelBill = e.target.closest('[data-confirm-del-bill]');
+      if (confirmDelBill) {
+        state.bills = (state.bills || []).filter((b) => b.id !== confirmDelBill.dataset.confirmDelBill);
+        ui.confirmDeleteBillId = null;
+        saveState();
+        render();
+        return;
+      }
+      const presetBtn = e.target.closest('[data-bill-preset]');
+      if (presetBtn) {
+        document.querySelectorAll('[data-bill-preset]').forEach((b) => b.classList.toggle('active', b === presetBtn));
+        const pid = presetBtn.dataset.billPreset;
+        if (pid === 'outra') {
+          document.getElementById('billName').value = '';
+          document.getElementById('billName').focus();
+        } else {
+          const p = C.BILL_PRESETS.find((x) => x.id === pid);
+          if (p) {
+            document.getElementById('billName').value = p.name;
+            document.getElementById('billCategory').value = p.category;
+            document.getElementById('billVariable').checked = p.variableAmount;
+          }
+        }
       }
     });
 
@@ -736,7 +1022,12 @@
       if (editId) {
         const idx = state.transactions.findIndex((t) => t.id === editId);
         if (idx !== -1) {
-          state.transactions[idx] = { ...state.transactions[idx], type: ui.modalType, amountCents, category, owner: ui.modalOwner, description, date };
+          const prev = state.transactions[idx];
+          state.transactions[idx] = { ...prev, type: ui.modalType, amountCents, category, owner: ui.modalOwner, description, date };
+          if (prev.billId && prev.billMonth && state.billPayments && state.billPayments[prev.billMonth] && state.billPayments[prev.billMonth][prev.billId]) {
+            state.billPayments[prev.billMonth][prev.billId].amountCents = amountCents;
+            state.billPayments[prev.billMonth][prev.billId].date = date;
+          }
         }
       } else {
         state.transactions.push({
@@ -917,6 +1208,96 @@
       saveState();
       document.getElementById('goalMoveModal').classList.add('hidden');
       render();
+    });
+
+    // Modal Nova / Editar Conta Fixa
+    document.getElementById('btnOpenNewBill').addEventListener('click', () => openBillModal(null));
+    document.getElementById('btnCloseBillModal').addEventListener('click', () => document.getElementById('billModal').classList.add('hidden'));
+    document.getElementById('billModal').addEventListener('click', (e) => {
+      if (e.target.id === 'billModal') document.getElementById('billModal').classList.add('hidden');
+    });
+    document.querySelectorAll('[data-bill-owner]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billOwner = btn.dataset.billOwner;
+        document.querySelectorAll('[data-bill-owner]').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+    document.getElementById('billForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('billFormError');
+      const name = document.getElementById('billName').value.trim().slice(0, 80);
+      const amountCents = C.parseBRL(document.getElementById('billAmount').value);
+      const dueDay = Number(document.getElementById('billDueDay').value);
+      const category = document.getElementById('billCategory').value;
+      const variableAmount = document.getElementById('billVariable').checked;
+
+      if (!name) {
+        errEl.textContent = 'Informe o nome da conta.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!amountCents) {
+        errEl.textContent = 'Informe um valor válido maior que zero.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+        errEl.textContent = 'Informe um dia de vencimento entre 1 e 31.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const editId = document.getElementById('billEditId').value;
+      if (editId) {
+        const idx = (state.bills || []).findIndex((b) => b.id === editId);
+        if (idx !== -1) {
+          state.bills[idx] = { ...state.bills[idx], name, amountCents, dueDay, category, owner: ui.billOwner, variableAmount };
+        }
+      } else {
+        state.bills = state.bills || [];
+        state.bills.push({
+          id: 'bill_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+          name,
+          amountCents,
+          dueDay,
+          category,
+          owner: ui.billOwner,
+          variableAmount,
+          startMonth: C.getMonthKey(ui.year, ui.month),
+          active: true,
+          createdAt: Date.now()
+        });
+      }
+      saveState();
+      document.getElementById('billModal').classList.add('hidden');
+      render();
+    });
+
+    // Modal Pagar Conta Variável
+    document.getElementById('btnCloseBillPayModal').addEventListener('click', () => document.getElementById('billPayModal').classList.add('hidden'));
+    document.getElementById('billPayModal').addEventListener('click', (e) => {
+      if (e.target.id === 'billPayModal') document.getElementById('billPayModal').classList.add('hidden');
+    });
+    document.getElementById('billPayForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('billPayError');
+      const billId = document.getElementById('billPayId').value;
+      const amountCents = C.parseBRL(document.getElementById('billPayAmount').value);
+      const payDate = document.getElementById('billPayDate').value;
+      const bill = (state.bills || []).find((b) => b.id === billId);
+      if (!bill) return;
+      if (!amountCents) {
+        errEl.textContent = 'Informe o valor pago válido.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!C.isValidDateISO(payDate)) {
+        errEl.textContent = 'Informe uma data válida.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      document.getElementById('billPayModal').classList.add('hidden');
+      markBillPaid(bill, amountCents, payDate);
     });
 
     document.getElementById('btnUndoDelete').addEventListener('click', () => {

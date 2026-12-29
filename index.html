@@ -20,27 +20,25 @@
   <style>
     :root {
       color-scheme: light only;
-      --desk: #F1E6DC;
-      --bg: #FDFBF7;
-      --paper-alt: #F9F4EC;
+      --bg: #FBF5F0;
       --surface: #FFFFFF;
-      --line: #E2D2C4;
-      --line-soft: #EFE4DA;
-      --text: #33231C;
-      --muted: #7C6558;
+      --line: #E8DAD0;
+      --line-soft: #F1E6DE;
+      --text: #2D201A;
+      --muted: #766257;
       --accent: #B5542E;
       --accent-hover: #944120;
-      --accent-soft: #F9EAE2;
-      --green-bg: #ECF6ED;
-      --green-fg: #265D36;
-      --red-bg: #FBECEC;
-      --red-fg: #A33636;
-      --yellow-bg: #FDF6E2;
-      --yellow-fg: #8B6114;
-      --orange-bg: #FCEFE4;
-      --orange-fg: #B5531B;
+      --accent-soft: #FAECE5;
+      --green-bg: #ECF7EE;
+      --green-fg: #235F34;
+      --red-bg: #FCECEC;
+      --red-fg: #A33333;
+      --yellow-bg: #FEF7E4;
+      --yellow-fg: #8C6210;
+      --orange-bg: #FFF0E4;
+      --orange-fg: #B85218;
       --month-tint: #FFF6EE;
-      --sidebar-w: 224px;
+      --sidebar-w: 220px;
       --nav-h: 64px;
     }
 
@@ -48,9 +46,7 @@
     html, body {
       margin: 0;
       padding: 0;
-      background-color: var(--desk);
-      background-image: radial-gradient(#DDD0C3 1px, transparent 1px);
-      background-size: 20px 20px;
+      background: var(--bg);
       color: var(--text);
       font-family: 'Inter', system-ui, -apple-system, sans-serif;
       font-size: 15px;
@@ -70,7 +66,7 @@
       bottom: 0;
       height: calc(var(--nav-h) + env(safe-area-inset-bottom));
       padding-bottom: env(safe-area-inset-bottom);
-      background: var(--bg);
+      background: var(--surface);
       border-top: 1px solid var(--line);
       display: flex;
       justify-content: space-around;
@@ -86,7 +82,7 @@
       background: transparent;
       color: var(--muted);
       font-family: inherit;
-      font-size: 11px;
+      font-size: clamp(10px, 2.7vw, 11.5px);
       font-weight: 600;
       display: flex;
       flex-direction: column;
@@ -94,108 +90,20 @@
       justify-content: center;
       gap: 3px;
       cursor: pointer;
-      padding: 6px 2px;
+      padding: 6px 1px;
     }
-    .nav-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.85; }
+    .nav-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.9; }
     .nav-btn.active { color: var(--accent); }
 
     .main-area {
       flex: 1;
-      padding: 10px 8px calc(var(--nav-h) + 92px + env(safe-area-inset-bottom));
-      max-width: 980px;
+      padding: 16px 14px calc(var(--nav-h) + 92px + env(safe-area-inset-bottom));
+      max-width: 960px;
       width: 100%;
       margin: 0 auto;
     }
 
-    /* Abas dos 12 meses saindo do topo da Capa (rascunho da Scarlet) */
-    .planner-top-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin: 0 4px 6px;
-    }
-    .planner-top-label {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--accent);
-    }
-    .months-tabs-edge {
-      display: grid;
-      grid-template-columns: repeat(12, minmax(0, 1fr));
-      gap: 2px;
-      padding: 0 6px;
-      position: relative;
-      z-index: 2;
-    }
-    .month-chip {
-      border: 1px solid var(--line);
-      border-bottom: 0;
-      border-radius: 9px 9px 0 0;
-      padding: 8px 1px 7px;
-      font-family: inherit;
-      font-size: clamp(9.5px, 2.4vw, 12px);
-      font-weight: 600;
-      color: var(--muted);
-      cursor: pointer;
-      text-align: center;
-      margin-top: 4px;
-      overflow: hidden;
-      white-space: nowrap;
-    }
-    .month-chip.active {
-      margin-top: 0;
-      padding-top: 10px;
-      padding-bottom: 9px;
-      margin-bottom: -1px;
-      border-color: var(--line);
-      border-top: 2px solid var(--accent);
-      color: var(--accent-hover);
-      font-weight: 700;
-      position: relative;
-      z-index: 3;
-    }
-
-    /* Folha de planner (Capa) conectada às abas */
-    .main-inner {
-      position: relative;
-      background: var(--bg);
-      border: 1px solid var(--line);
-      border-radius: 16px;
-      padding: 16px 14px 18px;
-      z-index: 1;
-    }
-
-    .planner-eyebrow {
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: 4px;
-    }
-
-    .mobile-menu-tag {
-      writing-mode: vertical-rl;
-      transform: rotate(180deg);
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--accent);
-      padding: 0 6px;
-      border-left: 1px dashed var(--line);
-      height: 44px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-    }
-
     @media (min-width: 768px) {
-      .mobile-menu-tag { display: none; }
       .side-nav {
         top: 0;
         right: auto;
@@ -207,60 +115,34 @@
         align-items: stretch;
         border-top: 0;
         border-right: 1px solid var(--line);
-        padding: 24px 0 24px 14px;
+        padding: 24px 14px;
         gap: 6px;
-        background: var(--paper-alt);
       }
       .brand-block {
         display: block;
-        padding: 4px 12px 16px 8px;
-        margin: 0 14px 10px 0;
-        border-bottom: 1px dashed var(--line);
+        padding: 4px 10px 18px;
+        margin-bottom: 10px;
+        border-bottom: 1px solid var(--line-soft);
       }
-      .brand-title { font-size: 21px; font-weight: 700; margin: 0; color: var(--text); }
+      .brand-title { font-size: 20px; font-weight: 700; margin: 0; color: var(--text); }
       .brand-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-      /* Divisórias laterais de planner no desktop */
       .nav-btn {
         flex: 0 0 auto;
         height: auto;
         flex-direction: row;
         justify-content: flex-start;
         gap: 10px;
-        padding: 11px 14px;
-        border-radius: 12px 0 0 12px;
-        border: 1px solid transparent;
-        border-right: 0;
+        padding: 11px 12px;
+        border-radius: 10px;
         font-size: 14px;
       }
-      .nav-btn.active {
-        background: var(--bg);
-        border-color: var(--line);
-        color: var(--accent-hover);
-      }
+      .nav-btn.active { background: var(--accent-soft); }
       .main-area {
         margin-left: var(--sidebar-w);
-        padding: 18px 28px 96px;
+        padding: 28px 32px 96px;
         max-width: calc(100% - var(--sidebar-w));
       }
-      .planner-wrap { max-width: 880px; margin: 0 auto; }
-      .months-tabs-edge { gap: 4px; padding: 0 16px 0 38px; }
-      .main-inner {
-        padding: 24px 28px 28px 46px;
-        border-radius: 18px;
-      }
-      /* Espiral vertical discreta na margem esquerda no desktop */
-      .main-inner::before {
-        content: "";
-        position: absolute;
-        top: 24px;
-        bottom: 24px;
-        left: 14px;
-        width: 12px;
-        background-image: radial-gradient(circle, #D8C5B6 4px, transparent 4.5px);
-        background-size: 12px 26px;
-        background-repeat: repeat-y;
-        pointer-events: none;
-      }
+      .main-inner { max-width: 880px; margin: 0 auto; }
     }
 
     .storage-banner {
@@ -293,16 +175,14 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding-bottom: 12px;
       margin-bottom: 14px;
-      border-bottom: 1px dashed var(--line);
     }
     .page-title { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
     .page-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
 
     .owner-pills {
       display: inline-flex;
-      background: var(--paper-alt);
+      background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 999px;
       padding: 3px;
@@ -321,39 +201,74 @@
     }
     .pill-btn.active { background: var(--accent); color: #FFF; }
 
+    .period-bar {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 10px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .year-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .year-select {
-      font-family: 'Fraunces', Georgia, serif;
+      font-family: inherit;
       font-size: 14px;
       font-weight: 700;
       color: var(--text);
-      background: var(--surface);
+      background: var(--bg);
       border: 1px solid var(--line);
       border-radius: 9px;
-      padding: 4px 10px;
+      padding: 6px 10px;
       cursor: pointer;
+    }
+    .months-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 5px;
+    }
+    @media (min-width: 640px) {
+      .months-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    }
+    .month-chip {
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      padding: 7px 2px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+    }
+    .month-chip.active {
+      border: 1.5px solid var(--accent);
+      color: var(--accent-hover);
+      font-weight: 700;
     }
 
     .summary-shell {
       background: var(--month-tint);
       border: 1px solid var(--line);
       border-radius: 16px;
-      padding: 15px;
-      margin-bottom: 14px;
+      padding: 16px;
+      margin-bottom: 16px;
     }
 
     .hero-free {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: 13px;
-      padding: 15px;
+      border-radius: 14px;
+      padding: 16px;
       margin-bottom: 12px;
     }
     .hero-label {
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 12px;
+      font-weight: 600;
       color: var(--muted);
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.04em;
     }
     .hero-value { font-size: 32px; font-weight: 700; margin: 4px 0; color: var(--text); }
     .hero-value.neg { color: var(--red-fg); }
@@ -376,12 +291,12 @@
     @media (min-width: 640px) {
       .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
-    .kpi-card { border-radius: 12px; padding: 12px; border: 1px solid rgba(51, 35, 28, 0.08); }
+    .kpi-card { border-radius: 12px; padding: 12px; border: 1px solid rgba(0, 0, 0, 0.06); }
     .kpi-card.green { background: var(--green-bg); color: var(--green-fg); }
     .kpi-card.red { background: var(--red-bg); color: var(--red-fg); }
     .kpi-card.yellow { background: var(--yellow-bg); color: var(--yellow-fg); }
     .kpi-card.orange { background: var(--orange-bg); color: var(--orange-fg); }
-    .kpi-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.9; }
+    .kpi-lbl { font-size: 12px; font-weight: 600; opacity: 0.9; }
     .kpi-val { font-size: 19px; font-weight: 700; margin-top: 3px; }
     .kpi-sub { font-size: 11px; opacity: 0.8; margin-top: 2px; }
 
@@ -393,8 +308,8 @@
     .card {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: 14px;
-      padding: 15px;
+      border-radius: 16px;
+      padding: 16px;
       margin-bottom: 14px;
     }
     .card-head {
@@ -402,9 +317,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 10px;
-      padding-bottom: 8px;
-      border-bottom: 1px dashed var(--line-soft);
+      margin-bottom: 12px;
       flex-wrap: wrap;
     }
     .card-title { font-size: 17px; font-weight: 600; margin: 0; }
@@ -419,7 +332,8 @@
     .legend-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 
-    .budget-item { padding: 12px 0; border-top: 1px dashed var(--line-soft); }
+    /* Budget & Progress bars */
+    .budget-item { padding: 12px 0; border-top: 1px solid var(--line-soft); }
     .budget-item:first-child { border-top: 0; padding-top: 2px; }
     .budget-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .budget-vals { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin: 6px 0; }
@@ -435,13 +349,14 @@
     .status-badge.ok { background: var(--green-bg); color: var(--green-fg); }
     .status-badge.warn { background: var(--yellow-bg); color: var(--yellow-fg); }
     .status-badge.over { background: var(--red-bg); color: var(--red-fg); }
-    .status-badge.none { background: var(--paper-alt); color: var(--muted); border: 1px solid var(--line); }
+    .status-badge.none { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
 
+    /* Goals */
     .goal-card {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-radius: 14px;
-      padding: 15px;
+      border-radius: 16px;
+      padding: 16px;
       margin-bottom: 14px;
     }
     .goal-nums { font-size: 14px; margin: 6px 0 8px; color: var(--muted); }
@@ -450,15 +365,15 @@
       margin-top: 10px;
       padding: 10px 12px;
       border-radius: 10px;
-      background: var(--paper-alt);
-      border: 1px dashed var(--line);
+      background: var(--bg);
+      border: 1px solid var(--line-soft);
       font-size: 13px;
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
     .goal-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-    .goal-hist { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 10px; }
+    .goal-hist { margin-top: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
     .hist-row {
       display: flex;
       align-items: center;
@@ -466,11 +381,11 @@
       gap: 8px;
       padding: 6px 0;
       font-size: 13px;
-      border-top: 1px dashed var(--line-soft);
+      border-top: 1px solid var(--line-soft);
     }
     .hist-row:first-child { border-top: 0; }
 
-    /* Linhas pautadas no extrato e lançamentos */
+    /* Transactions list */
     .tx-list { display: flex; flex-direction: column; }
     .tx-row {
       display: flex;
@@ -478,7 +393,7 @@
       justify-content: space-between;
       gap: 10px;
       padding: 11px 0;
-      border-top: 1px dashed var(--line-soft);
+      border-top: 1px solid var(--line-soft);
     }
     .tx-row:first-child { border-top: 0; padding-top: 4px; }
     .tx-main { min-width: 0; flex: 1; }
@@ -493,7 +408,7 @@
       margin-top: 2px;
     }
     .cat-tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--text); }
-    .owner-tag { background: var(--paper-alt); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 11px; }
+    .owner-tag { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 11px; }
     .tx-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
     .tx-amt { font-weight: 700; font-size: 14px; }
     .tx-amt.income { color: var(--green-fg); }
@@ -533,7 +448,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 2px 8px rgba(51, 35, 28, 0.14);
+      box-shadow: 0 2px 8px rgba(45, 32, 26, 0.16);
     }
     .fab:hover { background: var(--accent-hover); }
     @media (min-width: 768px) { .fab { bottom: 26px; right: 28px; } }
@@ -541,7 +456,7 @@
     .modal-bg {
       position: fixed;
       inset: 0;
-      background: rgba(51, 35, 28, 0.42);
+      background: rgba(45, 32, 26, 0.45);
       display: flex;
       align-items: flex-end;
       justify-content: center;
@@ -552,7 +467,7 @@
     .modal-box {
       width: 100%;
       max-width: 460px;
-      background: var(--bg);
+      background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 18px 18px 0 0;
       padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
@@ -560,7 +475,7 @@
       overflow-y: auto;
     }
     @media (min-width: 640px) { .modal-box { border-radius: 18px; padding: 20px; } }
-    .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
     .input, .select, .textarea {
@@ -568,7 +483,7 @@
       font-family: inherit;
       font-size: 15px;
       color: var(--text);
-      background: var(--surface);
+      background: var(--bg);
       border: 1px solid var(--line);
       border-radius: 10px;
       padding: 10px 12px;
@@ -585,7 +500,7 @@
       min-height: 44px;
       border-radius: 10px;
       border: 1px solid var(--line);
-      background: var(--surface);
+      background: var(--bg);
       color: var(--muted);
       cursor: pointer;
     }
@@ -631,6 +546,71 @@
     }
     @media (min-width: 768px) { .toast { bottom: 26px; } }
 
+    /* Calendário de Contas */
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 4px;
+      margin-bottom: 4px;
+      text-align: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .cal-cell {
+      min-height: 62px;
+      border: 1px solid var(--line-soft);
+      border-radius: 9px;
+      padding: 4px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    @media (min-width: 640px) { .cal-cell { min-height: 78px; padding: 6px; } }
+    .cal-cell.empty { background: transparent; border-color: transparent; }
+    .cal-cell.today { border-color: var(--accent); background: var(--surface); }
+    .cal-day { font-size: 11px; font-weight: 700; color: var(--muted); }
+    .cal-cell.today .cal-day { color: var(--accent); }
+    .cal-pill {
+      border: 0;
+      border-radius: 5px;
+      padding: 2px 4px;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      width: 100%;
+    }
+    .cal-pill.paid { background: var(--green-bg); color: var(--green-fg); }
+    .cal-pill.pending { background: var(--orange-bg); color: var(--orange-fg); }
+    .cal-pill.overdue { background: var(--red-bg); color: var(--red-fg); }
+    .preset-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .preset-btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .preset-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+    .check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+
     .empty-txt { font-size: 13px; color: var(--muted); padding: 12px 0; }
   </style>
 </head>
@@ -638,10 +618,9 @@
   <div class="app-shell">
     <nav class="side-nav" aria-label="Navegação principal">
       <div class="brand-block">
-        <div class="brand-title serif">Páginas</div>
+        <div class="brand-title serif">Finanças</div>
         <div class="brand-sub">Scarlet &amp; Matheus</div>
       </div>
-      <div class="mobile-menu-tag" aria-hidden="true">Páginas</div>
       <button type="button" class="nav-btn active" data-tab="inicio">
         <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>Início</span>
@@ -658,6 +637,10 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
         <span>Metas</span>
       </button>
+      <button type="button" class="nav-btn" data-tab="contas">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        <span>Contas</span>
+      </button>
       <button type="button" class="nav-btn" data-tab="backup">
         <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
         <span>Backup</span>
@@ -665,32 +648,31 @@
     </nav>
 
     <main class="main-area">
-      <div class="planner-wrap">
-        <div id="periodContainer"></div>
-        <div class="main-inner">
-          <div id="storageAlert" class="storage-banner hidden" role="alert">
-            Aviso: o navegador bloqueou o salvamento automático (localStorage). Faça backup em texto antes de fechar a página.
-          </div>
+      <div class="main-inner">
+        <div id="storageAlert" class="storage-banner hidden" role="alert">
+          Aviso: o navegador bloqueou o salvamento automático (localStorage). Faça backup em texto antes de fechar a página.
+        </div>
 
-          <div id="updateBanner" class="update-banner hidden">
-            <span>Nova versão disponível.</span>
-            <button type="button" class="btn-sm" id="btnApplyUpdate">Atualizar</button>
-          </div>
+        <div id="updateBanner" class="update-banner hidden">
+          <span>Nova versão disponível.</span>
+          <button type="button" class="btn-sm" id="btnApplyUpdate">Atualizar</button>
+        </div>
 
-          <!-- Tela: Início (Capa) -->
-          <section id="view-inicio" class="tab-view">
-            <div class="top-row">
-              <div>
-                <div id="plannerYearTag" class="planner-eyebrow">Capa · Planner Financeiro</div>
-                <h1 id="greetingTitle" class="page-title serif"></h1>
-                <div id="greetingSub" class="page-sub"></div>
-              </div>
-              <div class="owner-pills" role="group" aria-label="Filtro por pessoa">
-                <button type="button" class="pill-btn active" data-owner-filter="todos">Todos</button>
-                <button type="button" class="pill-btn" data-owner-filter="matheus">Matheus</button>
-                <button type="button" class="pill-btn" data-owner-filter="scarlet">Scarlet</button>
-              </div>
+        <!-- Tela: Início -->
+        <section id="view-inicio" class="tab-view">
+          <div class="top-row">
+            <div>
+              <h1 id="greetingTitle" class="page-title serif"></h1>
+              <div id="greetingSub" class="page-sub"></div>
             </div>
+            <div class="owner-pills" role="group" aria-label="Filtro por pessoa">
+              <button type="button" class="pill-btn active" data-owner-filter="todos">Todos</button>
+              <button type="button" class="pill-btn" data-owner-filter="matheus">Matheus</button>
+              <button type="button" class="pill-btn" data-owner-filter="scarlet">Scarlet</button>
+            </div>
+          </div>
+
+          <div id="periodContainer"></div>
 
           <div id="summaryShell" class="summary-shell">
             <div class="hero-free">
@@ -719,7 +701,7 @@
               <div class="kpi-card orange">
                 <div class="kpi-lbl">A pagar</div>
                 <div id="kpiAPagar" class="kpi-val serif">R$ 0,00</div>
-                <div class="kpi-sub">contas fixas (Etapa 3)</div>
+                <div class="kpi-sub">contas fixas no mês</div>
               </div>
             </div>
           </div>
@@ -735,10 +717,9 @@
             <div class="card">
               <div class="card-head">
                 <h2 class="card-title serif">Próximas contas</h2>
+                <button type="button" class="btn-sm" id="btnGoContas">Ver contas</button>
               </div>
-              <div id="upcomingBillsBox" class="empty-txt">
-                Nenhuma conta fixa cadastrada ainda (disponível na Etapa 3).
-              </div>
+              <div id="upcomingBillsBox"></div>
             </div>
           </div>
 
@@ -798,6 +779,33 @@
             <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
           </div>
           <div id="goalsList"></div>
+        </section>
+
+        <!-- Tela: Contas -->
+        <section id="view-contas" class="tab-view hidden">
+          <div class="top-row">
+            <div>
+              <h1 class="page-title serif">Contas</h1>
+              <div id="billsPeriodLabel" class="page-sub"></div>
+            </div>
+            <button type="button" class="btn" id="btnOpenNewBill">Nova conta</button>
+          </div>
+          <div id="billsSummaryStrip" class="page-sub" style="margin-bottom:12px;"></div>
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Calendário do mês</h2>
+            </div>
+            <div class="cal-weekdays">
+              <span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span>
+            </div>
+            <div id="billsCalendar" class="cal-grid"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Contas fixas do mês</h2>
+            </div>
+            <div id="billsList"></div>
+          </div>
         </section>
 
         <!-- Tela: Backup -->
@@ -869,7 +877,6 @@
             </div>
           </div>
         </section>
-        </div>
       </div>
     </main>
   </div>
@@ -1014,6 +1021,79 @@
         </div>
         <div id="goalMoveError" class="status-msg err hidden"></div>
         <button type="submit" class="btn" style="width:100%;margin-top:8px;">Confirmar</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Nova / Editar Conta Fixa -->
+  <div id="billModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="billModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="billModalTitle" class="card-title serif">Nova conta fixa</h2>
+        <button type="button" class="btn-sm" id="btnCloseBillModal">Fechar</button>
+      </div>
+      <form id="billForm" novalidate>
+        <input type="hidden" id="billEditId">
+        <div class="field">
+          <label>Escolha rápida ou digite outra</label>
+          <div id="billPresetGrid" class="preset-grid"></div>
+        </div>
+        <div class="field">
+          <label for="billName">Nome da conta</label>
+          <input id="billName" class="input" type="text" maxlength="80" placeholder="Ex.: Aluguel, Energia, Internet" required>
+        </div>
+        <div class="field">
+          <label for="billAmount">Valor (R$)</label>
+          <input id="billAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="billDueDay">Dia do vencimento (1 a 31)</label>
+          <input id="billDueDay" class="input" type="number" min="1" max="31" required>
+        </div>
+        <div class="field">
+          <label for="billCategory">Categoria do gasto</label>
+          <select id="billCategory" class="select"></select>
+        </div>
+        <div class="field">
+          <label>Titular</label>
+          <div class="seg-row-3">
+            <button type="button" class="seg-btn active" data-bill-owner="casal">Casal</button>
+            <button type="button" class="seg-btn" data-bill-owner="matheus">Matheus</button>
+            <button type="button" class="seg-btn" data-bill-owner="scarlet">Scarlet</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="check-row">
+            <input id="billVariable" type="checkbox">
+            <span>Valor muda todo mês (perguntar quanto veio ao pagar)</span>
+          </label>
+        </div>
+        <div id="billFormError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar conta</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Confirmar Valor de Conta Variável ao Pagar -->
+  <div id="billPayModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="billPayTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="billPayTitle" class="card-title serif">Pagar conta</h2>
+        <button type="button" class="btn-sm" id="btnCloseBillPayModal">Fechar</button>
+      </div>
+      <form id="billPayForm" novalidate>
+        <input type="hidden" id="billPayId">
+        <p id="billPayDesc" class="page-sub" style="margin-top:0;"></p>
+        <div class="field">
+          <label for="billPayAmount">Quanto veio este mês? (R$)</label>
+          <input id="billPayAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="billPayDate">Data do pagamento</label>
+          <input id="billPayDate" class="input" type="date" required>
+        </div>
+        <div id="billPayError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Marcar como paga</button>
       </form>
     </div>
   </div>

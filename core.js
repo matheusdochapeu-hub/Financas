@@ -38,6 +38,18 @@
     { id: 'scarlet', label: 'Scarlet' }
   ];
 
+  const BILL_PRESETS = [
+    { id: 'aluguel', name: 'Aluguel', category: 'casa', variableAmount: false },
+    { id: 'energia', name: 'Energia', category: 'casa', variableAmount: true },
+    { id: 'agua', name: 'Água', category: 'casa', variableAmount: true },
+    { id: 'internet', name: 'Internet', category: 'casa', variableAmount: false },
+    { id: 'celular', name: 'Celular', category: 'casa', variableAmount: false },
+    { id: 'mei', name: 'MEI', category: 'casa', variableAmount: false },
+    { id: 'gas', name: 'Gás', category: 'casa', variableAmount: true },
+    { id: 'academia', name: 'Academia', category: 'saude', variableAmount: false },
+    { id: 'streaming', name: 'Streaming', category: 'lazer', variableAmount: false }
+  ];
+
   const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
   const MAX_AMOUNT_CENTS = 100000000000; // R$ 1 bilhão
   const MS_PER_DAY = 86400000;
@@ -211,12 +223,10 @@
     const prefix = getMonthKey(year, month);
     const guardadoCents = calcGoalMonthNetCents(state.goals, year, month, ownerFilter);
 
+    const monthBills = getMonthBillsStatus(state, year, month, ownerFilter, refDate);
     let aPagarCents = 0;
-    const paidMap = (state.billPayments && state.billPayments[prefix]) || {};
-    for (const b of state.bills || []) {
-      if (b.active !== false && !paidMap[b.id]) {
-        aPagarCents += b.amountCents || 0;
-      }
+    for (const b of monthBills) {
+      if (b.status !== 'paid') aPagarCents += b.effectiveAmountCents;
     }
 
     const livreCents = entrouCents - saiuCents - guardadoCents - aPagarCents;
@@ -399,6 +409,100 @@
     return { savedCents, targetCents, remainingCents, pct, plan, pace };
   }
 
+  function getMonthBillsStatus(state, year, month, ownerFilter, refDate) {
+    const monthKey = getMonthKey(year, month);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const todayISO = localDateISO(refDate);
+    const owner = ownerFilter || 'todos';
+    const paidMap = (state.billPayments && state.billPayments[monthKey]) || {};
+    const list = [];
+
+    for (const b of state.bills || []) {
+      if (!b || b.active === false) continue;
+      if (b.startMonth && b.startMonth > monthKey) continue;
+      if (owner !== 'todos' && (b.owner || 'casal') !== owner) continue;
+
+      const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(b.dueDay) || 1));
+      const dueDateISO = `${monthKey}-${String(effectiveDay).padStart(2, '0')}`;
+      const payment = paidMap[b.id] || null;
+      let status = 'pending';
+      let statusLabel = 'A pagar';
+      if (payment) {
+        status = 'paid';
+        statusLabel = 'Pago';
+      } else if (dueDateISO < todayISO) {
+        status = 'overdue';
+        statusLabel = 'Atrasado';
+      }
+
+      list.push({
+        ...b,
+        effectiveDay,
+        dueDateISO,
+        payment,
+        effectiveAmountCents: payment ? payment.amountCents : (b.amountCents || 0),
+        status,
+        statusLabel
+      });
+    }
+
+    list.sort((a, b) => a.effectiveDay - b.effectiveDay || a.name.localeCompare(b.name, 'pt-BR'));
+    return list;
+  }
+
+  function sanitizeBills(rawBills) {
+    if (!Array.isArray(rawBills)) return [];
+    const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id));
+    const validOwners = new Set(OWNERS.map((o) => o.id));
+    const safe = [];
+    for (const b of rawBills) {
+      if (!b || typeof b !== 'object') continue;
+      if (!Number.isInteger(b.amountCents) || b.amountCents <= 0 || b.amountCents > MAX_AMOUNT_CENTS) continue;
+      const dueDay = Number(b.dueDay);
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) continue;
+      safe.push({
+        id: typeof b.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(b.id)
+          ? b.id
+          : 'bill_' + Math.random().toString(36).slice(2, 10),
+        name: String(b.name || 'Conta').trim().slice(0, 80) || 'Conta',
+        amountCents: b.amountCents,
+        dueDay,
+        category: validExpenseIds.has(b.category) ? b.category : 'casa',
+        owner: validOwners.has(b.owner) ? b.owner : 'casal',
+        variableAmount: Boolean(b.variableAmount),
+        startMonth: typeof b.startMonth === 'string' && /^\d{4}-\d{2}$/.test(b.startMonth) ? b.startMonth : '',
+        active: b.active !== false,
+        createdAt: Number.isFinite(b.createdAt) ? b.createdAt : Date.now()
+      });
+    }
+    return safe;
+  }
+
+  function sanitizeBillPayments(rawPayments) {
+    const out = {};
+    if (!rawPayments || typeof rawPayments !== 'object' || Array.isArray(rawPayments)) return out;
+    for (const mk of Object.keys(rawPayments)) {
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      const monthObj = rawPayments[mk];
+      if (!monthObj || typeof monthObj !== 'object' || Array.isArray(monthObj)) continue;
+      const safeMonth = {};
+      for (const billId of Object.keys(monthObj)) {
+        if (!/^[a-zA-Z0-9_-]{3,64}$/.test(billId)) continue;
+        const p = monthObj[billId];
+        if (!p || typeof p !== 'object') continue;
+        if (!Number.isInteger(p.amountCents) || p.amountCents <= 0 || p.amountCents > MAX_AMOUNT_CENTS) continue;
+        if (!isValidDateISO(p.date)) continue;
+        safeMonth[billId] = {
+          txId: typeof p.txId === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(p.txId) ? p.txId : '',
+          amountCents: p.amountCents,
+          date: p.date
+        };
+      }
+      if (Object.keys(safeMonth).length) out[mk] = safeMonth;
+    }
+    return out;
+  }
+
   function sanitizeBudgets(rawBudgets) {
     const out = {};
     if (!rawBudgets || typeof rawBudgets !== 'object' || Array.isArray(rawBudgets)) return out;
@@ -511,7 +615,7 @@
         ? tx.id
         : 'tx_' + Math.random().toString(36).slice(2, 10);
 
-      safeTransactions.push({
+      const txObj = {
         id,
         type: tx.type,
         amountCents: tx.amountCents,
@@ -520,17 +624,22 @@
         description: String(tx.description || '').slice(0, 120),
         date: tx.date,
         createdAt: Number.isFinite(tx.createdAt) ? tx.createdAt : Date.now()
-      });
+      };
+      if (typeof tx.billId === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(tx.billId)) {
+        txObj.billId = tx.billId;
+      }
+      if (typeof tx.billMonth === 'string' && /^\d{4}-\d{2}$/.test(tx.billMonth)) {
+        txObj.billMonth = tx.billMonth;
+      }
+      safeTransactions.push(txObj);
     }
 
     const state = createEmptyState();
     state.transactions = safeTransactions;
     state.budgets = sanitizeBudgets(clean.budgets);
     state.goals = sanitizeGoals(clean.goals);
-    if (Array.isArray(clean.bills)) state.bills = clean.bills;
-    if (clean.billPayments && typeof clean.billPayments === 'object' && !Array.isArray(clean.billPayments)) {
-      state.billPayments = clean.billPayments;
-    }
+    state.bills = sanitizeBills(clean.bills);
+    state.billPayments = sanitizeBillPayments(clean.billPayments);
 
     return { ok: true, state };
   }
@@ -547,6 +656,7 @@
     EXPENSE_CATEGORIES,
     INCOME_CATEGORIES,
     OWNERS,
+    BILL_PRESETS,
     createEmptyState,
     stripProto,
     escapeHtml,
@@ -568,6 +678,7 @@
     setCategoryBudgetCents,
     calcBudgetStatusList,
     calcGoalMetrics,
+    getMonthBillsStatus,
     validateBackupPayload,
     getGreeting
   };
