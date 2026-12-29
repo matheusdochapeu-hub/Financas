@@ -83,18 +83,17 @@
       .join('');
 
     const monthBtns = C.MONTHS.map((m) => {
-      const active = m.idx === ui.month ? ' active' : '';
-      return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${m.tint}">${m.short}</button>`;
+      const isActive = m.idx === ui.month;
+      const bg = isActive ? 'var(--bg)' : m.tint;
+      return `<button type="button" class="month-chip${isActive ? ' active' : ''}" data-month="${m.idx}" style="background:${bg}">${m.short}</button>`;
     }).join('');
 
     document.getElementById('periodContainer').innerHTML = `
-      <div class="period-bar">
-        <div class="year-row">
-          <span class="page-sub" style="margin:0;font-weight:600;">Período</span>
-          <select id="yearSelect" class="year-select" aria-label="Selecionar ano">${yearOpts}</select>
-        </div>
-        <div class="months-grid" role="group" aria-label="Meses do ano">${monthBtns}</div>
+      <div class="planner-top-bar">
+        <span class="planner-top-label">Meses · ${ui.year}</span>
+        <select id="yearSelect" class="year-select" aria-label="Selecionar ano">${yearOpts}</select>
       </div>
+      <div class="months-tabs-edge" role="group" aria-label="Meses do ano">${monthBtns}</div>
     `;
 
     document.getElementById('summaryShell').style.setProperty('--month-tint', C.MONTHS[ui.month].tint);
@@ -327,8 +326,9 @@
       : ui.ownerFilter === 'scarlet'
         ? 'Scarlet'
         : 'Scarlet e Matheus';
+    document.getElementById('plannerYearTag').textContent = `Planner Financeiro · ${ui.year}`;
     document.getElementById('greetingTitle').textContent = `${C.getGreeting()}, ${who}`;
-    document.getElementById('greetingSub').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
+    document.getElementById('greetingSub').textContent = `${C.MONTHS[ui.month].name} de ${ui.year} · seu ritmo, do seu jeito`;
 
     document.querySelectorAll('[data-owner-filter]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.ownerFilter === ui.ownerFilter);
