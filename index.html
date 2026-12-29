@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="color-scheme" content="light only">
+  <meta name="theme-color" content="#B5542E">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Finanças">
+  <title>Finanças · Scarlet &amp; Matheus</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light only;
+      --bg: #FBF5F0;
+      --surface: #FFFFFF;
+      --line: #E8DAD0;
+      --line-soft: #F1E6DE;
+      --text: #2D201A;
+      --muted: #766257;
+      --accent: #B5542E;
+      --accent-hover: #944120;
+      --accent-soft: #FAECE5;
+      --green-bg: #ECF7EE;
+      --green-fg: #235F34;
+      --red-bg: #FCECEC;
+      --red-fg: #A33333;
+      --yellow-bg: #FEF7E4;
+      --yellow-fg: #8C6210;
+      --orange-bg: #FFF0E4;
+      --orange-fg: #B85218;
+      --month-tint: #FFF6EE;
+      --sidebar-w: 220px;
+      --nav-h: 64px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .serif { font-family: 'Fraunces', Georgia, serif; }
+    .hidden { display: none !important; }
+
+    .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+
+    .side-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: calc(var(--nav-h) + env(safe-area-inset-bottom));
+      padding-bottom: env(safe-area-inset-bottom);
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      z-index: 40;
+    }
+    .brand-block { display: none; }
+
+    .nav-btn {
+      flex: 1;
+      height: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      padding: 6px 2px;
+    }
+    .nav-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.9; }
+    .nav-btn.active { color: var(--accent); }
+
+    .main-area {
+      flex: 1;
+      padding: 16px 14px calc(var(--nav-h) + 92px + env(safe-area-inset-bottom));
+      max-width: 960px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    @media (min-width: 768px) {
+      .side-nav {
+        top: 0;
+        right: auto;
+        bottom: 0;
+        width: var(--sidebar-w);
+        height: 100vh;
+        flex-direction: column;
+        justify-content: flex-start;
+        align-items: stretch;
+        border-top: 0;
+        border-right: 1px solid var(--line);
+        padding: 24px 14px;
+        gap: 6px;
+      }
+      .brand-block {
+        display: block;
+        padding: 4px 10px 18px;
+        margin-bottom: 10px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .brand-title { font-size: 20px; font-weight: 700; margin: 0; color: var(--text); }
+      .brand-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+      .nav-btn {
+        flex: 0 0 auto;
+        height: auto;
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 10px;
+        padding: 11px 12px;
+        border-radius: 10px;
+        font-size: 14px;
+      }
+      .nav-btn.active { background: var(--accent-soft); }
+      .main-area {
+        margin-left: var(--sidebar-w);
+        padding: 28px 32px 96px;
+        max-width: calc(100% - var(--sidebar-w));
+      }
+      .main-inner { max-width: 880px; margin: 0 auto; }
+    }
+
+    .storage-banner {
+      background: #FFF0E4;
+      border: 1px solid #D97A42;
+      color: #7B2D0B;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+
+    .update-banner {
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      padding: 10px 14px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      font-size: 13px;
+    }
+
+    .top-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .page-title { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+    .page-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+
+    .owner-pills {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .pill-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .pill-btn.active { background: var(--accent); color: #FFF; }
+
+    .period-bar {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 10px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .year-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .year-select {
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    .months-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 5px;
+    }
+    @media (min-width: 640px) {
+      .months-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    }
+    .month-chip {
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      padding: 7px 2px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+    }
+    .month-chip.active {
+      border: 1.5px solid var(--accent);
+      color: var(--accent-hover);
+      font-weight: 700;
+    }
+
+    .summary-shell {
+      background: var(--month-tint);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .hero-free {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .hero-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .hero-value { font-size: 32px; font-weight: 700; margin: 4px 0; color: var(--text); }
+    .hero-value.neg { color: var(--red-fg); }
+    .hero-daily { font-size: 13px; color: var(--muted); }
+    .neg-alert {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--red-bg);
+      color: var(--red-fg);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (min-width: 640px) {
+      .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .kpi-card { border-radius: 12px; padding: 12px; border: 1px solid rgba(0, 0, 0, 0.06); }
+    .kpi-card.green { background: var(--green-bg); color: var(--green-fg); }
+    .kpi-card.red { background: var(--red-bg); color: var(--red-fg); }
+    .kpi-card.yellow { background: var(--yellow-bg); color: var(--yellow-fg); }
+    .kpi-card.orange { background: var(--orange-bg); color: var(--orange-fg); }
+    .kpi-lbl { font-size: 12px; font-weight: 600; opacity: 0.9; }
+    .kpi-val { font-size: 19px; font-weight: 700; margin-top: 3px; }
+    .kpi-sub { font-size: 11px; opacity: 0.8; margin-top: 2px; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    @media (min-width: 768px) {
+      .grid-2 { grid-template-columns: 1fr 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .card-title { font-size: 17px; font-weight: 600; margin: 0; }
+
+    .donut-wrap { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+    @media (min-width: 480px) {
+      .donut-wrap { flex-direction: row; align-items: center; }
+    }
+    .donut-svg { width: 156px; height: 156px; flex-shrink: 0; }
+    .legend-list { flex: 1; width: 100%; display: flex; flex-direction: column; gap: 7px; }
+    .legend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+    .legend-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+    /* Budget & Progress bars */
+    .budget-item { padding: 12px 0; border-top: 1px solid var(--line-soft); }
+    .budget-item:first-child { border-top: 0; padding-top: 2px; }
+    .budget-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .budget-vals { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin: 6px 0; }
+    .bar-track { height: 9px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width .2s; }
+    .status-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .status-badge.ok { background: var(--green-bg); color: var(--green-fg); }
+    .status-badge.warn { background: var(--yellow-bg); color: var(--yellow-fg); }
+    .status-badge.over { background: var(--red-bg); color: var(--red-fg); }
+    .status-badge.none { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+
+    /* Goals */
+    .goal-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .goal-nums { font-size: 14px; margin: 6px 0 8px; color: var(--muted); }
+    .goal-nums strong { color: var(--text); font-size: 18px; }
+    .goal-insight {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--line-soft);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .goal-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .goal-hist { margin-top: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+    .hist-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 0;
+      font-size: 13px;
+      border-top: 1px solid var(--line-soft);
+    }
+    .hist-row:first-child { border-top: 0; }
+
+    /* Transactions list */
+    .tx-list { display: flex; flex-direction: column; }
+    .tx-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 0;
+      border-top: 1px solid var(--line-soft);
+    }
+    .tx-row:first-child { border-top: 0; padding-top: 4px; }
+    .tx-main { min-width: 0; flex: 1; }
+    .tx-desc { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+    .tx-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .cat-tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--text); }
+    .owner-tag { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 11px; }
+    .tx-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+    .tx-amt { font-weight: 700; font-size: 14px; }
+    .tx-amt.income { color: var(--green-fg); }
+    .tx-amt.expense { color: var(--red-fg); }
+    .tx-actions { display: flex; gap: 6px; }
+
+    .btn, .btn-ghost, .btn-sm {
+      font-family: inherit;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn { background: var(--accent); color: #FFF; border: 0; padding: 11px 16px; font-size: 14px; min-height: 44px; }
+    .btn:hover { background: var(--accent-hover); }
+    .btn-ghost { background: var(--surface); color: var(--accent); border: 1px solid var(--line); padding: 10px 14px; font-size: 14px; min-height: 44px; }
+    .btn-sm { background: transparent; color: var(--accent); border: 1px solid var(--line); padding: 5px 9px; font-size: 12px; min-height: 32px; }
+    .btn-sm.danger { color: var(--red-fg); }
+
+    .fab {
+      position: fixed;
+      right: 18px;
+      bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom));
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 0;
+      background: var(--accent);
+      color: #FFF;
+      font-size: 28px;
+      line-height: 1;
+      cursor: pointer;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(45, 32, 26, 0.16);
+    }
+    .fab:hover { background: var(--accent-hover); }
+    @media (min-width: 768px) { .fab { bottom: 26px; right: 28px; } }
+
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(45, 32, 26, 0.45);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 100;
+      padding: 0;
+    }
+    @media (min-width: 640px) { .modal-bg { align-items: center; padding: 16px; } }
+    .modal-box {
+      width: 100%;
+      max-width: 460px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px 18px 0 0;
+      padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+      max-height: 92vh;
+      overflow-y: auto;
+    }
+    @media (min-width: 640px) { .modal-box { border-radius: 18px; padding: 20px; } }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+    .input, .select, .textarea {
+      width: 100%;
+      font-family: inherit;
+      font-size: 15px;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      min-height: 44px;
+    }
+    .textarea { min-height: 110px; resize: vertical; font-size: 13px; }
+    .seg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .seg-row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .seg-btn {
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 10px;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .seg-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
+
+    .confirm-box {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--yellow-bg);
+      border: 1px solid #DFB955;
+      font-size: 13px;
+    }
+    .confirm-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .status-msg { margin-top: 8px; font-size: 13px; font-weight: 600; }
+    .status-msg.ok { color: var(--green-fg); }
+    .status-msg.err { color: var(--red-fg); }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bottom));
+      background: var(--text);
+      color: #FFF;
+      padding: 10px 14px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      z-index: 120;
+    }
+    .toast button {
+      border: 0;
+      background: transparent;
+      color: #F4A986;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      padding: 4px 6px;
+    }
+    @media (min-width: 768px) { .toast { bottom: 26px; } }
+
+    .empty-txt { font-size: 13px; color: var(--muted); padding: 12px 0; }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <nav class="side-nav" aria-label="Navegação principal">
+      <div class="brand-block">
+        <div class="brand-title serif">Finanças</div>
+        <div class="brand-sub">Scarlet &amp; Matheus</div>
+      </div>
+      <button type="button" class="nav-btn active" data-tab="inicio">
+        <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Início</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="extrato">
+        <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        <span>Extrato</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="orcamento">
+        <svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9m5 7V5m5 11v-5"/></svg>
+        <span>Orçamento</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="metas">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Metas</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="backup">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        <span>Backup</span>
+      </button>
+    </nav>
+
+    <main class="main-area">
+      <div class="main-inner">
+        <div id="storageAlert" class="storage-banner hidden" role="alert">
+          Aviso: o navegador bloqueou o salvamento automático (localStorage). Faça backup em texto antes de fechar a página.
+        </div>
+
+        <div id="updateBanner" class="update-banner hidden">
+          <span>Nova versão disponível.</span>
+          <button type="button" class="btn-sm" id="btnApplyUpdate">Atualizar</button>
+        </div>
+
+        <!-- Tela: Início -->
+        <section id="view-inicio" class="tab-view">
+          <div class="top-row">
+            <div>
+              <h1 id="greetingTitle" class="page-title serif"></h1>
+              <div id="greetingSub" class="page-sub"></div>
+            </div>
+            <div class="owner-pills" role="group" aria-label="Filtro por pessoa">
+              <button type="button" class="pill-btn active" data-owner-filter="todos">Todos</button>
+              <button type="button" class="pill-btn" data-owner-filter="matheus">Matheus</button>
+              <button type="button" class="pill-btn" data-owner-filter="scarlet">Scarlet</button>
+            </div>
+          </div>
+
+          <div id="periodContainer"></div>
+
+          <div id="summaryShell" class="summary-shell">
+            <div class="hero-free">
+              <div class="hero-label">Livre para gastar</div>
+              <div id="heroFreeValue" class="hero-value serif">R$ 0,00</div>
+              <div id="heroDailyText" class="hero-daily"></div>
+              <div id="heroNegAlert" class="neg-alert hidden">
+                O mês passou do que entrou. Revise seus lançamentos para equilibrar o saldo.
+              </div>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card green">
+                <div class="kpi-lbl">Entrou</div>
+                <div id="kpiEntrou" class="kpi-val serif">R$ 0,00</div>
+              </div>
+              <div class="kpi-card red">
+                <div class="kpi-lbl">Saiu</div>
+                <div id="kpiSaiu" class="kpi-val serif">R$ 0,00</div>
+              </div>
+              <div class="kpi-card yellow">
+                <div class="kpi-lbl">Guardado</div>
+                <div id="kpiGuardado" class="kpi-val serif">R$ 0,00</div>
+                <div class="kpi-sub">em metas no mês</div>
+              </div>
+              <div class="kpi-card orange">
+                <div class="kpi-lbl">A pagar</div>
+                <div id="kpiAPagar" class="kpi-val serif">R$ 0,00</div>
+                <div class="kpi-sub">contas fixas (Etapa 3)</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Gastos por categoria</h2>
+              </div>
+              <div id="donutContainer"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Próximas contas</h2>
+              </div>
+              <div id="upcomingBillsBox" class="empty-txt">
+                Nenhuma conta fixa cadastrada ainda (disponível na Etapa 3).
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Últimos lançamentos</h2>
+              <button type="button" class="btn-sm" id="btnGoExtrato">Ver extrato</button>
+            </div>
+            <div id="recentTxList"></div>
+          </div>
+        </section>
+
+        <!-- Tela: Extrato -->
+        <section id="view-extrato" class="tab-view hidden">
+          <div class="top-row">
+            <div>
+              <h1 class="page-title serif">Extrato</h1>
+              <div id="extratoPeriodLabel" class="page-sub"></div>
+            </div>
+            <div class="owner-pills" role="group" aria-label="Filtrar tipo">
+              <button type="button" class="pill-btn active" data-type-filter="all">Todos</button>
+              <button type="button" class="pill-btn" data-type-filter="income">Receitas</button>
+              <button type="button" class="pill-btn" data-type-filter="expense">Despesas</button>
+            </div>
+          </div>
+
+          <div id="extratoOwnerNotice" class="page-sub" style="margin-bottom:10px;"></div>
+
+          <div class="card">
+            <div id="extratoList"></div>
+          </div>
+        </section>
+
+        <!-- Tela: Orçamento -->
+        <section id="view-orcamento" class="tab-view hidden">
+          <div class="top-row">
+            <div>
+              <h1 class="page-title serif">Orçamento</h1>
+              <div id="budgetPeriodLabel" class="page-sub"></div>
+            </div>
+          </div>
+          <p class="page-sub" style="margin-top:0;margin-bottom:14px;">
+            O limite definido em cada categoria vale para os meses seguintes até você alterar.
+          </p>
+          <div class="card">
+            <div id="budgetList"></div>
+          </div>
+        </section>
+
+        <!-- Tela: Metas -->
+        <section id="view-metas" class="tab-view hidden">
+          <div class="top-row">
+            <div>
+              <h1 class="page-title serif">Metas</h1>
+              <div class="page-sub">Acompanhe objetivos, ritmo atual e histórico de aportes</div>
+            </div>
+            <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
+          </div>
+          <div id="goalsList"></div>
+        </section>
+
+        <!-- Tela: Backup -->
+        <section id="view-backup" class="tab-view hidden">
+          <div class="top-row">
+            <div>
+              <h1 class="page-title serif">Backup</h1>
+              <div class="page-sub">Salve e restaure seus dados sem depender de servidor</div>
+            </div>
+            <button type="button" class="btn-ghost hidden" id="btnInstallPwa">Instalar app</button>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Exportar em texto</h2>
+            </div>
+            <p class="page-sub" style="margin-top:0;">
+              Copia todos os seus lançamentos, orçamentos e metas em JSON. Tokens de nuvem nunca entram neste texto.
+            </p>
+            <button type="button" class="btn" id="btnCopyBackup">Copiar todos os dados</button>
+            <div id="copyStatus" class="status-msg ok hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Restaurar de texto</h2>
+            </div>
+            <div class="field">
+              <label for="backupPasteArea">Cole o texto do backup abaixo</label>
+              <textarea id="backupPasteArea" class="textarea" placeholder='{"version":1,"transactions":[...]}'></textarea>
+            </div>
+            <button type="button" class="btn-ghost" id="btnValidateRestore">Validar e restaurar</button>
+            <div id="restoreError" class="status-msg err hidden"></div>
+            <div id="restoreConfirmBox" class="confirm-box hidden">
+              <div id="restoreConfirmText"></div>
+              <div class="confirm-actions">
+                <button type="button" class="btn" id="btnConfirmRestore">Confirmar restauração</button>
+                <button type="button" class="btn-ghost" id="btnCancelRestore">Cancelar</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Nuvem (Google Sheets / Apps Script)</h2>
+            </div>
+            <p class="page-sub" style="margin-top:0;">
+              Opcional: conecte sua planilha com <code>apps_script.gs</code> para sincronizar entre celular e notebook.
+            </p>
+            <div class="field">
+              <label for="cloudUrlInput">URL do Apps Script (https://script.google.com/...)</label>
+              <input id="cloudUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
+            </div>
+            <div class="field">
+              <label for="cloudTokenInput">Token de segurança (SHEETS_SECRET_TOKEN)</label>
+              <input id="cloudTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole seu token secreto">
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn" id="btnCloudPush">Enviar para planilha</button>
+              <button type="button" class="btn-ghost" id="btnCloudPull">Puxar da planilha</button>
+            </div>
+            <div id="cloudStatus" class="status-msg hidden"></div>
+            <div id="cloudConfirmBox" class="confirm-box hidden">
+              <div id="cloudConfirmText"></div>
+              <div class="confirm-actions">
+                <button type="button" class="btn" id="btnConfirmCloudPull">Substituir dados locais</button>
+                <button type="button" class="btn-ghost" id="btnCancelCloudPull">Cancelar</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Botão + sempre visível -->
+  <button type="button" class="fab" id="btnOpenNewTx" aria-label="Novo lançamento">+</button>
+
+  <!-- Modal: Lançamento -->
+  <div id="txModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="txModalTitle" class="card-title serif">Novo lançamento</h2>
+        <button type="button" class="btn-sm" id="btnCloseTxModal">Fechar</button>
+      </div>
+      <form id="txForm" novalidate>
+        <input type="hidden" id="txEditId">
+        <div class="field">
+          <label>Tipo</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-tx-type="expense">Despesa</button>
+            <button type="button" class="seg-btn" data-tx-type="income">Receita</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="txAmount">Valor (R$)</label>
+          <input id="txAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="txCategory">Categoria</label>
+          <select id="txCategory" class="select"></select>
+        </div>
+        <div class="field">
+          <label>Titular</label>
+          <div class="seg-row-3">
+            <button type="button" class="seg-btn active" data-tx-owner="casal">Casal</button>
+            <button type="button" class="seg-btn" data-tx-owner="matheus">Matheus</button>
+            <button type="button" class="seg-btn" data-tx-owner="scarlet">Scarlet</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="txDescription">Descrição</label>
+          <input id="txDescription" class="input" type="text" maxlength="120" placeholder="Ex.: Mercado, Salário, Atendimento">
+        </div>
+        <div class="field">
+          <label for="txDate">Data</label>
+          <input id="txDate" class="input" type="date" required>
+        </div>
+        <div id="txFormError" class="status-msg err hidden"></div>
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button type="submit" class="btn" style="flex:1;">Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Limite de Orçamento -->
+  <div id="budgetModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="budgetModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="budgetModalTitle" class="card-title serif">Definir limite</h2>
+        <button type="button" class="btn-sm" id="btnCloseBudgetModal">Fechar</button>
+      </div>
+      <form id="budgetForm" novalidate>
+        <input type="hidden" id="budgetCatId">
+        <p id="budgetModalDesc" class="page-sub" style="margin-top:0;"></p>
+        <div class="field">
+          <label for="budgetLimitInput">Limite mensal (R$)</label>
+          <input id="budgetLimitInput" class="input" type="text" inputmode="decimal" placeholder="Ex.: 2.500,00" autocomplete="off">
+        </div>
+        <div id="budgetFormError" class="status-msg err hidden"></div>
+        <div style="display:flex;gap:8px;margin-top:14px;">
+          <button type="submit" class="btn" style="flex:1;">Salvar limite</button>
+          <button type="button" class="btn-ghost" id="btnClearBudgetLimit">Remover limite</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Nova / Editar Meta -->
+  <div id="goalModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="goalModalTitle" class="card-title serif">Nova meta</h2>
+        <button type="button" class="btn-sm" id="btnCloseGoalModal">Fechar</button>
+      </div>
+      <form id="goalForm" novalidate>
+        <input type="hidden" id="goalEditId">
+        <div class="field">
+          <label for="goalName">Nome da meta</label>
+          <input id="goalName" class="input" type="text" maxlength="80" placeholder="Ex.: Reserva de emergência, Viagem" required>
+        </div>
+        <div class="field">
+          <label for="goalTarget">Valor total desejado (R$)</label>
+          <input id="goalTarget" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="goalInitial">Quanto já tenho guardado antes desta meta (R$)</label>
+          <input id="goalInitial" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="goalDate">Data objetivo</label>
+          <input id="goalDate" class="input" type="date" required>
+        </div>
+        <div class="field">
+          <label>Titular</label>
+          <div class="seg-row-3">
+            <button type="button" class="seg-btn active" data-goal-owner="casal">Casal</button>
+            <button type="button" class="seg-btn" data-goal-owner="matheus">Matheus</button>
+            <button type="button" class="seg-btn" data-goal-owner="scarlet">Scarlet</button>
+          </div>
+        </div>
+        <div id="goalFormError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar meta</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Movimentar / Editar Histórico da Meta -->
+  <div id="goalMoveModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="goalMoveTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="goalMoveTitle" class="card-title serif">Guardar na meta</h2>
+        <button type="button" class="btn-sm" id="btnCloseGoalMoveModal">Fechar</button>
+      </div>
+      <form id="goalMoveForm" novalidate>
+        <input type="hidden" id="goalMoveGoalId">
+        <input type="hidden" id="goalMoveEntryId">
+        <div class="field">
+          <label>Movimento</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-move-type="deposit">Guardar</button>
+            <button type="button" class="seg-btn" data-move-type="withdraw">Retirar</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="goalMoveAmount">Valor (R$)</label>
+          <input id="goalMoveAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="goalMoveDate">Data</label>
+          <input id="goalMoveDate" class="input" type="date" required>
+        </div>
+        <div id="goalMoveError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Confirmar</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Desfazer -->
+  <div id="undoToast" class="toast hidden" role="status">
+    <span id="undoText">Item excluído.</span>
+    <button type="button" id="btnUndoDelete">Desfazer</button>
+  </div>
+
+  <script src="./core.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
