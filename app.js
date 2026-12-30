@@ -9,6 +9,7 @@
   const CLOUD_KEY = 'financas_ms_cloud_v1';
   const UI_KEY = 'financas_ms_ui_v1';
   const WALLPAPER_KEY = 'financas_ms_wallpaper_v1';
+  const BILL_NOTIF_KEY = 'financas_bill_notif_last_v1';
   const DEFAULT_ACCENT = '#B5542E';
   const DEFAULT_TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'relatorios', 'orcamento', 'metas', 'beneficios', 'backup'];
   const TAB_LABELS = {
@@ -117,6 +118,7 @@
     undoTimer: null,
     deferredInstallPrompt: null,
     waitingWorker: null,
+    billAlertDismissedSig: '',
     fisioSyncing: false,
     fisioError: '',
     faturaSubTab: 'faturas',
@@ -3986,6 +3988,7 @@
     renderBillsAndCalendar();
     renderBenefitsAndPurchases();
     renderScarletFisioCard();
+    renderBillAlerts();
     renderHomeSetupCard();
     renderFaturasView();
     if (ui.tab === 'relatorios') renderRelatoriosView();
@@ -4024,6 +4027,144 @@
       <div class="setup-step"><span>1. Lance o primeiro gasto ou entrada</span><button type="button" class="btn-sm" data-setup="tx">Lançar</button></div>
       <div class="setup-step"><span>2. Cadastre as contas fixas do mês</span><button type="button" class="btn-sm" data-setup="bills">Contas</button></div>
       <div class="setup-step"><span>3. Conecte o App Fisio da Scarlet para ver a previsão</span><button type="button" class="btn-sm" data-setup="fisio">Conectar</button></div>`;
+  }
+
+  function formatBillAlertHeadline(alerts) {
+    const parts = [];
+    if (alerts.tomorrow.length) {
+      parts.push(`${alerts.tomorrow.length} ${alerts.tomorrow.length === 1 ? 'conta vence amanhã' : 'contas vencem amanhã'}`);
+    }
+    if (alerts.today.length) {
+      parts.push(`${alerts.today.length} ${alerts.today.length === 1 ? 'vence hoje' : 'vencem hoje'}`);
+    }
+    if (alerts.overdue.length) {
+      parts.push(`${alerts.overdue.length} ${alerts.overdue.length === 1 ? 'em atraso' : 'em atraso'}`);
+    }
+    return parts.join(' · ');
+  }
+
+  function buildBillNotificationBody(alerts) {
+    const rows = [];
+    alerts.tomorrow.forEach((b) => rows.push(`Amanhã: ${b.name} (${C.formatBRL(b.effectiveAmountCents)})`));
+    alerts.today.forEach((b) => rows.push(`Hoje: ${b.name} (${C.formatBRL(b.effectiveAmountCents)})`));
+    if (!rows.length) {
+      alerts.overdue.slice(0, 3).forEach((b) => rows.push(`Atrasada: ${b.name} (${C.formatBRL(b.effectiveAmountCents)})`));
+    }
+    const extra = alerts.all.length - rows.length;
+    const text = rows.slice(0, 3).join(' • ');
+    return extra > 0 ? `${text} (+${extra})` : text;
+  }
+
+  async function showDeviceBillNotification(title, body, tag) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
+    const opts = {
+      body,
+      tag: tag || 'financas-bills-alert',
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      renotify: false
+    };
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg && typeof reg.showNotification === 'function') {
+          await reg.showNotification(title, opts);
+          return true;
+        }
+      }
+      new Notification(title, opts);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function maybeTriggerMobileBillNotifications(alerts) {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (!alerts || !alerts.all.length) return;
+    const sig = `${alerts.todayISO}|${alerts.all.map((b) => `${b.id}:${b.daysUntil}`).join(',')}`;
+    try {
+      if (localStorage.getItem(BILL_NOTIF_KEY) === sig) return;
+      localStorage.setItem(BILL_NOTIF_KEY, sig);
+    } catch (_) {}
+    const title = alerts.tomorrow.length
+      ? 'Conta próxima do vencimento (amanhã)'
+      : 'Lembrete de contas a pagar';
+    showDeviceBillNotification(title, buildBillNotificationBody(alerts), `financas-bills-${alerts.todayISO}`);
+  }
+
+  function renderBillAlerts() {
+    if (typeof C.getUpcomingBillAlerts !== 'function') return;
+    const cfg = C.sanitizeBillAlerts ? C.sanitizeBillAlerts(state.billAlerts) : (state.billAlerts || {});
+    const alerts = C.getUpcomingBillAlerts(state, ui.ownerFilter);
+    const sig = `${alerts.todayISO}|${alerts.all.map((b) => `${b.id}:${b.dueDateISO}:${b.status}`).join(',')}`;
+
+    const banner = document.getElementById('billAlertBanner');
+    if (banner) {
+      const showBanner = cfg.inAppEnabled !== false && alerts.all.length > 0 && ui.billAlertDismissedSig !== sig;
+      if (showBanner) {
+        const canAskPush = typeof Notification !== 'undefined' && Notification.permission === 'default';
+        const preview = alerts.all.slice(0, 4).map((b) => {
+          const when = b.daysUntil === 1
+            ? 'Vence amanhã'
+            : (b.daysUntil === 0 ? 'Vence hoje' : `Atrasada (${C.formatDateBR(b.dueDateISO)})`);
+          return `
+            <button type="button" class="budget-uncat-item" data-go-bills-alert="1">
+              <span><strong>${C.escapeHtml(b.name)}</strong> · <span style="color:var(--muted);">${C.escapeHtml(when)}</span></span>
+              <span><strong>${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</strong></span>
+            </button>
+          `;
+        }).join('');
+        banner.innerHTML = `
+          <div class="budget-uncat-head">
+            <span>🔔 ${C.escapeHtml(formatBillAlertHeadline(alerts))}</span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${canAskPush ? '<button type="button" class="btn-sm" data-enable-bill-push="1">Ativar no celular</button>' : ''}
+              <button type="button" class="btn-sm" data-go-bills-alert="1">Ver em Contas</button>
+              <button type="button" class="btn-sm" data-dismiss-bill-alert="${C.escapeHtml(sig)}">Dispensar</button>
+            </span>
+          </div>
+          <div class="budget-uncat-list">${preview}</div>
+        `;
+        banner.classList.remove('hidden');
+      } else {
+        banner.innerHTML = '';
+        banner.classList.add('hidden');
+      }
+    }
+
+    // Atualiza card de preferências na aba Contas
+    const inAppChk = document.getElementById('chkBillInAppAlert');
+    if (inAppChk) inAppChk.checked = cfg.inAppEnabled !== false;
+    const emailChk = document.getElementById('chkBillEmailAlert');
+    if (emailChk) emailChk.checked = Boolean(cfg.emailEnabled);
+    const emailInp = document.getElementById('billAlertEmailInput');
+    if (emailInp && document.activeElement !== emailInp) {
+      emailInp.value = Array.isArray(cfg.emails) ? cfg.emails.join(', ') : '';
+    }
+    const badge = document.getElementById('billPushStatusBadge');
+    const enableBtn = document.getElementById('btnEnableBillPush');
+    if (badge) {
+      if (typeof Notification === 'undefined') {
+        badge.textContent = 'Indisponível neste navegador';
+        badge.className = 'status-badge';
+        if (enableBtn) enableBtn.disabled = true;
+      } else if (Notification.permission === 'granted') {
+        badge.textContent = 'Celular ativo ✓';
+        badge.className = 'status-badge ok';
+        if (enableBtn) enableBtn.textContent = 'Notificação ativa ✓';
+      } else if (Notification.permission === 'denied') {
+        badge.textContent = 'Bloqueado no navegador';
+        badge.className = 'status-badge over';
+        if (enableBtn) enableBtn.textContent = 'Liberar nas configs do navegador';
+      } else {
+        badge.textContent = 'Não ativado';
+        badge.className = 'status-badge warn';
+        if (enableBtn) enableBtn.textContent = 'Ativar notificação no celular';
+      }
+    }
+
+    maybeTriggerMobileBillNotifications(alerts);
   }
 
   function showUndoToast(label, undoFn) {
@@ -5649,6 +5790,57 @@
           if (ui.ownerFilter !== 'todos' && billOwner && ui.ownerFilter !== billOwner) ui.ownerFilter = 'todos';
           ui.confirmDeleteBillId = null;
           render();
+        }
+        return;
+      }
+      if (e.target.closest('[data-go-bills-alert]')) {
+        const today = new Date();
+        ui.year = today.getFullYear();
+        ui.month = today.getMonth();
+        switchTab('contas');
+        return;
+      }
+      const dismissAlert = e.target.closest('[data-dismiss-bill-alert]');
+      if (dismissAlert) {
+        ui.billAlertDismissedSig = dismissAlert.dataset.dismissBillAlert || '';
+        renderBillAlerts();
+        return;
+      }
+      if (e.target.closest('[data-enable-bill-push]') || e.target.id === 'btnEnableBillPush') {
+        if (typeof Notification === 'undefined') {
+          showUndoToast('Este navegador não suporta notificações.');
+          return;
+        }
+        if (Notification.permission === 'denied') {
+          showUndoToast('Notificações bloqueadas nas configurações do site no celular.');
+          return;
+        }
+        Notification.requestPermission().then((perm) => {
+          renderBillAlerts();
+          if (perm === 'granted') {
+            showDeviceBillNotification('Alertas ativados!', 'Você será avisado aqui com 1 dia de antecedência das contas a vencer.');
+          }
+        }).catch(() => {});
+        return;
+      }
+      if (e.target.id === 'btnTestBillPush') {
+        if (typeof Notification === 'undefined') {
+          showUndoToast('Este navegador não suporta notificações.');
+          return;
+        }
+        const sendTest = () => {
+          const alerts = C.getUpcomingBillAlerts(state, ui.ownerFilter);
+          const body = alerts.all.length
+            ? buildBillNotificationBody(alerts)
+            : 'Notificação funcionando! Avisaremos 1 dia antes das contas vencerem.';
+          showDeviceBillNotification('Teste · Finanças (Scarlet e Matheus)', body, 'financas-bills-test');
+          renderBillAlerts();
+        };
+        if (Notification.permission === 'granted') sendTest();
+        else if (Notification.permission === 'default') {
+          Notification.requestPermission().then((p) => { if (p === 'granted') sendTest(); else renderBillAlerts(); });
+        } else {
+          showUndoToast('Permita notificações nas configurações do navegador.');
         }
         return;
       }
@@ -7617,6 +7809,67 @@
       });
     }
 
+    // Preferências de alerta de contas (In-App + E-mail Apps Script)
+    const saveBillAlertPrefs = () => {
+      const inAppEl = document.getElementById('chkBillInAppAlert');
+      const emailEl = document.getElementById('chkBillEmailAlert');
+      const inpEl = document.getElementById('billAlertEmailInput');
+      state.billAlerts = C.sanitizeBillAlerts({
+        inAppEnabled: inAppEl ? inAppEl.checked : true,
+        emailEnabled: emailEl ? emailEl.checked : false,
+        emails: inpEl ? inpEl.value : '',
+        daysBefore: 1
+      });
+      saveState();
+      renderBillAlerts();
+    };
+    ['chkBillInAppAlert', 'chkBillEmailAlert'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('change', saveBillAlertPrefs);
+    });
+    const emailInputEl = document.getElementById('billAlertEmailInput');
+    if (emailInputEl) emailInputEl.addEventListener('change', saveBillAlertPrefs);
+    const btnTestEmail = document.getElementById('btnTestBillEmail');
+    if (btnTestEmail) {
+      btnTestEmail.addEventListener('click', async () => {
+        saveBillAlertPrefs();
+        const statusEl = document.getElementById('billEmailAlertStatus');
+        const setSt = (msg, err) => {
+          if (!statusEl) return;
+          statusEl.textContent = msg;
+          statusEl.className = `status-msg ${err ? 'err' : 'ok'}`;
+          statusEl.classList.remove('hidden');
+        };
+        const cfg = loadCloudConfig();
+        if (!cloudConfigValid(cfg)) {
+          setSt('Configure primeiro a URL e o Token na aba Backup (sincronização com a planilha).', true);
+          return;
+        }
+        const emails = (state.billAlerts && state.billAlerts.emails) || [];
+        btnTestEmail.disabled = true;
+        btnTestEmail.textContent = 'Enviando e-mail…';
+        try {
+          await pushCloudBackup(cfg, '', true);
+          const res = await fetch(cfg.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'sendBillAlertTest', token: cfg.token, emails })
+          });
+          const data = await res.json();
+          if (!res.ok || !data || !data.ok) {
+            throw new Error((data && data.error) || 'Atualize o apps_script.gs na planilha para ativar o envio de e-mail.');
+          }
+          const toTxt = Array.isArray(data.sentTo) && data.sentTo.length ? data.sentTo.join(', ') : 'seu e-mail Google';
+          setSt(`E-mail de teste enviado para ${toTxt}.`, false);
+        } catch (err) {
+          setSt((err && err.message) || 'Não foi possível enviar o e-mail de teste.', true);
+        } finally {
+          btnTestEmail.disabled = false;
+          btnTestEmail.textContent = 'Enviar e-mail de teste agora';
+        }
+      });
+    }
+
     // Configurações do app
     document.getElementById('btnOpenSettings').addEventListener('click', openSettings);
     document.getElementById('settingTheme').addEventListener('change', (e) => {
@@ -7727,6 +7980,11 @@
         window.location.reload();
       }
     });
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'OPEN_TAB' && event.data.tab === 'contas') {
+        switchTab('contas');
+      }
+    });
   }
 
   let lastActiveDateISO = C.localDateISO(new Date());
@@ -7748,6 +8006,7 @@
     ui.year = openToday.getFullYear();
     ui.month = openToday.getMonth();
     lastActiveDateISO = C.localDateISO(openToday);
+    if (window.location.hash === '#contas') ui.tab = 'contas';
   }
 
   bindEvents();

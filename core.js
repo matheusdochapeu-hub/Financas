@@ -96,6 +96,7 @@
       investments: [],
       bills: [],
       billPayments: {},
+      billAlerts: { inAppEnabled: true, emailEnabled: false, emails: [], daysBefore: 1 },
       purchases: [],
       benefits: null,
       deletedPurchaseIds: {},
@@ -870,6 +871,92 @@
     return list;
   }
 
+  function sanitizeBillAlerts(raw) {
+    const def = { inAppEnabled: true, emailEnabled: false, emails: [], daysBefore: 1 };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return def;
+    const rawList = Array.isArray(raw.emails)
+      ? raw.emails
+      : (typeof raw.emails === 'string' ? raw.emails.split(/[,;\s]+/) : []);
+    const emails = [];
+    const seen = new Set();
+    for (const entry of rawList) {
+      const clean = String(entry || '').trim().toLowerCase().slice(0, 120);
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(clean) || seen.has(clean)) continue;
+      seen.add(clean);
+      emails.push(clean);
+      if (emails.length >= 10) break;
+    }
+    const daysRaw = Number(raw.daysBefore);
+    const daysBefore = Number.isInteger(daysRaw) && daysRaw >= 0 && daysRaw <= 7 ? daysRaw : 1;
+    return {
+      inAppEnabled: raw.inAppEnabled !== false,
+      emailEnabled: Boolean(raw.emailEnabled),
+      emails,
+      daysBefore
+    };
+  }
+
+  // Retorna contas a pagar próximas do vencimento (padrão: 1 dia de antecedência) e atrasadas,
+  // cobrindo inclusive virada de mês/ano (ex.: 31/12 detectando 01/01) e contas únicas ou recorrentes.
+  function getUpcomingBillAlerts(state, ownerFilter, refDate, daysAhead) {
+    const cfg = sanitizeBillAlerts(state && state.billAlerts);
+    const daysBefore = Number.isInteger(daysAhead) && daysAhead >= 0 ? daysAhead : (cfg.daysBefore || 1);
+    const ref = refDate || new Date();
+    const todayISO = localDateISO(ref);
+    const targetISO = addDaysISO(todayISO, daysBefore);
+
+    const monthsToCheck = [];
+    const seenMonths = new Set();
+    const addMonthFromISO = (iso) => {
+      const mk = String(iso || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(mk) && !seenMonths.has(mk)) {
+        seenMonths.add(mk);
+        monthsToCheck.push({ year: Number(mk.slice(0, 4)), month: Number(mk.slice(5, 7)) - 1 });
+      }
+    };
+    addMonthFromISO(todayISO);
+    addMonthFromISO(targetISO);
+
+    const overdue = [];
+    const today = [];
+    const tomorrow = [];
+    const seenKeys = new Set();
+
+    for (const ym of monthsToCheck) {
+      const bills = getMonthBillsStatus(state, ym.year, ym.month, ownerFilter, ref);
+      for (const b of bills) {
+        if (!b || b.status === 'paid') continue;
+        const key = `${b.id}|${b.dueDateISO}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const daysUntil = diffDaysISO(todayISO, b.dueDateISO);
+        const item = { ...b, daysUntil };
+        if (daysUntil < 0) {
+          overdue.push(item);
+        } else if (daysUntil === 0) {
+          today.push(item);
+        } else if (daysUntil <= daysBefore) {
+          tomorrow.push(item);
+        }
+      }
+    }
+
+    const soon = tomorrow.concat(today);
+    const all = tomorrow.concat(today, overdue);
+    const totalCents = all.reduce((s, b) => s + (b.effectiveAmountCents || 0), 0);
+    return {
+      todayISO,
+      targetISO,
+      daysBefore,
+      overdue,
+      today,
+      tomorrow,
+      soon,
+      all,
+      totalCents
+    };
+  }
+
   function sanitizeBillCoreFields(raw, validExpenseIds, validOwners) {
     if (!raw || typeof raw !== 'object') return null;
     if (!Number.isInteger(raw.amountCents) || raw.amountCents <= 0 || raw.amountCents > MAX_AMOUNT_CENTS) return null;
@@ -1396,6 +1483,7 @@
     state.investments = sanitizeInvestments(clean.investments);
     state.bills = sanitizeBills(clean.bills, customCategories);
     state.billPayments = sanitizeBillPayments(clean.billPayments);
+    state.billAlerts = sanitizeBillAlerts(clean.billAlerts);
     state.purchases = sanitizePurchases(clean.purchases);
     state.benefits = sanitizeBenefits(clean.benefits);
     state.faturas = sanitizeFaturas(clean.faturas);
@@ -1584,6 +1672,8 @@
     calcGoalMetrics,
     resolveBillForMonth,
     getMonthBillsStatus,
+    sanitizeBillAlerts,
+    getUpcomingBillAlerts,
     validateBackupPayload,
     mergeMaracajuBackupPayload,
     normalizeAppsScriptUrl,

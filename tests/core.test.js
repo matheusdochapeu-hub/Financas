@@ -1213,3 +1213,38 @@ test('Relatórios e Orçamento: isExpenseItemUncategorized identifica itens sem 
   F.reclassifyItem(f, 'Loja Desconhecida', scopeKey, 'casa', false);
   assert.equal(C.isExpenseItemUncategorized(state, F, { sourceType: 'faturas', desc: 'Loja Desconhecida', scopeKey }), false);
 });
+
+test('Alertas de vencimento: detecta contas 1 dia antes (inclusive na virada do mês/ano), hoje e atrasadas', () => {
+  const state = C.createEmptyState();
+  state.bills = [
+    { id: 'b_ano_novo', name: 'Aluguel Janeiro', amountCents: 220000, dueDay: 1, category: 'casa', owner: 'casal', startMonth: '2027-01', recurring: false, active: true },
+    { id: 'b_hoje', name: 'Internet', amountCents: 12000, dueDay: 31, category: 'casa', owner: 'casal', recurring: true, active: true },
+    { id: 'b_atrasada', name: 'Energia', amountCents: 25000, dueDay: 15, category: 'casa', owner: 'matheus', recurring: true, active: true },
+    { id: 'b_paga', name: 'Água', amountCents: 8000, dueDay: 1, category: 'casa', owner: 'casal', startMonth: '2027-01', recurring: true, active: true },
+    { id: 'b_longe', name: 'Academia', amountCents: 15000, dueDay: 10, category: 'casa', owner: 'casal', startMonth: '2027-01', recurring: true, active: true }
+  ];
+  state.billPayments['2027-01'] = { b_paga: { txId: 'tx_1', amountCents: 8000, date: '2026-12-30' } };
+  state.billAlerts = C.sanitizeBillAlerts({
+    inAppEnabled: true,
+    emailEnabled: true,
+    emails: ['Matheus@Exemplo.com', 'invalido', 'scarlet@exemplo.com', 'matheus@exemplo.com'],
+    daysBefore: 1
+  });
+  assert.deepEqual(state.billAlerts.emails, ['matheus@exemplo.com', 'scarlet@exemplo.com']);
+  assert.equal(state.billAlerts.daysBefore, 1);
+
+  // Referência 31/12/2026 -> deve detectar Aluguel Janeiro vencendo em 01/01/2027 (1 dia antes)
+  const alerts = C.getUpcomingBillAlerts(state, 'todos', new Date(2026, 11, 31));
+  assert.deepEqual(alerts.tomorrow.map((b) => b.id), ['b_ano_novo']);
+  assert.equal(alerts.tomorrow[0].dueDateISO, '2027-01-01');
+  assert.equal(alerts.tomorrow[0].daysUntil, 1);
+  assert.deepEqual(alerts.today.map((b) => b.id), ['b_hoje']);
+  assert.deepEqual(alerts.overdue.map((b) => b.id), ['b_atrasada']);
+  // b_paga foi paga e b_longe (dia 10) está a mais de 1 dia
+  assert.equal(alerts.all.some((b) => b.id === 'b_paga' || b.id === 'b_longe'), false);
+
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.billAlerts.emailEnabled, true);
+  assert.deepEqual(reloaded.state.billAlerts.emails, ['matheus@exemplo.com', 'scarlet@exemplo.com']);
+});

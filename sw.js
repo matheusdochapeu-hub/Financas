@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v42';
+const CACHE_NAME = 'financas-pwa-v43';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -32,6 +32,22 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.focus();
+          client.postMessage({ type: 'OPEN_TAB', tab: 'contas' });
+          return;
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('./#contas');
+    })
+  );
 });
 
 self.addEventListener('fetch', (event) => {

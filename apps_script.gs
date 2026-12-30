@@ -11,6 +11,8 @@ const PROP_UPDATED_AT = 'BACKUP_UPDATED_AT';
 const PROP_HASH = 'BACKUP_HASH';
 const PROP_SIZE = 'BACKUP_SIZE';
 const PROP_CHUNKS = 'BACKUP_CHUNKS';
+const PROP_LAST_ALERT_SENT = 'LAST_BILL_ALERT_KEY';
+const PROP_ALERT_EMAILS = 'BILL_ALERT_EMAILS';
 
 function jsonOut_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
@@ -108,6 +110,225 @@ function gerarToken() {
   PropertiesService.getScriptProperties().setProperty('SHEETS_SECRET_TOKEN', token);
   Logger.log('SHEETS_SECRET_TOKEN configurado! Copie e cole no app Finanças: ' + token);
   return token;
+}
+
+function escapeHtml_(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isValidEmail_(email) {
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(String(email || '').trim());
+}
+
+function formatBRLCents_(cents) {
+  var val = Math.round(Number(cents) || 0) / 100;
+  var fixed = Math.abs(val).toFixed(2).split('.');
+  var intPart = fixed[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return (val < 0 ? '-' : '') + 'R$ ' + intPart + ',' + fixed[1];
+}
+
+function formatDateBr_(iso) {
+  var p = String(iso || '').split('-');
+  return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0]) : iso;
+}
+
+function resolveBillForMonth_(bill, monthKey) {
+  if (!bill || typeof bill !== 'object') return bill;
+  var revMap = bill.revisions;
+  if (!revMap || typeof revMap !== 'object') return bill;
+  var keys = Object.keys(revMap).filter(function (k) { return /^\d{4}-\d{2}$/.test(k) && (!monthKey || k <= monthKey); }).sort();
+  if (!keys.length) return bill;
+  var patch = revMap[keys[keys.length - 1]];
+  if (!patch || typeof patch !== 'object') return bill;
+  var merged = {};
+  Object.keys(bill).forEach(function (k) { merged[k] = bill[k]; });
+  Object.keys(patch).forEach(function (k) { merged[k] = patch[k]; });
+  return merged;
+}
+
+function collectDueBillsForEmail_(payload, nowDate) {
+  var tz = Session.getScriptTimeZone() || 'America/Sao_Paulo';
+  var today = nowDate || new Date();
+  var tomorrow = new Date(today.getTime() + 86400000);
+  var todayISO = Utilities.formatDate(today, tz, 'yyyy-MM-dd');
+  var tomorrowISO = Utilities.formatDate(tomorrow, tz, 'yyyy-MM-dd');
+  var todayMk = todayISO.slice(0, 7);
+  var tomorrowMk = tomorrowISO.slice(0, 7);
+  var months = todayMk === tomorrowMk ? [todayMk] : [todayMk, tomorrowMk];
+
+  var bills = Array.isArray(payload && payload.bills) ? payload.bills : [];
+  var payments = (payload && payload.billPayments) || {};
+  var dueTomorrow = [];
+  var dueToday = [];
+  var overdue = [];
+  var seen = {};
+
+  for (var m = 0; m < months.length; m++) {
+    var mk = months[m];
+    var y = Number(mk.slice(0, 4));
+    var mo = Number(mk.slice(5, 7));
+    var daysInMonth = new Date(y, mo, 0).getDate();
+    var paidMap = payments[mk] || {};
+
+    for (var i = 0; i < bills.length; i++) {
+      var b = bills[i];
+      if (!b || b.active === false || paidMap[b.id]) continue;
+      var isRecurring = b.recurring !== false;
+      if (b.startMonth) {
+        if (!isRecurring && mk !== b.startMonth) continue;
+        if (mk < b.startMonth) continue;
+      }
+      if (isRecurring && b.endMonth && mk > b.endMonth) continue;
+      var resolved = resolveBillForMonth_(b, mk);
+      var effDay = Math.max(1, Math.min(daysInMonth, Number(resolved.dueDay) || 1));
+      var dueISO = mk + '-' + (effDay < 10 ? '0' + effDay : String(effDay));
+      var key = b.id + '|' + dueISO;
+      if (seen[key]) continue;
+      seen[key] = true;
+      var entry = {
+        id: b.id,
+        name: String(resolved.name || 'Conta'),
+        amountCents: Number(resolved.amountCents) || 0,
+        owner: resolved.owner || 'casal',
+        dueISO: dueISO
+      };
+      if (dueISO === tomorrowISO) dueTomorrow.push(entry);
+      else if (dueISO === todayISO) dueToday.push(entry);
+      else if (dueISO < todayISO) overdue.push(entry);
+    }
+  }
+  return { todayISO: todayISO, tomorrowISO: tomorrowISO, dueTomorrow: dueTomorrow, dueToday: dueToday, overdue: overdue };
+}
+
+function resolveAlertEmails_(payload, overrideEmails) {
+  var candidates = [];
+  if (Array.isArray(overrideEmails) && overrideEmails.length) candidates = candidates.concat(overrideEmails);
+  if (payload && payload.billAlerts && Array.isArray(payload.billAlerts.emails)) candidates = candidates.concat(payload.billAlerts.emails);
+  var propRaw = PropertiesService.getScriptProperties().getProperty(PROP_ALERT_EMAILS) || '';
+  if (propRaw) candidates = candidates.concat(propRaw.split(/[,;\s]+/));
+  if (!candidates.length) {
+    try {
+      var effective = Session.getEffectiveUser().getEmail();
+      if (effective) candidates.push(effective);
+    } catch (e) {}
+  }
+  var clean = [];
+  var seen = {};
+  for (var i = 0; i < candidates.length; i++) {
+    var em = String(candidates[i] || '').trim().toLowerCase();
+    if (!isValidEmail_(em) || seen[em]) continue;
+    seen[em] = true;
+    clean.push(em);
+    if (clean.length >= 10) break;
+  }
+  return clean;
+}
+
+function sendBillAlerts_(forceSend, overrideEmails) {
+  var sh = getBackupSheet_();
+  var full = readBackupSheet_(sh);
+  if (!full.hasData) return { ok: false, error: 'Ainda não há backup salvo na planilha.' };
+  var payload = stripProto_(JSON.parse(full.jsonStr));
+  var alertsCfg = (payload && payload.billAlerts) || {};
+  if (!forceSend && alertsCfg.emailEnabled === false) {
+    return { ok: true, skipped: true, reason: 'email_disabled' };
+  }
+  var recipients = resolveAlertEmails_(payload, overrideEmails);
+  if (!recipients.length) {
+    return { ok: false, error: 'Nenhum e-mail válido configurado para alertas.' };
+  }
+  var res = collectDueBillsForEmail_(payload, new Date());
+  var totalCount = res.dueTomorrow.length + res.dueToday.length + res.overdue.length;
+  if (!forceSend && totalCount === 0) {
+    return { ok: true, skipped: true, reason: 'no_due_bills' };
+  }
+
+  var dedupeKey = res.todayISO + '|' + res.dueTomorrow.map(function (b) { return b.id; }).join(',') + '|' + res.dueToday.map(function (b) { return b.id; }).join(',');
+  var props = PropertiesService.getScriptProperties();
+  if (!forceSend && props.getProperty(PROP_LAST_ALERT_SENT) === dedupeKey) {
+    return { ok: true, skipped: true, reason: 'already_sent_today' };
+  }
+
+  var ownerMap = { casal: 'Casal', matheus: 'Matheus', scarlet: 'Scarlet' };
+  var formatSectionText = function (title, items) {
+    if (!items.length) return '';
+    return title + ':\n' + items.map(function (it) {
+      return '- ' + it.name + ' (' + (ownerMap[it.owner] || 'Casal') + ') · Vencimento: ' + formatDateBr_(it.dueISO) + ' · ' + formatBRLCents_(it.amountCents);
+    }).join('\n') + '\n\n';
+  };
+  var formatSectionHtml = function (title, items, color) {
+    if (!items.length) return '';
+    return '<h3 style="margin:14px 0 6px;color:' + color + ';font-size:15px;">' + escapeHtml_(title) + '</h3><ul style="padding-left:18px;margin:0 0 10px;">' +
+      items.map(function (it) {
+        return '<li style="margin:4px 0;"><strong>' + escapeHtml_(it.name) + '</strong> (' + escapeHtml_(ownerMap[it.owner] || 'Casal') + ') · Vence em ' + escapeHtml_(formatDateBr_(it.dueISO)) + ' · <strong>' + escapeHtml_(formatBRLCents_(it.amountCents)) + '</strong></li>';
+      }).join('') + '</ul>';
+  };
+
+  var subject = totalCount === 0
+    ? '[Finanças] Teste de alertas de vencimento configurado'
+    : (res.dueTomorrow.length
+      ? '[Finanças] ' + res.dueTomorrow.length + (res.dueTomorrow.length === 1 ? ' conta vence amanhã (' + formatDateBr_(res.tomorrowISO) + ')' : ' contas vencem amanhã (' + formatDateBr_(res.tomorrowISO) + ')')
+      : '[Finanças] Lembrete de contas a pagar (' + formatDateBr_(res.todayISO) + ')');
+
+  var bodyText = totalCount === 0
+    ? 'Teste concluído! Os avisos de contas do app Finanças (Scarlet e Matheus) estão conectados ao seu e-mail.\nQuando alguma conta estiver a 1 dia do vencimento, você receberá este lembrete automaticamente.'
+    : (formatSectionText('Vencem amanhã (' + formatDateBr_(res.tomorrowISO) + ')', res.dueTomorrow) +
+       formatSectionText('Vencem hoje (' + formatDateBr_(res.todayISO) + ')', res.dueToday) +
+       formatSectionText('Em atraso', res.overdue) +
+       'Acesse o app Finanças para conferir ou marcar como paga: https://matheusdochapeu-hub.github.io/Financas/');
+
+  var bodyHtml = '<div style="font-family:Arial,sans-serif;color:#2D201A;max-width:560px;">' +
+    '<h2 style="margin:0 0 8px;color:#A64526;">Finanças · Scarlet &amp; Matheus</h2>' +
+    (totalCount === 0
+      ? '<p>Teste concluído! Seu aviso automático por e-mail está funcionando. Quando alguma conta estiver a <strong>1 dia do vencimento</strong>, enviaremos um resumo automático.</p>'
+      : (formatSectionHtml('Vencem amanhã (' + formatDateBr_(res.tomorrowISO) + ')', res.dueTomorrow, '#B45309') +
+         formatSectionHtml('Vencem hoje (' + formatDateBr_(res.todayISO) + ')', res.dueToday, '#B91C1C') +
+         formatSectionHtml('Em atraso', res.overdue, '#991B1B'))) +
+    '<p style="margin-top:16px;"><a href="https://matheusdochapeu-hub.github.io/Financas/" style="background:#A64526;color:#fff;padding:10px 14px;border-radius:8px;text-decoration:none;font-weight:bold;">Abrir app Finanças</a></p>' +
+    '</div>';
+
+  MailApp.sendEmail({
+    to: recipients.join(','),
+    subject: subject,
+    body: bodyText,
+    htmlBody: bodyHtml
+  });
+
+  if (!forceSend) props.setProperty(PROP_LAST_ALERT_SENT, dedupeKey);
+  return {
+    ok: true,
+    sentTo: recipients,
+    dueTomorrowCount: res.dueTomorrow.length,
+    dueTodayCount: res.dueToday.length,
+    overdueCount: res.overdue.length
+  };
+}
+
+function verificarContasEVencimentos() {
+  return sendBillAlerts_(false);
+}
+
+function ativarAlertasDiarios() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'verificarContasEVencimentos') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('verificarContasEVencimentos')
+    .timeBased()
+    .everyDays(1)
+    .atHour(8)
+    .inTimezone('America/Sao_Paulo')
+    .create();
+  MailApp.getRemainingDailyQuota();
+  Logger.log('Gatilho diário às 08h ativado para verificarContasEVencimentos!');
+  return 'OK';
 }
 
 function getBackupSheet_() {
@@ -265,6 +486,11 @@ function doPost(e) {
       const full = readBackupSheet_(sh);
       if (!full.hasData) return jsonOut_({ ok: true, payload: { version: 1, transactions: [] }, updatedAt: '', hash: full.hash });
       return jsonOut_({ ok: true, payload: stripProto_(JSON.parse(full.jsonStr)), updatedAt: full.updatedAt, hash: full.hash, size: full.size });
+    }
+
+    if (body.action === 'sendBillAlertTest') {
+      const testRes = sendBillAlerts_(true, Array.isArray(body.emails) ? body.emails : []);
+      return jsonOut_(testRes);
     }
 
     return jsonOut_({ ok: false, error: 'Ação desconhecida.' });
