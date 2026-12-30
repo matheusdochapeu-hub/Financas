@@ -852,6 +852,8 @@
   async function syncMainCloud(opts) {
     const options = opts || {};
     const auto = Boolean(options.auto);
+    const reason = options.reason || (auto ? 'save' : 'manual');
+    const preferRemote = reason === 'open' || reason === 'resume';
     const cfg = loadCloudConfig();
     if (!cloudConfigValid(cfg)) {
       if (!auto) setCloudStatus('Informe uma URL e um token válidos da planilha.', true);
@@ -868,10 +870,9 @@
     if (!auto) setCloudStatus('Verificando a planilha…', false);
     try {
       const localHash = await stateHash(state);
-      // Caminho rápido: quando a planilha suporta atualização condicional, envia
-      // em uma única requisição. O Apps Script recusa se outro aparelho gravou antes.
+      // Caminho rápido apenas ao salvar localmente; ao abrir/retomar, sempre verifica a planilha primeiro.
       const fastCfg = loadCloudConfig();
-      if (fastCfg.cloudHasManifest && fastCfg.lastRemoteHash && fastCfg.lastLocalHash &&
+      if (!preferRemote && fastCfg.cloudHasManifest && fastCfg.lastRemoteHash && fastCfg.lastLocalHash &&
           localHash !== fastCfg.lastLocalHash && hasMeaningfulData(state)) {
         try {
           await pushCloudBackup(fastCfg, fastCfg.lastRemoteHash, false);
@@ -909,7 +910,30 @@
       const localChanged = cfg.lastLocalHash ? localHash !== cfg.lastLocalHash : hasMeaningfulData(state);
       const remoteChanged = cfg.lastRemoteHash ? remoteHash !== cfg.lastRemoteHash : Boolean(remoteHasData);
 
+      // Ao abrir o app, prioriza trazer os dados da planilha imediatamente sem perguntar nem enviar para Backup.
+      if (preferRemote) {
+        if (remoteHasData && (remoteChanged || !localChanged || !hasMeaningfulData(state))) {
+          if (remoteHash !== localHash || !hasMeaningfulData(state)) {
+            const remote = fullRemote || await fetchCloudBackup(cfg);
+            await applyRemoteBackup(remote.state, remote.hash, remote.updatedAt);
+            ui.cloudLastMessage = 'Dados atualizados a partir da planilha.';
+            return { ok: true, action: 'pull' };
+          }
+          clearCloudConflict();
+          saveCloudPatch({ lastSyncAt: Date.now(), lastRemoteUpdatedAt: remoteUpdatedAt || cfg.lastRemoteUpdatedAt || '' });
+          ui.cloudLastMessage = 'Tudo em dia.';
+          return { ok: true, action: 'noop' };
+        }
+        if (!remoteHasData && hasMeaningfulData(state)) {
+          await pushCloudBackup(cfg, '', false);
+          clearCloudConflict();
+          ui.cloudLastMessage = 'Backup enviado.';
+          return { ok: true, action: 'push' };
+        }
+      }
+
       if (!localChanged && !remoteChanged) {
+        clearCloudConflict();
         saveCloudPatch({ lastSyncAt: Date.now(), lastRemoteUpdatedAt: remoteUpdatedAt || cfg.lastRemoteUpdatedAt || '' });
         ui.cloudLastMessage = 'Tudo em dia.';
         if (!auto) setCloudStatus('Tudo em dia. Nenhuma atualização recente na planilha.', false);
@@ -933,10 +957,10 @@
       if (!remoteChanged && localChanged) {
         if (!hasMeaningfulData(state) && remoteHasData) {
           const remote = fullRemote || await fetchCloudBackup(cfg);
-          setCloudConflict('Este aparelho está sem dados, mas a planilha tem backup. Traga da planilha?', {
-            hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
-          });
-          return { ok: false, conflict: true };
+          await applyRemoteBackup(remote.state, remote.hash, remote.updatedAt);
+          ui.cloudLastMessage = 'Dados atualizados a partir da planilha.';
+          if (!auto) setCloudStatus('Dados atualizados a partir da planilha.', false);
+          return { ok: true, action: 'pull' };
         }
         const expected = canSubtleHash ? (cfg.lastRemoteHash || remoteHash) : '';
         await pushCloudBackup(cfg, expected, false);
@@ -971,12 +995,19 @@
       if (err && err.conflict) {
         try {
           const remote = await fetchCloudBackup(cfg);
+          if (preferRemote && remote && remote.hasData) {
+            await applyRemoteBackup(remote.state, remote.hash, remote.updatedAt);
+            ui.cloudLastMessage = 'Dados atualizados a partir da planilha.';
+            return { ok: true, action: 'pull' };
+          }
           setCloudConflict('A planilha mudou em outro aparelho. Escolha qual backup manter.', {
             hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
           });
         } catch (_) {
-          ui.cloudLastError = 'A planilha mudou em outro aparelho.';
-          refreshCloudUi();
+          if (!preferRemote) {
+            ui.cloudLastError = 'A planilha mudou em outro aparelho.';
+            refreshCloudUi();
+          }
         }
         return { ok: false, conflict: true };
       }
@@ -7741,13 +7772,19 @@
     else if (THEME_MEDIA.addListener) THEME_MEDIA.addListener(onThemeChange);
   }
   window.addEventListener('online', () => {
-    if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(500);
+    if (cloudConfigValid(loadCloudConfig())) {
+      if (cloudSyncTimer) scheduleCloudSync(500);
+      else syncMainCloud({ auto: true, reason: 'resume' });
+    }
   });
   window.addEventListener('pageshow', syncTodayDateIfNeeded);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       syncTodayDateIfNeeded();
-      if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(800);
+      if (cloudConfigValid(loadCloudConfig())) {
+        if (cloudSyncTimer) scheduleCloudSync(800);
+        else syncMainCloud({ auto: true, reason: 'resume' });
+      }
     }
   });
 })();
