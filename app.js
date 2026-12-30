@@ -2139,6 +2139,18 @@
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${ui.tab}`);
     });
+    const fab = document.getElementById('btnOpenNewTx');
+    if (fab) {
+      const fabLabels = {
+        metas: 'Nova meta',
+        contas: 'Nova conta',
+        beneficios: 'Adicionar nota ou ler QR Code',
+        faturas: 'Nova compra no cartão'
+      };
+      const label = fabLabels[ui.tab] || 'Novo lançamento';
+      fab.setAttribute('aria-label', label);
+      fab.setAttribute('title', label);
+    }
     updatePrivacyButtons();
     syncAllChipSelects();
     refreshCloudUi();
@@ -2706,6 +2718,13 @@
     if (video) video.srcObject = null;
   }
 
+  function openQrScannerModal() {
+    document.getElementById('qrManualInput').value = '';
+    document.getElementById('qrStatusMsg').textContent = 'Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link da SEFAZ.';
+    document.getElementById('qrModal').classList.remove('hidden');
+    startQrCamera();
+  }
+
   function looksLikeNfceCode(text) {
     if (!text || typeof text !== 'string') return false;
     const t = text.trim();
@@ -2957,6 +2976,28 @@
   }
 
   const TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'orcamento', 'metas', 'beneficios', 'backup'];
+
+  function handleFabClick() {
+    if (ui.tab === 'metas') {
+      openGoalModal(null);
+      return;
+    }
+    if (ui.tab === 'contas') {
+      openBillModal(null);
+      return;
+    }
+    if (ui.tab === 'beneficios') {
+      document.getElementById('benefitsQuickAddModal').classList.remove('hidden');
+      return;
+    }
+    if (ui.tab === 'faturas') {
+      ui.faturaSubTab = 'faturas';
+      renderFaturasView();
+      openFaturaEditModal({ mode: 'new' });
+      return;
+    }
+    openTxModal(null);
+  }
 
   function switchTab(nextTab) {
     if (!TAB_ORDER.includes(nextTab) || nextTab === ui.tab) {
@@ -3548,7 +3589,7 @@
     });
 
     // Modal Lançamento
-    document.getElementById('btnOpenNewTx').addEventListener('click', () => openTxModal(null));
+    document.getElementById('btnOpenNewTx').addEventListener('click', handleFabClick);
     document.getElementById('btnCloseTxModal').addEventListener('click', () => document.getElementById('txModal').classList.add('hidden'));
     document.getElementById('txModal').addEventListener('click', (e) => {
       if (e.target.id === 'txModal') document.getElementById('txModal').classList.add('hidden');
@@ -4235,11 +4276,20 @@
     });
 
     // QR Code Modal
-    document.getElementById('btnOpenQrScanner').addEventListener('click', () => {
-      document.getElementById('qrManualInput').value = '';
-      document.getElementById('qrStatusMsg').textContent = 'Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link da SEFAZ.';
-      document.getElementById('qrModal').classList.remove('hidden');
-      startQrCamera();
+    document.getElementById('btnOpenQrScanner').addEventListener('click', openQrScannerModal);
+
+    // FAB contextual da aba VA & VR
+    document.getElementById('btnCloseBenefitsQuickAdd').addEventListener('click', () => document.getElementById('benefitsQuickAddModal').classList.add('hidden'));
+    document.getElementById('benefitsQuickAddModal').addEventListener('click', (e) => {
+      if (e.target.id === 'benefitsQuickAddModal') e.currentTarget.classList.add('hidden');
+    });
+    document.getElementById('btnBenefitsQuickQr').addEventListener('click', () => {
+      document.getElementById('benefitsQuickAddModal').classList.add('hidden');
+      openQrScannerModal();
+    });
+    document.getElementById('btnBenefitsQuickManual').addEventListener('click', () => {
+      document.getElementById('benefitsQuickAddModal').classList.add('hidden');
+      openPurchaseModal(null);
     });
     document.getElementById('btnCloseQrModal').addEventListener('click', () => {
       stopQrCamera();
