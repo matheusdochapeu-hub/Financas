@@ -2888,8 +2888,25 @@
     const cloudCfg = loadCloudConfig();
     document.getElementById('cloudUrlInput').value = cloudCfg.url || '';
     document.getElementById('cloudTokenInput').value = cloudCfg.token || '';
+    const saveCloudInputsDraft = () => {
+      saveCloudPatch({
+        url: document.getElementById('cloudUrlInput').value.trim(),
+        token: document.getElementById('cloudTokenInput').value.trim()
+      });
+    };
+    document.getElementById('cloudUrlInput').addEventListener('input', saveCloudInputsDraft);
+    document.getElementById('cloudTokenInput').addEventListener('input', saveCloudInputsDraft);
     document.getElementById('fisioUrlInput').value = cloudCfg.fisioUrl || '';
     document.getElementById('fisioTokenInput').value = cloudCfg.fisioToken || '';
+    const saveFisioInputsDraft = () => {
+      saveCloudPatch({
+        fisioUrl: document.getElementById('fisioUrlInput').value.trim(),
+        fisioToken: document.getElementById('fisioTokenInput').value.trim(),
+        fisioAuthBlocked: false
+      });
+    };
+    document.getElementById('fisioUrlInput').addEventListener('input', saveFisioInputsDraft);
+    document.getElementById('fisioTokenInput').addEventListener('input', saveFisioInputsDraft);
     document.getElementById('fisioAutoSyncCheck').checked = cloudCfg.fisioAutoSync !== false;
     document.getElementById('fisioAutoSyncCheck').addEventListener('change', (e) => {
       saveCloudPatch({ fisioAutoSync: e.target.checked });
@@ -3521,13 +3538,39 @@
     });
   }
 
+  async function autoPullCloudOnOpen() {
+    const cfg = loadCloudConfig();
+    if (!cfg.url || !cfg.token) return;
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(cfg.url) || cfg.token.length < 16) return;
+    try {
+      const res = await fetch(cfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'restore', token: cfg.token })
+      });
+      const data = await res.json();
+      if (!res.ok || !data || !data.ok || !data.payload) return;
+      const check = C.validateBackupPayload(JSON.stringify(data.payload));
+      if (!check.ok) return;
+      // Preserva scarletFisio local se a nuvem ainda não tiver
+      if (!check.state.scarletFisio && state.scarletFisio) {
+        check.state.scarletFisio = state.scarletFisio;
+      }
+      state = check.state;
+      saveState();
+      render();
+    } catch {
+      // Silencioso na abertura para não bloquear uso offline
+    }
+  }
+
   bindEvents();
   render();
   registerSW();
+  autoPullCloudOnOpen();
   {
     const initCloud = loadCloudConfig();
-    if (initCloud.fisioUrl && initCloud.fisioToken && initCloud.fisioAutoSync !== false && !initCloud.fisioAuthBlocked &&
-        !(initCloud.fisioLastOk && Date.now() - initCloud.fisioLastOk < 10 * 60 * 1000)) {
+    if (initCloud.fisioUrl && initCloud.fisioToken && initCloud.fisioAutoSync !== false && !initCloud.fisioAuthBlocked) {
       syncScarletFisio(true);
     }
   }
