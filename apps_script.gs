@@ -13,6 +13,8 @@ const PROP_SIZE = 'BACKUP_SIZE';
 const PROP_CHUNKS = 'BACKUP_CHUNKS';
 const PROP_LAST_ALERT_SENT = 'LAST_BILL_ALERT_KEY';
 const PROP_ALERT_EMAILS = 'BILL_ALERT_EMAILS';
+const PROP_MATHEUS_EMAIL = 'MATHEUS_ALERT_EMAIL';
+const PROP_SCARLET_EMAIL = 'SCARLET_ALERT_EMAIL';
 
 function jsonOut_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
@@ -205,56 +207,99 @@ function collectDueBillsForEmail_(payload, nowDate) {
   return { todayISO: todayISO, tomorrowISO: tomorrowISO, dueTomorrow: dueTomorrow, dueToday: dueToday, overdue: overdue };
 }
 
-function resolveAlertEmails_(payload, overrideEmails) {
-  var candidates = [];
-  if (Array.isArray(overrideEmails) && overrideEmails.length) candidates = candidates.concat(overrideEmails);
-  if (payload && payload.billAlerts && Array.isArray(payload.billAlerts.emails)) candidates = candidates.concat(payload.billAlerts.emails);
-  var propRaw = PropertiesService.getScriptProperties().getProperty(PROP_ALERT_EMAILS) || '';
-  if (propRaw) candidates = candidates.concat(propRaw.split(/[,;\s]+/));
-  if (!candidates.length) {
-    try {
-      var effective = Session.getEffectiveUser().getEmail();
-      if (effective) candidates.push(effective);
-    } catch (e) {}
-  }
-  var clean = [];
-  var seen = {};
-  for (var i = 0; i < candidates.length; i++) {
-    var em = String(candidates[i] || '').trim().toLowerCase();
-    if (!isValidEmail_(em) || seen[em]) continue;
-    seen[em] = true;
-    clean.push(em);
-    if (clean.length >= 10) break;
-  }
-  return clean;
+function cleanEmailAddr_(raw) {
+  var em = String(raw || '').trim().toLowerCase();
+  return isValidEmail_(em) ? em : '';
 }
 
-function sendBillAlerts_(forceSend, overrideEmails) {
-  var sh = getBackupSheet_();
-  var full = readBackupSheet_(sh);
-  if (!full.hasData) return { ok: false, error: 'Ainda não há backup salvo na planilha.' };
-  var payload = stripProto_(JSON.parse(full.jsonStr));
-  var alertsCfg = (payload && payload.billAlerts) || {};
-  if (!forceSend && alertsCfg.emailEnabled === false) {
-    return { ok: true, skipped: true, reason: 'email_disabled' };
-  }
-  var recipients = resolveAlertEmails_(payload, overrideEmails);
-  if (!recipients.length) {
-    return { ok: false, error: 'Nenhum e-mail válido configurado para alertas.' };
-  }
-  var res = collectDueBillsForEmail_(payload, new Date());
-  var totalCount = res.dueTomorrow.length + res.dueToday.length + res.overdue.length;
-  if (!forceSend && totalCount === 0) {
-    return { ok: true, skipped: true, reason: 'no_due_bills' };
-  }
-
-  var dedupeKey = res.todayISO + '|' + res.dueTomorrow.map(function (b) { return b.id; }).join(',') + '|' + res.dueToday.map(function (b) { return b.id; }).join(',');
+function resolveAlertPlans_(payload, overrideCfg) {
   var props = PropertiesService.getScriptProperties();
-  if (!forceSend && props.getProperty(PROP_LAST_ALERT_SENT) === dedupeKey) {
-    return { ok: true, skipped: true, reason: 'already_sent_today' };
+  var baseCfg = (payload && payload.billAlerts && typeof payload.billAlerts === 'object') ? payload.billAlerts : {};
+  var cfg = {};
+  Object.keys(baseCfg).forEach(function (k) { cfg[k] = baseCfg[k]; });
+  var overrideExtras = [];
+  if (Array.isArray(overrideCfg)) {
+    overrideExtras = overrideCfg;
+  } else if (overrideCfg && typeof overrideCfg === 'object') {
+    Object.keys(overrideCfg).forEach(function (k) { cfg[k] = overrideCfg[k]; });
   }
 
+  var allScope = [];
+  var scarletOwn = [];
+  var seenAll = {};
+  var seenScarlet = {};
+  var addAll = function (raw) {
+    var em = cleanEmailAddr_(raw);
+    if (!em || seenAll[em]) return;
+    seenAll[em] = true;
+    allScope.push(em);
+  };
+  var addScarletOwn = function (raw) {
+    var em = cleanEmailAddr_(raw);
+    if (!em || seenAll[em] || seenScarlet[em]) return;
+    seenScarlet[em] = true;
+    scarletOwn.push(em);
+  };
+
+  // Matheus (padrão: ativo; usa matheusEmail, propriedade MATHEUS_ALERT_EMAIL ou conta Google dona da planilha)
+  if (cfg.matheusEnabled !== false) {
+    var matheusEm = cleanEmailAddr_(cfg.matheusEmail) || cleanEmailAddr_(props.getProperty(PROP_MATHEUS_EMAIL));
+    if (!matheusEm) {
+      try {
+        matheusEm = cleanEmailAddr_(Session.getEffectiveUser().getEmail());
+      } catch (e) {}
+    }
+    if (matheusEm) addAll(matheusEm);
+  }
+
+  // Scarlet (usa scarletEmail do app ou propriedade SCARLET_ALERT_EMAIL)
+  if (cfg.scarletEnabled !== false) {
+    var scarletEm = cleanEmailAddr_(cfg.scarletEmail) || cleanEmailAddr_(props.getProperty(PROP_SCARLET_EMAIL));
+    if (scarletEm) {
+      if (cfg.scarletScope === 'own_and_casal') addScarletOwn(scarletEm);
+      else addAll(scarletEm);
+    }
+  }
+
+  // E-mails extras do app, do teste legado e da propriedade BILL_ALERT_EMAILS
+  var extraCandidates = [];
+  if (Array.isArray(cfg.emails)) extraCandidates = extraCandidates.concat(cfg.emails);
+  if (overrideExtras.length) extraCandidates = extraCandidates.concat(overrideExtras);
+  var propRaw = props.getProperty(PROP_ALERT_EMAILS) || '';
+  if (propRaw) extraCandidates = extraCandidates.concat(propRaw.split(/[,;\s]+/));
+  for (var i = 0; i < extraCandidates.length; i++) {
+    addAll(extraCandidates[i]);
+    if (allScope.length >= 10) break;
+  }
+
+  // Remove de scarletOwn quem já recebeu no grupo allScope
+  scarletOwn = scarletOwn.filter(function (em) { return !seenAll[em]; });
+
+  return {
+    allScopeEmails: allScope.slice(0, 10),
+    scarletOwnEmails: scarletOwn.slice(0, 5),
+    allRecipients: allScope.concat(scarletOwn).slice(0, 12)
+  };
+}
+
+function filterBillsByScope_(res, scope) {
+  if (scope !== 'own_and_casal') return res;
+  var keep = function (it) {
+    var ow = String(it && it.owner || 'casal').toLowerCase();
+    return ow === 'casal' || ow === 'scarlet';
+  };
+  return {
+    todayISO: res.todayISO,
+    tomorrowISO: res.tomorrowISO,
+    dueTomorrow: res.dueTomorrow.filter(keep),
+    dueToday: res.dueToday.filter(keep),
+    overdue: res.overdue.filter(keep)
+  };
+}
+
+function buildBillAlertEmailContent_(res, scopeLabel) {
   var ownerMap = { casal: 'Casal', matheus: 'Matheus', scarlet: 'Scarlet' };
+  var totalCount = res.dueTomorrow.length + res.dueToday.length + res.overdue.length;
   var formatSectionText = function (title, items) {
     if (!items.length) return '';
     return title + ':\n' + items.map(function (it) {
@@ -269,11 +314,12 @@ function sendBillAlerts_(forceSend, overrideEmails) {
       }).join('') + '</ul>';
   };
 
+  var prefix = scopeLabel ? '[Finanças · ' + scopeLabel + '] ' : '[Finanças] ';
   var subject = totalCount === 0
-    ? '[Finanças] Teste de alertas de vencimento configurado'
+    ? prefix + 'Teste de alertas de vencimento configurado'
     : (res.dueTomorrow.length
-      ? '[Finanças] ' + res.dueTomorrow.length + (res.dueTomorrow.length === 1 ? ' conta vence amanhã (' + formatDateBr_(res.tomorrowISO) + ')' : ' contas vencem amanhã (' + formatDateBr_(res.tomorrowISO) + ')')
-      : '[Finanças] Lembrete de contas a pagar (' + formatDateBr_(res.todayISO) + ')');
+      ? prefix + res.dueTomorrow.length + (res.dueTomorrow.length === 1 ? ' conta vence amanhã (' + formatDateBr_(res.tomorrowISO) + ')' : ' contas vencem amanhã (' + formatDateBr_(res.tomorrowISO) + ')')
+      : prefix + 'Lembrete de contas a pagar (' + formatDateBr_(res.todayISO) + ')');
 
   var bodyText = totalCount === 0
     ? 'Teste concluído! Os avisos de contas do app Finanças (Scarlet e Matheus) estão conectados ao seu e-mail.\nQuando alguma conta estiver a 1 dia do vencimento, você receberá este lembrete automaticamente.'
@@ -284,6 +330,7 @@ function sendBillAlerts_(forceSend, overrideEmails) {
 
   var bodyHtml = '<div style="font-family:Arial,sans-serif;color:#2D201A;max-width:560px;">' +
     '<h2 style="margin:0 0 8px;color:#A64526;">Finanças · Scarlet &amp; Matheus</h2>' +
+    (scopeLabel ? '<p style="margin:0 0 10px;color:#6E5A4F;font-size:13px;">Resumo: ' + escapeHtml_(scopeLabel) + '</p>' : '') +
     (totalCount === 0
       ? '<p>Teste concluído! Seu aviso automático por e-mail está funcionando. Quando alguma conta estiver a <strong>1 dia do vencimento</strong>, enviaremos um resumo automático.</p>'
       : (formatSectionHtml('Vencem amanhã (' + formatDateBr_(res.tomorrowISO) + ')', res.dueTomorrow, '#B45309') +
@@ -292,21 +339,84 @@ function sendBillAlerts_(forceSend, overrideEmails) {
     '<p style="margin-top:16px;"><a href="https://matheusdochapeu-hub.github.io/Financas/" style="background:#A64526;color:#fff;padding:10px 14px;border-radius:8px;text-decoration:none;font-weight:bold;">Abrir app Finanças</a></p>' +
     '</div>';
 
-  MailApp.sendEmail({
-    to: recipients.join(','),
-    subject: subject,
-    body: bodyText,
-    htmlBody: bodyHtml
+  return { subject: subject, bodyText: bodyText, bodyHtml: bodyHtml, totalCount: totalCount };
+}
+
+function sendBillAlerts_(forceSend, overrideCfg) {
+  var sh = getBackupSheet_();
+  var full = readBackupSheet_(sh);
+  if (!full.hasData) return { ok: false, error: 'Ainda não há backup salvo na planilha.' };
+  var payload = stripProto_(JSON.parse(full.jsonStr));
+  var alertsCfg = (payload && payload.billAlerts) || {};
+  if (!forceSend && alertsCfg.emailEnabled === false) {
+    return { ok: true, skipped: true, reason: 'email_disabled' };
+  }
+  var plans = resolveAlertPlans_(payload, overrideCfg);
+  if (!plans.allRecipients.length) {
+    return { ok: false, error: 'Nenhum e-mail válido configurado para alertas.' };
+  }
+
+  var allRes = collectDueBillsForEmail_(payload, new Date());
+  var groups = [];
+  if (plans.allScopeEmails.length) {
+    groups.push({ recipients: plans.allScopeEmails, res: allRes, scopeLabel: '' });
+  }
+  if (plans.scarletOwnEmails.length) {
+    groups.push({ recipients: plans.scarletOwnEmails, res: filterBillsByScope_(allRes, 'own_and_casal'), scopeLabel: 'Casal e Scarlet' });
+  }
+
+  var toSend = [];
+  for (var g = 0; g < groups.length; g++) {
+    var grp = groups[g];
+    var cnt = grp.res.dueTomorrow.length + grp.res.dueToday.length + grp.res.overdue.length;
+    if (forceSend || cnt > 0) toSend.push(grp);
+  }
+  if (!toSend.length) {
+    return { ok: true, skipped: true, reason: 'no_due_bills' };
+  }
+
+  var dedupeParts = toSend.map(function (grp) {
+    return grp.recipients.join(',') + '#' +
+      grp.res.dueTomorrow.map(function (b) { return b.id; }).join(',') + '|' +
+      grp.res.dueToday.map(function (b) { return b.id; }).join(',');
   });
+  var dedupeKey = allRes.todayISO + '::' + dedupeParts.join(';');
+  var props = PropertiesService.getScriptProperties();
+  if (!forceSend && props.getProperty(PROP_LAST_ALERT_SENT) === dedupeKey) {
+    return { ok: true, skipped: true, reason: 'already_sent_today' };
+  }
+
+  var sentTo = [];
+  for (var s = 0; s < toSend.length; s++) {
+    var batch = toSend[s];
+    var content = buildBillAlertEmailContent_(batch.res, batch.scopeLabel);
+    MailApp.sendEmail({
+      to: batch.recipients.join(','),
+      subject: content.subject,
+      body: content.bodyText,
+      htmlBody: content.bodyHtml
+    });
+    sentTo = sentTo.concat(batch.recipients);
+  }
 
   if (!forceSend) props.setProperty(PROP_LAST_ALERT_SENT, dedupeKey);
   return {
     ok: true,
-    sentTo: recipients,
-    dueTomorrowCount: res.dueTomorrow.length,
-    dueTodayCount: res.dueToday.length,
-    overdueCount: res.overdue.length
+    sentTo: sentTo,
+    dueTomorrowCount: allRes.dueTomorrow.length,
+    dueTodayCount: allRes.dueToday.length,
+    overdueCount: allRes.overdue.length
   };
+}
+
+function configurarEmailsAlertas(emailMatheus, emailScarlet) {
+  var props = PropertiesService.getScriptProperties();
+  var m = cleanEmailAddr_(emailMatheus);
+  var s = cleanEmailAddr_(emailScarlet);
+  if (m) props.setProperty(PROP_MATHEUS_EMAIL, m);
+  if (s) props.setProperty(PROP_SCARLET_EMAIL, s);
+  Logger.log('E-mails configurados! Matheus: ' + (m || '(conta padrão)') + ' | Scarlet: ' + (s || '(não informado)'));
+  return { ok: true, matheus: m, scarlet: s };
 }
 
 function verificarContasEVencimentos() {
@@ -489,7 +599,10 @@ function doPost(e) {
     }
 
     if (body.action === 'sendBillAlertTest') {
-      const testRes = sendBillAlerts_(true, Array.isArray(body.emails) ? body.emails : []);
+      const overrideCfg = (body.billAlerts && typeof body.billAlerts === 'object')
+        ? body.billAlerts
+        : (Array.isArray(body.emails) ? body.emails : []);
+      const testRes = sendBillAlerts_(true, overrideCfg);
       return jsonOut_(testRes);
     }
 

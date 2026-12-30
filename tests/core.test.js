@@ -1248,3 +1248,90 @@ test('Alertas de vencimento: detecta contas 1 dia antes (inclusive na virada do 
   assert.equal(reloaded.state.billAlerts.emailEnabled, true);
   assert.deepEqual(reloaded.state.billAlerts.emails, ['matheus@exemplo.com', 'scarlet@exemplo.com']);
 });
+
+test('Alertas diários para Matheus e Scarlet: configuração na aba Backup, escopo da Scarlet e envio no Apps Script', () => {
+  const vm = require('node:vm');
+  const root = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const gas = fs.readFileSync(path.join(root, 'apps_script.gs'), 'utf8');
+
+  // Card de configuração de alertas está na aba Backup e configurações (#view-backup) e atalho está em Contas
+  const backupStart = html.indexOf('id="view-backup"');
+  const alertsCardPos = html.indexOf('id="billAlertsCard"');
+  assert.ok(backupStart > 0 && alertsCardPos > backupStart, 'billAlertsCard deve estar dentro de #view-backup');
+  assert.match(html, /id="billAlertEmailScarlet"/);
+  assert.match(html, /id="billAlertScarletScope"/);
+  assert.match(html, /id="btnGoBillAlertsConfig"/);
+
+  // Privacidade: e-mails pessoais (@gmail.com) não podem estar hardcoded no repositório público
+  assert.doesNotMatch(html + gas, /@gmail\.com/i);
+
+  // Sanitização e backup dos campos dedicados de Matheus e Scarlet
+  const state = C.createEmptyState();
+  state.billAlerts = C.sanitizeBillAlerts({
+    inAppEnabled: true,
+    emailEnabled: true,
+    matheusEnabled: true,
+    matheusEmail: 'Matheus@Exemplo.com',
+    scarletEnabled: true,
+    scarletEmail: 'Scarlet@Exemplo.com',
+    scarletScope: 'own_and_casal',
+    emails: ['scarlet@exemplo.com', 'extra@exemplo.com', 'invalido'],
+    daysBefore: 1
+  });
+  assert.equal(state.billAlerts.matheusEmail, 'matheus@exemplo.com');
+  assert.equal(state.billAlerts.scarletEmail, 'scarlet@exemplo.com');
+  assert.equal(state.billAlerts.scarletScope, 'own_and_casal');
+  assert.deepEqual(state.billAlerts.emails, ['extra@exemplo.com']);
+
+  const rec = C.getBillAlertRecipients(state.billAlerts);
+  assert.deepEqual(rec.emails, ['matheus@exemplo.com', 'scarlet@exemplo.com', 'extra@exemplo.com']);
+
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.billAlerts.scarletEmail, 'scarlet@exemplo.com');
+  assert.equal(reloaded.state.billAlerts.scarletScope, 'own_and_casal');
+
+  // Executa resolveAlertPlans_ e filterBillsByScope_ diretamente do apps_script.gs
+  const propsStore = {};
+  const ctx = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => propsStore[k] || '',
+        setProperty: (k, v) => { propsStore[k] = String(v); }
+      })
+    },
+    Session: {
+      getEffectiveUser: () => ({ getEmail: () => 'dono@exemplo.com' })
+    },
+    Logger: { log: () => {} }
+  };
+  vm.runInNewContext(gas, ctx);
+
+  // Mesmo quando apenas o e-mail da Scarlet é preenchido, Matheus continua recebendo pela conta dona da planilha
+  const planAll = ctx.resolveAlertPlans_({
+    billAlerts: { matheusEnabled: true, matheusEmail: '', scarletEnabled: true, scarletEmail: 'scarlet@exemplo.com', scarletScope: 'all' }
+  });
+  assert.deepEqual(Array.from(planAll.allScopeEmails), ['dono@exemplo.com', 'scarlet@exemplo.com']);
+  assert.deepEqual(Array.from(planAll.scarletOwnEmails), []);
+
+  // Quando Scarlet escolhe apenas Casal e Scarlet, ela vai no grupo filtrado
+  const planFiltered = ctx.resolveAlertPlans_({
+    billAlerts: { matheusEnabled: true, matheusEmail: '', scarletEnabled: true, scarletEmail: 'scarlet@exemplo.com', scarletScope: 'own_and_casal' }
+  });
+  assert.deepEqual(Array.from(planFiltered.allScopeEmails), ['dono@exemplo.com']);
+  assert.deepEqual(Array.from(planFiltered.scarletOwnEmails), ['scarlet@exemplo.com']);
+
+  const filtered = ctx.filterBillsByScope_({
+    todayISO: '2026-12-30',
+    tomorrowISO: '2026-12-31',
+    dueTomorrow: [
+      { id: '1', name: 'Aluguel', owner: 'casal' },
+      { id: '2', name: 'Psicóloga', owner: 'scarlet' },
+      { id: '3', name: 'Faculdade', owner: 'matheus' }
+    ],
+    dueToday: [],
+    overdue: []
+  }, 'own_and_casal');
+  assert.deepEqual(Array.from(filtered.dueTomorrow, (b) => b.id), ['1', '2']);
+});

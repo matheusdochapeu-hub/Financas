@@ -96,7 +96,17 @@
       investments: [],
       bills: [],
       billPayments: {},
-      billAlerts: { inAppEnabled: true, emailEnabled: false, emails: [], daysBefore: 1 },
+      billAlerts: {
+        inAppEnabled: true,
+        emailEnabled: false,
+        matheusEnabled: true,
+        matheusEmail: '',
+        scarletEnabled: true,
+        scarletEmail: '',
+        scarletScope: 'all',
+        emails: [],
+        daysBefore: 1
+      },
       purchases: [],
       benefits: null,
       deletedPurchaseIds: {},
@@ -871,28 +881,76 @@
     return list;
   }
 
+  function cleanAlertEmail(entry) {
+    const clean = String(entry || '').trim().toLowerCase().slice(0, 120);
+    return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(clean) ? clean : '';
+  }
+
   function sanitizeBillAlerts(raw) {
-    const def = { inAppEnabled: true, emailEnabled: false, emails: [], daysBefore: 1 };
+    const def = {
+      inAppEnabled: true,
+      emailEnabled: false,
+      matheusEnabled: true,
+      matheusEmail: '',
+      scarletEnabled: true,
+      scarletEmail: '',
+      scarletScope: 'all',
+      emails: [],
+      daysBefore: 1
+    };
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return def;
+    const matheusEmail = cleanAlertEmail(raw.matheusEmail);
+    const scarletEmail = cleanAlertEmail(raw.scarletEmail);
     const rawList = Array.isArray(raw.emails)
       ? raw.emails
       : (typeof raw.emails === 'string' ? raw.emails.split(/[,;\s]+/) : []);
     const emails = [];
     const seen = new Set();
+    if (matheusEmail) seen.add(matheusEmail);
+    if (scarletEmail) seen.add(scarletEmail);
     for (const entry of rawList) {
-      const clean = String(entry || '').trim().toLowerCase().slice(0, 120);
-      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(clean) || seen.has(clean)) continue;
+      const clean = cleanAlertEmail(entry);
+      if (!clean || seen.has(clean)) continue;
       seen.add(clean);
       emails.push(clean);
       if (emails.length >= 10) break;
     }
     const daysRaw = Number(raw.daysBefore);
     const daysBefore = Number.isInteger(daysRaw) && daysRaw >= 0 && daysRaw <= 7 ? daysRaw : 1;
+    const scarletScope = raw.scarletScope === 'own_and_casal' ? 'own_and_casal' : 'all';
     return {
       inAppEnabled: raw.inAppEnabled !== false,
       emailEnabled: Boolean(raw.emailEnabled),
+      matheusEnabled: raw.matheusEnabled !== false,
+      matheusEmail,
+      scarletEnabled: raw.scarletEnabled !== false,
+      scarletEmail,
+      scarletScope,
       emails,
       daysBefore
+    };
+  }
+
+  function getBillAlertRecipients(raw) {
+    const cfg = sanitizeBillAlerts(raw);
+    const active = [];
+    const seen = new Set();
+    const push = (email) => {
+      if (!email || seen.has(email)) return;
+      seen.add(email);
+      active.push(email);
+    };
+    if (cfg.matheusEnabled && cfg.matheusEmail) push(cfg.matheusEmail);
+    if (cfg.scarletEnabled && cfg.scarletEmail) push(cfg.scarletEmail);
+    for (const em of cfg.emails) push(em);
+    return {
+      matheusEnabled: cfg.matheusEnabled,
+      matheusEmail: cfg.matheusEmail,
+      scarletEnabled: cfg.scarletEnabled,
+      scarletEmail: cfg.scarletEmail,
+      scarletScope: cfg.scarletScope,
+      extraEmails: cfg.emails.slice(),
+      emails: active
     };
   }
 
@@ -1673,6 +1731,7 @@
     resolveBillForMonth,
     getMonthBillsStatus,
     sanitizeBillAlerts,
+    getBillAlertRecipients,
     getUpcomingBillAlerts,
     validateBackupPayload,
     mergeMaracajuBackupPayload,

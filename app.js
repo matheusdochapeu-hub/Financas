@@ -620,6 +620,14 @@
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  function openBillAlertsConfig() {
+    ui.tab = 'backup';
+    render();
+    renderBillAlerts();
+    const card = document.getElementById('billAlertsCard');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   function loadCloudConfig() {
     const empty = {
       url: '',
@@ -4133,14 +4141,75 @@
       }
     }
 
-    // Atualiza card de preferências na aba Contas
+    // Atualiza card de preferências na aba Backup e configurações + resumo na aba Contas
     const inAppChk = document.getElementById('chkBillInAppAlert');
     if (inAppChk) inAppChk.checked = cfg.inAppEnabled !== false;
     const emailChk = document.getElementById('chkBillEmailAlert');
     if (emailChk) emailChk.checked = Boolean(cfg.emailEnabled);
+    const matheusChk = document.getElementById('chkBillEmailMatheus');
+    if (matheusChk) matheusChk.checked = cfg.matheusEnabled !== false;
+    const matheusInp = document.getElementById('billAlertEmailMatheus');
+    if (matheusInp && document.activeElement !== matheusInp) {
+      matheusInp.value = cfg.matheusEmail || '';
+    }
+    const scarletChk = document.getElementById('chkBillEmailScarlet');
+    if (scarletChk) scarletChk.checked = cfg.scarletEnabled !== false;
+    const scarletInp = document.getElementById('billAlertEmailScarlet');
+    if (scarletInp && document.activeElement !== scarletInp) {
+      scarletInp.value = cfg.scarletEmail || '';
+    }
+    const scarletScopeSel = document.getElementById('billAlertScarletScope');
+    if (scarletScopeSel) {
+      scarletScopeSel.value = cfg.scarletScope === 'own_and_casal' ? 'own_and_casal' : 'all';
+      syncChipSelect(scarletScopeSel);
+    }
     const emailInp = document.getElementById('billAlertEmailInput');
     if (emailInp && document.activeElement !== emailInp) {
       emailInp.value = Array.isArray(cfg.emails) ? cfg.emails.join(', ') : '';
+    }
+
+    const recipientsDesc = [];
+    if (cfg.matheusEnabled !== false) {
+      recipientsDesc.push(`Matheus (${cfg.matheusEmail || 'conta dona da planilha'})`);
+    }
+    if (cfg.scarletEnabled !== false) {
+      if (cfg.scarletEmail) {
+        const scopeTxt = cfg.scarletScope === 'own_and_casal' ? 'Casal e Scarlet' : 'todas as contas';
+        recipientsDesc.push(`Scarlet (${cfg.scarletEmail} · ${scopeTxt})`);
+      } else {
+        recipientsDesc.push('Scarlet (informe o e-mail acima)');
+      }
+    }
+    if (Array.isArray(cfg.emails) && cfg.emails.length) {
+      recipientsDesc.push(`Extras (${cfg.emails.join(', ')})`);
+    }
+    const summaryEl = document.getElementById('billEmailRecipientsSummary');
+    if (summaryEl) {
+      summaryEl.textContent = cfg.emailEnabled
+        ? (recipientsDesc.length ? `Destinatários diários: ${recipientsDesc.join(' · ')}.` : 'Marque pelo menos um destinatário acima.')
+        : 'Envio diário por e-mail desativado. Marque a caixa acima para ativar.';
+    }
+
+    const shortcutBadge = document.getElementById('billsAlertSummaryBadge');
+    const shortcutSummary = document.getElementById('billsAlertShortcutSummary');
+    if (shortcutBadge) {
+      const hasAny = cfg.inAppEnabled !== false || cfg.emailEnabled;
+      shortcutBadge.textContent = cfg.emailEnabled ? 'App + E-mail' : (cfg.inAppEnabled !== false ? 'Só no app' : 'Desativado');
+      shortcutBadge.className = hasAny ? 'status-badge ok' : 'status-badge warn';
+    }
+    if (shortcutSummary) {
+      const parts = [];
+      parts.push(cfg.inAppEnabled !== false ? 'Aviso no app ativo' : 'Aviso no app desativado');
+      if (cfg.emailEnabled) {
+        const who = [];
+        if (cfg.matheusEnabled !== false) who.push('Matheus');
+        if (cfg.scarletEnabled !== false && cfg.scarletEmail) who.push('Scarlet');
+        if (Array.isArray(cfg.emails) && cfg.emails.length) who.push(`+${cfg.emails.length}`);
+        parts.push(who.length ? `E-mail diário para ${who.join(' e ')}` : 'E-mail diário sem destinatário');
+      } else {
+        parts.push('E-mail diário desativado');
+      }
+      shortcutSummary.textContent = `${parts.join(' · ')}.`;
     }
     const badge = document.getElementById('billPushStatusBadge');
     const enableBtn = document.getElementById('btnEnableBillPush');
@@ -7809,43 +7878,106 @@
       });
     }
 
-    // Preferências de alerta de contas (In-App + E-mail Apps Script)
+    // Preferências de alerta de contas (In-App + E-mail Apps Script na aba Backup e configurações)
+    const setBillEmailStatus = (msg, err) => {
+      const statusEl = document.getElementById('billEmailAlertStatus');
+      if (!statusEl) return;
+      statusEl.textContent = msg;
+      statusEl.className = `status-msg ${err ? 'err' : 'ok'}`;
+      statusEl.classList.remove('hidden');
+    };
     const saveBillAlertPrefs = () => {
       const inAppEl = document.getElementById('chkBillInAppAlert');
       const emailEl = document.getElementById('chkBillEmailAlert');
+      const matheusChk = document.getElementById('chkBillEmailMatheus');
+      const matheusInp = document.getElementById('billAlertEmailMatheus');
+      const scarletChk = document.getElementById('chkBillEmailScarlet');
+      const scarletInp = document.getElementById('billAlertEmailScarlet');
+      const scarletScopeEl = document.getElementById('billAlertScarletScope');
       const inpEl = document.getElementById('billAlertEmailInput');
       state.billAlerts = C.sanitizeBillAlerts({
         inAppEnabled: inAppEl ? inAppEl.checked : true,
         emailEnabled: emailEl ? emailEl.checked : false,
+        matheusEnabled: matheusChk ? matheusChk.checked : true,
+        matheusEmail: matheusInp ? matheusInp.value : '',
+        scarletEnabled: scarletChk ? scarletChk.checked : true,
+        scarletEmail: scarletInp ? scarletInp.value : '',
+        scarletScope: scarletScopeEl ? scarletScopeEl.value : 'all',
         emails: inpEl ? inpEl.value : '',
         daysBefore: 1
       });
       saveState();
       renderBillAlerts();
     };
-    ['chkBillInAppAlert', 'chkBillEmailAlert'].forEach((id) => {
+    [
+      'chkBillInAppAlert',
+      'chkBillEmailAlert',
+      'chkBillEmailMatheus',
+      'chkBillEmailScarlet',
+      'billAlertScarletScope',
+      'billAlertEmailMatheus',
+      'billAlertEmailScarlet',
+      'billAlertEmailInput'
+    ].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', saveBillAlertPrefs);
     });
-    const emailInputEl = document.getElementById('billAlertEmailInput');
-    if (emailInputEl) emailInputEl.addEventListener('change', saveBillAlertPrefs);
+    const btnGoAlertsCfg = document.getElementById('btnGoBillAlertsConfig');
+    if (btnGoAlertsCfg) {
+      btnGoAlertsCfg.addEventListener('click', openBillAlertsConfig);
+    }
+    const btnSaveAlerts = document.getElementById('btnSaveBillAlerts');
+    if (btnSaveAlerts) {
+      btnSaveAlerts.addEventListener('click', async () => {
+        const scarletRaw = (document.getElementById('billAlertEmailScarlet')?.value || '').trim();
+        const matheusRaw = (document.getElementById('billAlertEmailMatheus')?.value || '').trim();
+        saveBillAlertPrefs();
+        if (scarletRaw && !state.billAlerts.scarletEmail) {
+          setBillEmailStatus('O e-mail da Scarlet parece inválido. Confira e tente novamente.', true);
+          return;
+        }
+        if (matheusRaw && !state.billAlerts.matheusEmail) {
+          setBillEmailStatus('O e-mail do Matheus parece inválido. Confira e tente novamente.', true);
+          return;
+        }
+        const cfg = loadCloudConfig();
+        if (!cloudConfigValid(cfg)) {
+          setBillEmailStatus('Preferências salvas neste aparelho. Configure a planilha abaixo para ativar os envios diários.', false);
+          return;
+        }
+        btnSaveAlerts.disabled = true;
+        btnSaveAlerts.textContent = 'Salvando…';
+        try {
+          await pushCloudBackup(cfg, '', true);
+          setBillEmailStatus('Alertas salvos e sincronizados com a planilha.', false);
+        } catch (err) {
+          setBillEmailStatus((err && err.message) || 'Salvo no aparelho, mas não foi possível sincronizar agora.', true);
+        } finally {
+          btnSaveAlerts.disabled = false;
+          btnSaveAlerts.textContent = 'Salvar e sincronizar alertas';
+        }
+      });
+    }
     const btnTestEmail = document.getElementById('btnTestBillEmail');
     if (btnTestEmail) {
       btnTestEmail.addEventListener('click', async () => {
+        const scarletRaw = (document.getElementById('billAlertEmailScarlet')?.value || '').trim();
+        const matheusRaw = (document.getElementById('billAlertEmailMatheus')?.value || '').trim();
         saveBillAlertPrefs();
-        const statusEl = document.getElementById('billEmailAlertStatus');
-        const setSt = (msg, err) => {
-          if (!statusEl) return;
-          statusEl.textContent = msg;
-          statusEl.className = `status-msg ${err ? 'err' : 'ok'}`;
-          statusEl.classList.remove('hidden');
-        };
-        const cfg = loadCloudConfig();
-        if (!cloudConfigValid(cfg)) {
-          setSt('Configure primeiro a URL e o Token na aba Backup (sincronização com a planilha).', true);
+        if (scarletRaw && !state.billAlerts.scarletEmail) {
+          setBillEmailStatus('O e-mail da Scarlet parece inválido. Confira antes de enviar o teste.', true);
           return;
         }
-        const emails = (state.billAlerts && state.billAlerts.emails) || [];
+        if (matheusRaw && !state.billAlerts.matheusEmail) {
+          setBillEmailStatus('O e-mail do Matheus parece inválido. Confira antes de enviar o teste.', true);
+          return;
+        }
+        const cfg = loadCloudConfig();
+        if (!cloudConfigValid(cfg)) {
+          setBillEmailStatus('Configure primeiro a URL e o Token na seção "Sincronizar com a planilha" abaixo.', true);
+          return;
+        }
+        const recipients = C.getBillAlertRecipients ? C.getBillAlertRecipients(state.billAlerts) : { emails: (state.billAlerts && state.billAlerts.emails) || [] };
         btnTestEmail.disabled = true;
         btnTestEmail.textContent = 'Enviando e-mail…';
         try {
@@ -7853,16 +7985,21 @@
           const res = await fetch(cfg.url, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'sendBillAlertTest', token: cfg.token, emails })
+            body: JSON.stringify({
+              action: 'sendBillAlertTest',
+              token: cfg.token,
+              billAlerts: state.billAlerts,
+              emails: recipients.emails
+            })
           });
           const data = await res.json();
           if (!res.ok || !data || !data.ok) {
             throw new Error((data && data.error) || 'Atualize o apps_script.gs na planilha para ativar o envio de e-mail.');
           }
           const toTxt = Array.isArray(data.sentTo) && data.sentTo.length ? data.sentTo.join(', ') : 'seu e-mail Google';
-          setSt(`E-mail de teste enviado para ${toTxt}.`, false);
+          setBillEmailStatus(`E-mail de teste enviado para ${toTxt}.`, false);
         } catch (err) {
-          setSt((err && err.message) || 'Não foi possível enviar o e-mail de teste.', true);
+          setBillEmailStatus((err && err.message) || 'Não foi possível enviar o e-mail de teste.', true);
         } finally {
           btnTestEmail.disabled = false;
           btnTestEmail.textContent = 'Enviar e-mail de teste agora';

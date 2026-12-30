@@ -1507,32 +1507,15 @@
             <div id="billsList"></div>
           </div>
 
-          <div class="card" id="billAlertsCard">
+          <div class="card" id="billsAlertShortcutCard">
             <div class="card-head">
-              <h2 class="card-title serif">Notificações de vencimento (1 dia antes)</h2>
-              <span id="billPushStatusBadge" class="status-badge">Celular</span>
+              <h2 class="card-title serif">Alertas diários de vencimento</h2>
+              <span id="billsAlertSummaryBadge" class="status-badge">Ativo</span>
             </div>
-            <label class="check-row" style="margin-bottom:10px;">
-              <input id="chkBillInAppAlert" type="checkbox" checked>
-              <span>Mostrar alerta dentro do app para contas vencendo amanhã, hoje ou atrasadas</span>
-            </label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-              <button type="button" class="btn-sm" id="btnEnableBillPush">Ativar notificação no celular</button>
-              <button type="button" class="btn-sm" id="btnTestBillPush">Testar no celular</button>
-            </div>
-            <div class="field" style="padding-top:12px;border-top:1px solid var(--line-soft);">
-              <label class="check-row" style="margin-bottom:8px;">
-                <input id="chkBillEmailAlert" type="checkbox">
-                <span>Enviar aviso diário por e-mail via Apps Script (1 dia antes do vencimento)</span>
-              </label>
-              <label for="billAlertEmailInput">E-mails para receber o aviso (separados por vírgula)</label>
-              <input id="billAlertEmailInput" class="input" type="text" autocomplete="email" placeholder="matheus@..., scarlet@...">
-            </div>
-            <button type="button" class="btn-sm" id="btnTestBillEmail" style="width:100%;margin-bottom:6px;">Enviar e-mail de teste agora</button>
-            <div id="billEmailAlertStatus" class="status-msg hidden"></div>
-            <p class="page-sub" style="margin:6px 0 0;">
-              No celular, as notificações locais disparam ao abrir o app. Para receber por e-mail todo dia mesmo com o app fechado, atualize <code>apps_script.gs</code> na sua planilha e execute <code>ativarAlertasDiarios</code> uma vez no editor do script.
+            <p id="billsAlertShortcutSummary" class="page-sub" style="margin-top:0;">
+              Avisos com 1 dia de antecedência no app, celular e e-mail (Matheus e Scarlet).
             </p>
+            <button type="button" class="btn-sm" id="btnGoBillAlertsConfig">Configurar alertas em Backup e configurações</button>
           </div>
         </section>
 
@@ -1967,6 +1950,78 @@
                   <button type="button" class="btn-sm" id="btnResetTabOrder">Restaurar ordem</button>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <div class="card" id="billAlertsCard">
+            <div class="card-head">
+              <h2 class="card-title serif">Alertas diários de vencimento (1 dia antes)</h2>
+              <span id="billPushStatusBadge" class="status-badge">Celular</span>
+            </div>
+            <p class="page-sub" style="margin-top:0;">
+              Configure avisos no app, no celular e por e-mail diário para Matheus e Scarlet. As preferências de e-mail sincronizam com a planilha.
+            </p>
+
+            <div class="settings-section">
+              <div class="settings-heading">No app e no celular</div>
+              <label class="check-row" style="margin-bottom:10px;">
+                <input id="chkBillInAppAlert" type="checkbox" checked>
+                <span>Mostrar alerta dentro do app para contas vencendo amanhã, hoje ou atrasadas</span>
+              </label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-sm" id="btnEnableBillPush">Ativar notificação no celular</button>
+                <button type="button" class="btn-sm" id="btnTestBillPush">Testar no celular</button>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-heading">Alertas diários por e-mail (Apps Script)</div>
+              <label class="check-row" style="margin-bottom:12px;">
+                <input id="chkBillEmailAlert" type="checkbox">
+                <span>Enviar aviso diário por e-mail às 08h (1 dia antes do vencimento)</span>
+              </label>
+
+              <div class="field">
+                <label class="check-row" style="margin-bottom:6px;">
+                  <input id="chkBillEmailMatheus" type="checkbox" checked>
+                  <span>Enviar alertas diários para Matheus</span>
+                </label>
+                <label for="billAlertEmailMatheus">E-mail do Matheus (opcional)</label>
+                <input id="billAlertEmailMatheus" class="input" type="email" autocomplete="email" placeholder="Deixe vazio para usar o e-mail dono da planilha">
+              </div>
+
+              <div class="field" style="padding-top:10px;border-top:1px solid var(--line-soft);">
+                <label class="check-row" style="margin-bottom:6px;">
+                  <input id="chkBillEmailScarlet" type="checkbox" checked>
+                  <span>Enviar alertas diários para Scarlet</span>
+                </label>
+                <label for="billAlertEmailScarlet">E-mail da Scarlet</label>
+                <input id="billAlertEmailScarlet" class="input" type="email" autocomplete="email" placeholder="Digite o e-mail da Scarlet">
+              </div>
+
+              <div class="field">
+                <label for="billAlertScarletScope">Contas enviadas para a Scarlet</label>
+                <select id="billAlertScarletScope" class="select">
+                  <option value="all">Todas as contas (Casal, Matheus e Scarlet)</option>
+                  <option value="own_and_casal">Apenas contas do Casal e da Scarlet</option>
+                </select>
+              </div>
+
+              <div class="field" style="padding-top:10px;border-top:1px solid var(--line-soft);">
+                <label for="billAlertEmailInput">Outros e-mails (opcional, separados por vírgula)</label>
+                <input id="billAlertEmailInput" class="input" type="text" autocomplete="email" placeholder="outro@exemplo.com">
+              </div>
+
+              <div id="billEmailRecipientsSummary" class="page-sub" style="margin:0 0 10px;"></div>
+
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <button type="button" class="btn" id="btnSaveBillAlerts" style="flex:1;min-width:180px;">Salvar e sincronizar alertas</button>
+                <button type="button" class="btn-ghost" id="btnTestBillEmail" style="flex:1;min-width:180px;">Enviar e-mail de teste agora</button>
+              </div>
+              <div id="billEmailAlertStatus" class="status-msg hidden"></div>
+              <p class="page-sub" style="margin:8px 0 0;">
+                Para receber por e-mail todo dia mesmo com o app fechado, atualize <code>apps_script.gs</code> na planilha e execute <code>ativarAlertasDiarios</code> uma vez no editor do script.
+              </p>
             </div>
           </div>
 

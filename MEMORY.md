@@ -8,6 +8,15 @@
 
 ---
 
+## [2026-12-30 12:04] - Alertas diários para Matheus e Scarlet na aba Backup e configurações (`financas-pwa-v44`)
+
+### Alterações
+- **Configuração centralizada (`index.html`, `app.js`):** cartão `#billAlertsCard` movido para a aba **Backup e conexões** (logo abaixo de **Configurações do app**), com controles individuais para **Matheus** (fallback automático para conta Google dona da planilha), **Scarlet** (checkbox, e-mail e seletor de escopo `Todas as contas` vs `Apenas Casal e Scarlet`) e outros e-mails opcionais, além de botão **Salvar e sincronizar alertas** e **Enviar e-mail de teste agora**. Na aba **Contas**, mantido resumo compacto `#billsAlertShortcutCard` com atalho direto para a configuração.
+- **Modelo & Apps Script (`core.js`, `apps_script.gs`):** `sanitizeBillAlerts` + `getBillAlertRecipients` com `matheusEnabled`, `matheusEmail`, `scarletEnabled`, `scarletEmail` e `scarletScope`; `resolveAlertPlans_` e `filterBillsByScope_` no `apps_script.gs` garantindo envio simultâneo sem sobrescrever Matheus quando Scarlet é configurada, suporte a escopo filtrado e helper `configurarEmailsAlertas(emailMatheus, emailScarlet)` via `ScriptProperties` (sem e-mails hardcoded no repositório público).
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v44`; **42/42 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 11:52] - Consolidação completa, VA/VR, Cartão por competência, Sync automático e Alertas de vencimento
 
 ### Alterações
