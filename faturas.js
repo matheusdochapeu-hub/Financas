@@ -109,16 +109,16 @@
 
   // Categorias herdadas do Faturas + mapeamento para categorização geral (cartão, débito, pix, dinheiro, etc.)
   const DEFAULT_CATEGORIES = [
-    { id: 'alim', name: 'Alimentação & Gastronomia', label: 'Alimentação & Gastronomia', emoji: '🍽️', color: '#5E7B47', coreCat: 'alimentacao' },
-    { id: 'moda', name: 'Vestuário & Moda', label: 'Vestuário & Moda', emoji: '👕', color: '#C98A2B', coreCat: 'lazer' },
-    { id: 'saude', name: 'Saúde, Fitness & Cuidados', label: 'Saúde, Fitness & Cuidados', emoji: '🩺', color: '#A63A3A', coreCat: 'saude' },
+    { id: 'alim', name: 'Alimentação & Gastronomia', label: 'Alimentação & Gastronomia', emoji: '🍽️', color: '#2E7D32', coreCat: 'alimentacao' },
+    { id: 'moda', name: 'Vestuário & Moda', label: 'Vestuário & Moda', emoji: '👕', color: '#C2185B', coreCat: 'lazer' },
+    { id: 'saude', name: 'Saúde, Fitness & Cuidados', label: 'Saúde, Fitness & Cuidados', emoji: '🩺', color: '#C62828', coreCat: 'saude' },
     { id: 'casa', name: 'Casa & Utilidades', label: 'Casa & Utilidades', emoji: '🏠', color: '#B5542E', coreCat: 'casa' },
-    { id: 'servicos', name: 'Serviços & Assinaturas', label: 'Serviços & Assinaturas', emoji: '🧾', color: '#6E4E37', coreCat: 'casa' },
-    { id: 'pets', name: 'Pets & Animais', label: 'Pets & Animais', emoji: '🐾', color: '#C45A1C', coreCat: 'pets' },
-    { id: 'transp', name: 'Transporte & Viagem', label: 'Transporte & Viagem', emoji: '🚗', color: '#8C3B2B', coreCat: 'carro' },
-    { id: 'compras', name: 'Compras & Variados', label: 'Compras & Variados', emoji: '🛍️', color: '#D16B38', coreCat: 'lazer' },
-    { id: 'invest', name: 'Investimentos & Reserva', label: 'Investimentos & Reserva', emoji: '📈', color: '#2E6F40', coreCat: 'investimentos' },
-    { id: 'outros', name: 'Outros', label: 'Outros', emoji: '📌', color: '#766257', coreCat: 'casa' }
+    { id: 'servicos', name: 'Serviços & Assinaturas', label: 'Serviços & Assinaturas', emoji: '🧾', color: '#6A1B9A', coreCat: 'casa' },
+    { id: 'pets', name: 'Pets & Animais', label: 'Pets & Animais', emoji: '🐾', color: '#D84315', coreCat: 'pets' },
+    { id: 'transp', name: 'Transporte & Viagem', label: 'Transporte & Viagem', emoji: '🚗', color: '#1565C0', coreCat: 'carro' },
+    { id: 'compras', name: 'Compras & Variados', label: 'Compras & Variados', emoji: '🛍️', color: '#EF6C00', coreCat: 'lazer' },
+    { id: 'invest', name: 'Investimentos & Reserva', label: 'Investimentos & Reserva', emoji: '📈', color: '#00695C', coreCat: 'investimentos' },
+    { id: 'outros', name: 'Outros', label: 'Outros', emoji: '📌', color: '#455A64', coreCat: 'casa' }
   ];
 
   const DEFAULT_CAT_RULES = [

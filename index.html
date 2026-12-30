@@ -809,6 +809,54 @@
     .chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn:disabled, .btn-ghost:disabled, .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
     .category-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .report-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    @media (min-width: 700px) { .report-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .report-kpi-neutral { background: var(--surface); color: var(--text); border-color: var(--line); }
+    .report-kpi-main { font-size: 16px; font-weight: 700; margin-top: 3px; overflow-wrap: anywhere; }
+    .report-chart-legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+    .report-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .report-chart-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+    .report-table-wrap { overflow-x: auto; width: 100%; max-width: 100%; }
+    .report-table { min-width: 360px; font-size: 11.5px; }
+    .report-table th, .report-table td { padding: 6px 4px; }
+    .grid-2 > * { min-width: 0; }
+    .report-table tfoot td { font-weight: 800; border-top: 1px solid var(--line); color: var(--text); }
+    .report-table td.neg { color: var(--red-fg); font-weight: 700; }
+    .report-rank-list { display: flex; flex-direction: column; gap: 2px; }
+    .report-rank-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(80px, 1.5fr) auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+    .report-rank-row:first-child { border-top: 0; }
+    .report-rank-label { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; font-weight: 600; }
+    .report-rank-label .dot { width: 11px; height: 11px; }
+    .report-rank-track { min-width: 0; }
+    .report-rank-val { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-size: 12px; white-space: nowrap; }
+    .report-rank-val span { font-size: 11px; color: var(--muted); }
+    .report-projection-hero { background: var(--bg); border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+    .report-projection-value { font-size: 26px; font-weight: 700; margin: 4px 0; }
+    .report-projection-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); }
+    .report-projection-row strong { color: var(--text); }
+    .report-projection-note { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--accent-hover); }
+    .report-insights { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--text); }
+    .reports-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; align-items: start; }
+    .reports-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
+    .reports-layout.filters-collapsed .reports-sidebar { display: none; }
+    .reports-sidebar { position: static; }
+    .reports-filter-panel { margin-bottom: 0; }
+    .reports-main { min-width: 0; }
+    .reports-main .card:last-child { margin-bottom: 0; }
+    .legend-filter { width: 100%; border: 0; background: transparent; padding: 4px 2px; border-radius: 8px; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+    .legend-filter:hover, .legend-filter.active { background: var(--accent-soft); }
+    .legend-filter.active { box-shadow: inset 3px 0 0 var(--accent); }
+    .donut-slice { cursor: pointer; transition: opacity .15s ease; }
+    .report-month-click { cursor: pointer; }
+    @media (max-width: 899px) {
+      .reports-layout { grid-template-columns: minmax(0, 1fr); }
+      .reports-sidebar { position: static; }
+    }
+    @media (max-width: 560px) {
+      .report-kpi-grid { grid-template-columns: 1fr 1fr; }
+      .report-rank-row { grid-template-columns: 1fr auto; gap: 4px 8px; }
+      .report-rank-track { grid-column: 1 / -1; order: 3; }
+    }
     .category-manage-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
     .category-manage-row:first-child { border-top: 0; }
     .category-manage-row .cat-tag { overflow-wrap: anywhere; }
@@ -849,6 +897,9 @@
     .seg-btn, .btn, .btn-ghost { touch-action: manipulation; }
     .filter-card .seg-row { align-items: end; }
     @media (max-width: 767px) {
+      .side-nav { justify-content: space-between; }
+      .nav-btn { flex: 1 1 0; padding-left: 1px; padding-right: 1px; }
+      .nav-btn span { white-space: nowrap; }
       .input, .select, .textarea { font-size: 16px; }
       .btn-sm { min-height: 38px; padding: 7px 10px; font-size: 12.5px; }
       .btn, .btn-ghost { min-height: 46px; }
@@ -909,6 +960,10 @@
       <button type="button" class="nav-btn" data-tab="faturas">
         <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M16 15h2"/></svg>
         <span>Cartões</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="relatorios">
+        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M14 3.2A9 9 0 0 1 20.8 10H14z"/></svg>
+        <span>Relatórios</span>
       </button>
       <button type="button" class="nav-btn nav-extra" data-tab="backup">
         <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
@@ -1215,13 +1270,12 @@
         <section id="view-faturas" class="tab-view hidden">
           <div class="top-row">
             <div>
-              <h1 class="page-title serif">Cartões &amp; Gastos</h1>
-              <div class="page-sub">Faturas futuras, simulador À vista × Parcelado e categorização geral</div>
+              <h1 class="page-title serif">Cartões</h1>
+              <div class="page-sub">Faturas, parcelas e simulador À vista × Parcelado</div>
             </div>
             <div class="owner-pills" role="tablist" aria-label="Visão de cartões">
               <button type="button" class="pill-btn active" data-fatura-subtab="faturas">Faturas</button>
               <button type="button" class="pill-btn" data-fatura-subtab="calc">Calculadora</button>
-              <button type="button" class="pill-btn" data-fatura-subtab="gastos">Categorização</button>
             </div>
           </div>
 
@@ -1327,17 +1381,95 @@
             </div>
           </div>
 
-          <!-- Sub-aba 3: Categorização Geral (Cartão + Débito + PIX + Dinheiro + VA/VR) -->
-          <div id="faturaSub-gastos" class="hidden">
-            <div class="card filter-card">
-              <div class="card-head">
-                <h2 class="card-title serif">Análise &amp; Categorização Geral</h2>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button type="button" class="btn-sm" id="btnFaturaNewCat">+ Categoria</button>
-                  <button type="button" class="btn-sm" id="btnFaturaNewRule">+ Regra</button>
-                </div>
+        </section>
+
+        <!-- Tela: Relatórios -->
+        <section id="view-relatorios" class="tab-view hidden">
+          <div class="top-row">
+            <div>
+              <h1 class="page-title serif">Relatórios</h1>
+              <div id="relatoriosPeriodLabel" class="page-sub"></div>
+            </div>
+            <div class="header-actions">
+              <div class="owner-pills" role="group" aria-label="Período do relatório">
+                <button type="button" class="pill-btn" data-report-months="3">3 meses</button>
+                <button type="button" class="pill-btn active" data-report-months="6">6 meses</button>
+                <button type="button" class="pill-btn" data-report-months="12">12 meses</button>
               </div>
-              <div class="seg-row" style="margin-bottom:8px;">
+              <div class="month-nav" role="group" aria-label="Navegar meses">
+                <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior">‹</button>
+                <button type="button" class="btn-sm" data-period-today>Hoje</button>
+                <button type="button" class="btn-sm" data-period-step="1" aria-label="Próximo mês">›</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="relatoriosKpis" class="report-kpi-grid"></div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Fluxo de caixa</h2>
+              </div>
+              <div id="reportCashflow"></div>
+              <div id="reportCashflowTable"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Projeção do mês atual</h2>
+              </div>
+              <div id="reportProjection"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Ranking de categorias</h2>
+              </div>
+              <div id="reportCategoryRanking"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Comparativo por pessoa</h2>
+              </div>
+              <div id="reportByOwner"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Maiores despesas do período</h2>
+            </div>
+            <div id="reportTopExpenses"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2 class="card-title serif">Insights</h2>
+            </div>
+            <div id="reportInsights"></div>
+          </div>
+
+          <div class="card-head" style="margin:4px 0 12px;">
+            <div>
+              <h2 class="card-title serif">Categorização e análise</h2>
+              <div class="page-sub">Clique em uma categoria do gráfico ou da legenda para filtrar os itens</div>
+            </div>
+            <div class="header-actions">
+              <button type="button" class="btn-sm" id="btnGastosFiltersToggle">Recolher filtros</button>
+              <button type="button" class="btn-sm" id="btnFaturaNewCat">+ Categoria</button>
+              <button type="button" class="btn-sm" id="btnFaturaNewRule">+ Regra</button>
+            </div>
+          </div>
+
+          <div class="reports-layout" id="gastosReportsLayout">
+            <aside class="reports-sidebar">
+              <div id="gastosFilterPanel" class="card filter-card reports-filter-panel">
+                <div class="card-head">
+                  <h2 class="card-title serif">Filtros</h2>
+                  <button type="button" class="btn-sm" id="btnGastosClearFilters">Limpar</button>
+                </div>
                 <div class="field">
                   <label for="gastosOriginSelect">Meio / Origem</label>
                   <select id="gastosOriginSelect" class="select">
@@ -1351,8 +1483,6 @@
                   <label for="gastosMonthSelect">Fatura / Mês</label>
                   <select id="gastosMonthSelect" class="select"></select>
                 </div>
-              </div>
-              <div class="seg-row" style="margin-bottom:8px;">
                 <div class="field">
                   <label for="gastosCatSelect">Categoria</label>
                   <select id="gastosCatSelect" class="select"></select>
@@ -1362,16 +1492,22 @@
                   <input id="gastosSearchInput" class="input" type="search" placeholder="Ex.: Uber, mercado, farmácia...">
                 </div>
               </div>
-              <button type="button" class="btn-sm" id="btnGastosClearFilters" style="margin-bottom:10px;">Limpar filtros</button>
-              <div id="gastosChartsBox"></div>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <h2 class="card-title serif">Itens categorizados · <span id="gastosCountLabel">0</span></h2>
-                <span id="gastosTotalLabel" class="page-sub" style="margin:0;font-weight:700;"></span>
+            </aside>
+            <div class="reports-main">
+              <div class="card filter-card">
+                <div class="card-head">
+                  <h2 class="card-title serif">Análise e categorização geral</h2>
+                </div>
+                <div class="page-sub" style="margin:-4px 0 10px;">Clique em uma fatia do gráfico, em uma categoria da legenda ou em um mês das barras para filtrar os itens abaixo.</div>
+                <div id="gastosChartsBox"></div>
               </div>
-              <div id="gastosItemsList"></div>
+              <div class="card">
+                <div class="card-head">
+                  <h2 class="card-title serif">Itens categorizados · <span id="gastosCountLabel">0</span></h2>
+                  <span id="gastosTotalLabel" class="page-sub" style="margin:0;font-weight:700;"></span>
+                </div>
+                <div id="gastosItemsList"></div>
+              </div>
             </div>
           </div>
         </section>
@@ -2170,6 +2306,7 @@
         <h2 id="moreModalTitle" class="card-title serif">Mais opções</h2>
         <button type="button" class="btn-sm" id="btnCloseMore">Fechar</button>
       </div>
+      <button type="button" class="more-link" data-more-tab="relatorios">Relatórios financeiros</button>
       <button type="button" class="more-link" data-more-tab="orcamento">Orçamento por categoria</button>
       <button type="button" class="more-link" data-more-tab="metas">Metas</button>
       <button type="button" class="more-link" data-more-tab="beneficios">VA &amp; VR</button>

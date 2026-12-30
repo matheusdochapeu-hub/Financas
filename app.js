@@ -47,6 +47,8 @@
     gastosMonth: 'all',
     gastosCat: 'all',
     gastosSearch: '',
+    gastosFiltersCollapsed: false,
+    reportMonths: 6,
     pendingCsvItems: [],
     txCategoryManual: false,
     hideValues: false,
@@ -66,7 +68,10 @@
   {
     const prefs = loadUiPrefs();
     if (prefs && typeof prefs.hideValues === 'boolean') ui.hideValues = prefs.hideValues;
-    if (prefs && typeof prefs.faturaSubTab === 'string' && ['faturas', 'calc', 'gastos'].includes(prefs.faturaSubTab)) ui.faturaSubTab = prefs.faturaSubTab;
+    if (prefs && typeof prefs.faturaSubTab === 'string' && ['faturas', 'calc'].includes(prefs.faturaSubTab)) ui.faturaSubTab = prefs.faturaSubTab;
+    if (prefs && typeof prefs.gastosFiltersCollapsed === 'boolean') ui.gastosFiltersCollapsed = prefs.gastosFiltersCollapsed;
+    else if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 899px)').matches) ui.gastosFiltersCollapsed = true;
+    if (prefs && [3, 6, 12].includes(prefs.reportMonths)) ui.reportMonths = prefs.reportMonths;
   }
   C.setHideValues(ui.hideValues);
   if (B) B.setHideValues(ui.hideValues);
@@ -109,7 +114,9 @@
     try {
       localStorage.setItem(UI_KEY, JSON.stringify({
         hideValues: ui.hideValues,
-        faturaSubTab: ui.faturaSubTab
+        faturaSubTab: ui.faturaSubTab,
+        gastosFiltersCollapsed: ui.gastosFiltersCollapsed,
+        reportMonths: ui.reportMonths
       }));
     } catch {
       // Preferência visual; não bloqueia o app.
@@ -684,7 +691,7 @@
             <div class="tx-meta">
               <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
               ${pmInfo ? `<span class="owner-tag">${C.escapeHtml(pmInfo.label)}</span>` : ''}
-              ${fCat ? `<button type="button" class="cat-chip" data-open-gasto-cat="extrato" data-cat-id="${C.escapeHtml(tx.id)}" data-cat-desc="${C.escapeHtml(tx.description || cat.label)}" data-cat-scope="tx_${C.escapeHtml(tx.id)}" style="background:${fCat.color}18;color:${fCat.color};border-color:${fCat.color}40">${C.escapeHtml(fCat.emoji)} ${C.escapeHtml(fCat.label)}</button>` : ''}
+              ${fCat ? `<button type="button" class="cat-chip" data-open-gasto-cat="extrato" data-cat-id="${C.escapeHtml(tx.id)}" data-cat-desc="${C.escapeHtml(tx.description || cat.label)}" data-cat-scope="tx_${C.escapeHtml(tx.id)}" style="${categoryChipStyle(fCat.color)}">${C.escapeHtml(fCat.emoji)} ${C.escapeHtml(fCat.label)}</button>` : ''}
               <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
               <span>${C.escapeHtml(dateBr)}</span>
             </div>
@@ -1146,6 +1153,11 @@
       .trim();
   }
 
+  function categoryChipStyle(color) {
+    const safe = /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : '#B5542E';
+    return `background:${safe}2B;color:${safe};border-color:${safe};`;
+  }
+
   // Transforma <select> nativos em grupos de botões, e mantém o select oculto como fonte do valor.
   function rebuildChipSelect(select) {
     const row = select && select.__chipRow;
@@ -1412,7 +1424,7 @@
                 <div class="tx-main">
                   <div class="tx-desc">${C.escapeHtml(cleanUiText(it.desc))} ${fin ? '<span title="Última parcela">🏁</span>' : ''} ${it.isSimul ? '<span class="status-badge warn">Simulado</span>' : ''}</div>
                   <div class="tx-meta">
-                    <button type="button" class="cat-chip" data-open-gasto-cat="faturas" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(scopeKey)}" style="background:${cat.color}18;color:${cat.color};border-color:${cat.color}40">${C.escapeHtml(cat.emoji)} ${C.escapeHtml(cat.label)}</button>
+                    <button type="button" class="cat-chip" data-open-gasto-cat="faturas" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(scopeKey)}" style="${categoryChipStyle(cat.color)}">${C.escapeHtml(cat.emoji)} ${C.escapeHtml(cat.label)}</button>
                     ${note ? `<span class="page-sub" style="margin:0;">📝 ${C.escapeHtml(note)}</span>` : ''}
                   </div>
                 </div>
@@ -1582,6 +1594,279 @@
     `).join('');
   }
 
+  function reportMonthList() {
+    const requested = [3, 6, 12].includes(ui.reportMonths) ? ui.reportMonths : 6;
+    const end = ymIndex(ui.year, ui.month);
+    const start = Math.max(PERIOD_FLOOR, end - (requested - 1));
+    const months = [];
+    for (let idx = start; idx <= end; idx++) {
+      const year = Math.floor(idx / 12);
+      const month = ((idx % 12) + 12) % 12;
+      months.push({
+        year,
+        month,
+        key: C.getMonthKey(year, month),
+        label: `${C.MONTHS[month].short}/${String(year).slice(-2)}`,
+        periodLabel: `${C.MONTHS[month].short}/${year}`,
+        fullLabel: `${C.MONTHS[month].name} de ${year}`
+      });
+    }
+    return months;
+  }
+
+  function collectReportData() {
+    const months = reportMonthList();
+    const keys = new Set(months.map((m) => m.key));
+    const transactions = (state.transactions || []).filter((tx) => tx && keys.has(String(tx.date || '').slice(0, 7)));
+    const byMonth = months.map((m) => {
+      let entrou = 0;
+      let saiu = 0;
+      for (const tx of transactions) {
+        if (String(tx.date || '').slice(0, 7) !== m.key) continue;
+        if (tx.type === 'income') entrou += tx.amountCents || 0;
+        else if (tx.type === 'expense') saiu += tx.amountCents || 0;
+      }
+      return { ...m, entrou, saiu, saldo: entrou - saiu };
+    });
+    let totalIncome = 0;
+    let totalExpense = 0;
+    for (const m of byMonth) {
+      totalIncome += m.entrou;
+      totalExpense += m.saiu;
+    }
+    const catMap = new Map();
+    for (const tx of transactions) {
+      if (tx.type !== 'expense') continue;
+      const info = C.getCategoryInfo('expense', tx.category, state);
+      const current = catMap.get(info.id) || { id: info.id, label: info.label, color: info.color, totalCents: 0 };
+      current.totalCents += tx.amountCents || 0;
+      catMap.set(info.id, current);
+    }
+    const categories = Array.from(catMap.values()).sort((a, b) => b.totalCents - a.totalCents);
+    const topExpenses = transactions.filter((tx) => tx.type === 'expense')
+      .sort((a, b) => (b.amountCents || 0) - (a.amountCents || 0))
+      .slice(0, 5);
+    const owners = C.OWNERS.map((owner) => {
+      let entrou = 0;
+      let saiu = 0;
+      for (const tx of transactions) {
+        if ((tx.owner || 'casal') !== owner.id) continue;
+        if (tx.type === 'income') entrou += tx.amountCents || 0;
+        else if (tx.type === 'expense') saiu += tx.amountCents || 0;
+      }
+      return { id: owner.id, label: owner.label, entrou, saiu, saldo: entrou - saiu };
+    });
+    return {
+      months,
+      transactions,
+      byMonth,
+      totalIncome,
+      totalExpense,
+      net: totalIncome - totalExpense,
+      categories,
+      topExpenses,
+      owners
+    };
+  }
+
+  function renderReportKpis(data) {
+    const host = document.getElementById('relatoriosKpis');
+    if (!host) return;
+    const monthCount = data.months.length || 1;
+    const avgExpense = Math.round(data.totalExpense / monthCount);
+    const savingsRate = data.totalIncome > 0 ? (data.net / data.totalIncome) * 100 : 0;
+    const topCat = data.categories[0];
+    const topPct = topCat && data.totalExpense > 0 ? (topCat.totalCents / data.totalExpense) * 100 : 0;
+    host.innerHTML = `
+      <div class="kpi-card green"><div class="kpi-lbl">Entrou</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalIncome))}</div><div class="kpi-sub">${data.months.length} meses</div></div>
+      <div class="kpi-card red"><div class="kpi-lbl">Saiu</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalExpense))}</div><div class="kpi-sub">lançamentos do extrato</div></div>
+      <div class="kpi-card ${data.net >= 0 ? 'green' : 'red'}"><div class="kpi-lbl">Saldo do período</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.net))}</div><div class="kpi-sub">entradas menos saídas</div></div>
+      <div class="kpi-card yellow"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">do que entrou</div></div>
+      <div class="kpi-card orange"><div class="kpi-lbl">Média mensal de gastos</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(avgExpense))}</div><div class="kpi-sub">no período</div></div>
+      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Maior categoria</div><div class="report-kpi-main">${topCat ? C.escapeHtml(topCat.label) : 'Sem despesas'}</div><div class="kpi-sub">${topCat ? `${C.escapeHtml(C.formatBRL(topCat.totalCents))} · ${topPct.toFixed(0)}%` : '—'}</div></div>
+    `;
+  }
+
+  function renderReportCashflow(data) {
+    const chartHost = document.getElementById('reportCashflow');
+    const tableHost = document.getElementById('reportCashflowTable');
+    if (!chartHost || !tableHost) return;
+    if (!data.transactions.length) {
+      chartHost.innerHTML = '<div class="empty-txt">Sem lançamentos no período.</div>';
+      tableHost.innerHTML = '';
+      return;
+    }
+    const months = data.byMonth;
+    const maxVal = Math.max(1, ...months.map((m) => Math.max(m.entrou, m.saiu)));
+    const groupW = 58;
+    const barW = 18;
+    const gap = 6;
+    const padL = 10;
+    const padR = 10;
+    const chartH = 120;
+    const baseY = 138;
+    const width = Math.max(300, padL + months.length * groupW + padR);
+    const bars = months.map((m, idx) => {
+      const x = padL + idx * groupW + (groupW - (barW * 2 + gap)) / 2;
+      const hIn = m.entrou > 0 ? Math.max(3, Math.round((m.entrou / maxVal) * chartH)) : 0;
+      const hOut = m.saiu > 0 ? Math.max(3, Math.round((m.saiu / maxVal) * chartH)) : 0;
+      return `<g><rect x="${x}" y="${baseY - hIn}" width="${barW}" height="${hIn}" rx="3" fill="#1B7F3B" /><rect x="${x + barW + gap}" y="${baseY - hOut}" width="${barW}" height="${hOut}" rx="3" fill="#C62828" /><text x="${x + barW + gap / 2}" y="${baseY + 18}" text-anchor="middle" font-size="10" fill="#766257">${C.escapeHtml(m.label)}</text></g>`;
+    }).join('');
+    chartHost.innerHTML = `
+      <div class="report-chart-legend"><span><i style="background:#1B7F3B"></i>Entrou</span><span><i style="background:#C62828"></i>Saiu</span></div>
+      <div class="svg-bars-wrap"><svg width="${width}" height="164" viewBox="0 0 ${width} 164" role="img" aria-label="Fluxo de caixa por mês">
+        <line x1="${padL}" y1="${baseY}" x2="${width - padR}" y2="${baseY}" stroke="#E8DAD0" stroke-width="1" />
+        ${bars}
+      </svg></div>
+    `;
+    const rows = data.byMonth.map((m) => {
+      const rate = m.entrou > 0 ? (m.saldo / m.entrou) * 100 : 0;
+      return `<tr><td>${C.escapeHtml(m.label)}</td><td>${C.escapeHtml(C.formatBRL(m.entrou))}</td><td>${C.escapeHtml(C.formatBRL(m.saiu))}</td><td class="${m.saldo < 0 ? 'neg' : ''}">${C.escapeHtml(C.formatBRL(m.saldo))}</td><td>${m.entrou > 0 ? rate.toFixed(0) + '%' : '—'}</td></tr>`;
+    }).join('');
+    const totalRate = data.totalIncome > 0 ? (data.net / data.totalIncome) * 100 : 0;
+    tableHost.innerHTML = `<div class="report-table-wrap"><table class="calc-table report-table"><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Saldo</th><th>Poupança</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>Total</td><td>${C.escapeHtml(C.formatBRL(data.totalIncome))}</td><td>${C.escapeHtml(C.formatBRL(data.totalExpense))}</td><td>${C.escapeHtml(C.formatBRL(data.net))}</td><td>${data.totalIncome > 0 ? totalRate.toFixed(0) + '%' : '—'}</td></tr></tfoot></table></div>`;
+  }
+
+  function renderReportCategoryRanking(data) {
+    const host = document.getElementById('reportCategoryRanking');
+    if (!host) return;
+    if (!data.categories.length) {
+      host.innerHTML = '<div class="empty-txt">Sem despesas no período.</div>';
+      return;
+    }
+    const max = data.categories[0].totalCents || 1;
+    host.innerHTML = '<div class="report-rank-list">' + data.categories.slice(0, 8).map((cat) => {
+      const pct = data.totalExpense > 0 ? (cat.totalCents / data.totalExpense) * 100 : 0;
+      return `<div class="report-rank-row">
+        <span class="report-rank-label"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>
+        <div class="bar-track report-rank-track"><div class="bar-fill" style="width:${Math.max(2, (cat.totalCents / max) * 100).toFixed(1)}%;background:${C.escapeHtml(cat.color)}"></div></div>
+        <span class="report-rank-val"><strong>${C.escapeHtml(C.formatBRL(cat.totalCents))}</strong><span>${pct.toFixed(0)}%</span></span>
+      </div>`;
+    }).join('') + '</div>';
+  }
+
+  function renderReportByOwner(data) {
+    const host = document.getElementById('reportByOwner');
+    if (!host) return;
+    const rows = data.owners.map((owner) => `<tr><td>${C.escapeHtml(owner.label)}</td><td>${C.escapeHtml(C.formatBRL(owner.entrou))}</td><td>${C.escapeHtml(C.formatBRL(owner.saiu))}</td><td class="${owner.saldo < 0 ? 'neg' : ''}">${C.escapeHtml(C.formatBRL(owner.saldo))}</td></tr>`).join('');
+    host.innerHTML = `<div class="report-table-wrap"><table class="calc-table report-table"><thead><tr><th>Pessoa</th><th>Entrou</th><th>Saiu</th><th>Saldo</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  function renderReportTopExpenses(data) {
+    const host = document.getElementById('reportTopExpenses');
+    if (!host) return;
+    if (!data.topExpenses.length) {
+      host.innerHTML = '<div class="empty-txt">Sem despesas no período.</div>';
+      return;
+    }
+    host.innerHTML = '<div class="tx-list">' + data.topExpenses.map((tx) => {
+      const cat = C.getCategoryInfo('expense', tx.category, state);
+      return `
+        <div class="tx-row">
+          <div class="tx-main">
+            <div class="tx-desc">${C.escapeHtml(tx.description || cat.label)}</div>
+            <div class="tx-meta"><span class="cat-tag"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span><span>${C.escapeHtml(C.formatDateBR(tx.date))}</span></div>
+          </div>
+          <div class="tx-right"><div class="tx-amt">${C.escapeHtml(C.formatBRL(tx.amountCents))}</div></div>
+        </div>`;
+    }).join('') + '</div>';
+  }
+
+  function renderReportProjection() {
+    const host = document.getElementById('reportProjection');
+    if (!host) return;
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = today.getMonth();
+    const monthKey = C.getMonthKey(year, month);
+    const monthTxs = (state.transactions || []).filter((tx) => tx.type === 'expense' && String(tx.date || '').slice(0, 7) === monthKey);
+    const spent = monthTxs.reduce((sum, tx) => sum + (tx.amountCents || 0), 0);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const day = Math.min(daysInMonth, Math.max(1, today.getDate()));
+    const projection = Math.round((spent / day) * daysInMonth);
+    const prevDate = new Date(year, month - 1, 1);
+    const prevKey = C.getMonthKey(prevDate.getFullYear(), prevDate.getMonth());
+    const prevSpent = (state.transactions || [])
+      .filter((tx) => tx.type === 'expense' && String(tx.date || '').slice(0, 7) === prevKey)
+      .reduce((sum, tx) => sum + (tx.amountCents || 0), 0);
+    const diff = prevSpent > 0 ? ((projection - prevSpent) / prevSpent) * 100 : null;
+    const daysLeft = daysInMonth - day;
+    host.innerHTML = `
+      <div class="report-projection-hero">
+        <div class="page-sub" style="margin:0;">Projeção até o fim de ${C.escapeHtml(C.MONTHS[month].name)}</div>
+        <div class="report-projection-value serif">${C.escapeHtml(C.formatBRL(projection))}</div>
+        <div class="page-sub" style="margin:0;">${daysLeft} ${daysLeft === 1 ? 'dia restante' : 'dias restantes'} · média diária ${C.escapeHtml(C.formatBRL(Math.round(spent / day)))}</div>
+      </div>
+      <div class="report-projection-row"><span>Gasto até agora</span><strong>${C.escapeHtml(C.formatBRL(spent))}</strong></div>
+      <div class="report-projection-row"><span>Mês anterior</span><strong>${C.escapeHtml(C.formatBRL(prevSpent))}</strong></div>
+      ${diff !== null ? `<div class="report-projection-note">${diff >= 0 ? 'Tendência de alta' : 'Tendência de queda'} de ${Math.abs(diff).toFixed(0)}% em relação ao mês anterior</div>` : '<div class="page-sub" style="margin:0;">Sem base do mês anterior para comparar.</div>'}
+    `;
+  }
+
+  function renderReportInsights(data) {
+    const host = document.getElementById('reportInsights');
+    if (!host) return;
+    const lines = [];
+    if (!data.transactions.length) lines.push('Sem lançamentos no período selecionado.');
+    if (data.totalIncome > 0) {
+      const rate = (data.net / data.totalIncome) * 100;
+      if (data.net >= 0) lines.push(`Taxa de poupança de ${rate.toFixed(0)}% no período.`);
+      else lines.push(`As despesas superaram as receitas em ${C.formatBRL(Math.abs(data.net))}.`);
+    }
+    if (data.categories.length) {
+      const top = data.categories[0];
+      const pct = data.totalExpense > 0 ? (top.totalCents / data.totalExpense) * 100 : 0;
+      lines.push(`Maior categoria: ${top.label}, com ${pct.toFixed(0)}% das despesas.`);
+    }
+    const activeMonths = data.byMonth.filter((m) => m.entrou > 0 || m.saiu > 0);
+    if (activeMonths.length >= 2) {
+      const last = activeMonths[activeMonths.length - 1];
+      const prev = activeMonths[activeMonths.length - 2];
+      if (last.saiu > 0 && prev.saiu > 0) {
+        const diff = ((last.saiu - prev.saiu) / prev.saiu) * 100;
+        lines.push(`Em ${last.fullLabel}, as despesas ${diff >= 0 ? 'subiram' : 'caíram'} ${Math.abs(diff).toFixed(0)}% em relação a ${prev.fullLabel}.`);
+      }
+    }
+    if (activeMonths.length) {
+      const maxMonth = activeMonths.reduce((best, m) => (m.saiu > best.saiu ? m : best), activeMonths[0]);
+      if (maxMonth.saiu > 0) lines.push(`O maior gasto mensal foi em ${maxMonth.fullLabel}: ${C.formatBRL(maxMonth.saiu)}.`);
+    }
+    if (!lines.length) lines.push('Ainda não há dados suficientes para gerar insights.');
+    host.innerHTML = `<ul class="report-insights">${lines.map((line) => `<li>${C.escapeHtml(line)}</li>`).join('')}</ul>`;
+  }
+
+  function renderRelatoriosView() {
+    if (!F) return;
+    const f = F.ensureFaturasState(state);
+    const months = reportMonthList();
+    const labelEl = document.getElementById('relatoriosPeriodLabel');
+    if (labelEl) {
+      labelEl.textContent = months.length
+        ? `Período do relatório: ${months[0].periodLabel} a ${months[months.length - 1].periodLabel} · ${months.length} meses`
+        : '';
+    }
+    document.querySelectorAll('[data-report-months]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.reportMonths) === ui.reportMonths);
+    });
+    const data = collectReportData();
+    renderReportKpis(data);
+    renderReportCashflow(data);
+    renderReportProjection();
+    renderReportCategoryRanking(data);
+    renderReportByOwner(data);
+    renderReportTopExpenses(data);
+    renderReportInsights(data);
+    applyGastosFiltersVisibility();
+    renderGastosCategorization(f);
+  }
+
+  function applyGastosFiltersVisibility() {
+    const layout = document.getElementById('gastosReportsLayout');
+    if (layout) layout.classList.toggle('filters-collapsed', Boolean(ui.gastosFiltersCollapsed));
+    const btn = document.getElementById('btnGastosFiltersToggle');
+    if (btn) btn.textContent = ui.gastosFiltersCollapsed ? 'Mostrar filtros' : 'Recolher filtros';
+  }
+
   function renderGastosCategorization(f) {
     const allItems = getUnifiedExpenses(f);
     const monthsMap = new Map();
@@ -1609,53 +1894,61 @@
     rebuildChipSelect(cSel);
 
     const q = ui.gastosSearch.trim().toLowerCase();
-    const filtered = allItems.filter((it) => {
+    const baseFiltered = allItems.filter((it) => {
       if (ui.gastosOrigin !== 'all' && it.origin !== ui.gastosOrigin) return false;
       if (ui.gastosMonth !== 'all' && it.monthKey !== ui.gastosMonth) return false;
-      if (ui.gastosCat !== 'all' && it.catObj.id !== ui.gastosCat) return false;
       if (q && !it.desc.toLowerCase().includes(q) && !it.methodLabel.toLowerCase().includes(q)) return false;
       return true;
-    }).sort((a, b) => b.valBRL - a.valBRL);
+    });
+    const filtered = baseFiltered.filter((it) => ui.gastosCat === 'all' || it.catObj.id === ui.gastosCat)
+      .sort((a, b) => b.valBRL - a.valBRL);
 
     const catTotals = new Map();
     const monthlyTotals = new Map();
     let grandTotal = 0;
-    filtered.forEach((it) => {
+    let filteredTotal = 0;
+    baseFiltered.forEach((it) => {
       grandTotal += it.valBRL;
       catTotals.set(it.catObj.id, (catTotals.get(it.catObj.id) || 0) + it.valBRL);
     });
+    filtered.forEach((it) => { filteredTotal += it.valBRL; });
     allItems.forEach((it) => {
       if (ui.gastosOrigin !== 'all' && it.origin !== ui.gastosOrigin) return;
       if (!it.monthKey) return;
       monthlyTotals.set(it.monthKey, (monthlyTotals.get(it.monthKey) || 0) + it.valBRL);
     });
 
-    // Donut SVG + legenda por categoria
+    // Donut SVG + legenda por categoria. O gráfico mostra o todo; clicar filtra os itens.
     const r = 52;
     const circ = 2 * Math.PI * r;
     let off = 0;
+    const selectedCatId = ui.gastosCat !== 'all' ? ui.gastosCat : '';
     const catList = Array.from(catTotals.entries())
       .map(([id, val]) => ({ ...F.getCategoryById(f, id), val }))
       .sort((a, b) => b.val - a.val);
 
     const slices = grandTotal > 0 ? catList.map((c) => {
       const len = (c.val / grandTotal) * circ;
-      const svg = `<circle cx="72" cy="72" r="${r}" fill="none" stroke="${c.color}" stroke-width="20" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 72 72)" />`;
+      const isSelected = selectedCatId && c.id === selectedCatId;
+      const opacity = selectedCatId && !isSelected ? 0.22 : 1;
+      const svg = `<circle class="donut-slice${isSelected ? ' active' : ''}" cx="72" cy="72" r="${r}" fill="none" stroke="${c.color}" stroke-width="${isSelected ? 26 : 22}" opacity="${opacity}" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 72 72)" data-gastos-cat-filter="${C.escapeHtml(c.id)}"><title>${C.escapeHtml(c.label)}</title></circle>`;
       off += len;
       return svg;
     }).join('') : '';
 
     const legendHtml = catList.map((c) => {
       const pct = grandTotal > 0 ? ((c.val / grandTotal) * 100).toFixed(0) : '0';
-      return `<div class="legend-row"><div class="legend-left"><span class="dot" style="background:${c.color}"></span><span>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</span></div><span><strong>${C.escapeHtml(formatBRLNumber(c.val))}</strong> · ${pct}%</span></div>`;
+      const active = selectedCatId === c.id;
+      return `<button type="button" class="legend-row legend-filter${active ? ' active' : ''}" data-gastos-cat-filter="${C.escapeHtml(c.id)}"><span class="legend-left"><span class="dot" style="background:${c.color}"></span><span>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</span></span><span><strong>${C.escapeHtml(formatBRLNumber(c.val))}</strong> · ${pct}%</span></button>`;
     }).join('');
 
-    // Barras mensais SVG (até 12 meses recentes)
+    // Barras mensais clicáveis para filtrar por mês.
     const recentMonths = Array.from(monthlyTotals.keys()).sort().slice(-10);
     const maxMonthVal = Math.max(1, ...recentMonths.map((mk) => monthlyTotals.get(mk) || 0));
     const barW = 28;
     const gap = 12;
     const svgW = Math.max(260, recentMonths.length * (barW + gap) + 16);
+    const selectedMonthKey = ui.gastosMonth !== 'all' ? ui.gastosMonth : '';
     const barsSvg = recentMonths.length ? `
       <div class="svg-bars-wrap">
         <svg width="${svgW}" height="106" viewBox="0 0 ${svgW} 106" role="img" aria-label="Evolução mensal">
@@ -1665,16 +1958,18 @@
             const x = 8 + idx * (barW + gap);
             const y = 78 - h;
             const lbl = mk.slice(5) + '/' + mk.slice(2, 4);
-            return `<rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="#B5542E" /><text x="${x + barW / 2}" y="95" text-anchor="middle" font-size="9.5" fill="#766257">${C.escapeHtml(lbl)}</text>`;
+            const active = selectedMonthKey === mk;
+            const opacity = selectedMonthKey && !active ? 0.3 : 1;
+            return `<g class="report-month-click" data-gastos-month-filter="${mk}" opacity="${opacity}"><rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="${active ? '#944120' : '#B5542E'}" stroke="${active ? '#2D201A' : 'none'}" stroke-width="2" /><text x="${x + barW / 2}" y="95" text-anchor="middle" font-size="9.5" fill="${active ? '#2D201A' : '#766257'}" font-weight="${active ? '700' : '400'}">${C.escapeHtml(lbl)}</text></g>`;
           }).join('')}
         </svg>
       </div>
     ` : '';
 
-    document.getElementById('gastosChartsBox').innerHTML = filtered.length ? `
+    document.getElementById('gastosChartsBox').innerHTML = baseFiltered.length ? `
       <div class="donut-wrap">
-        <svg class="donut-svg" viewBox="0 0 144 144" role="img" aria-label="Gastos por categoria">
-          <circle cx="72" cy="72" r="${r}" fill="none" stroke="#F1E6DE" stroke-width="20" />
+        <svg class="donut-svg" viewBox="0 0 144 144" role="img" aria-label="Gastos por categoria. Clique em uma fatia para filtrar">
+          <circle cx="72" cy="72" r="${r}" fill="none" stroke="#F1E6DE" stroke-width="22" />
           ${slices}
           <text x="72" y="69" text-anchor="middle" font-size="10.5" fill="#766257">Total</text>
           <text x="72" y="85" text-anchor="middle" font-size="12" font-weight="700" fill="#2D201A">${C.escapeHtml(formatBRLNumber(grandTotal))}</text>
@@ -1685,7 +1980,7 @@
     ` : '<div class="empty-txt">Nenhum gasto neste filtro.</div>';
 
     document.getElementById('gastosCountLabel').textContent = String(filtered.length);
-    document.getElementById('gastosTotalLabel').textContent = formatBRLNumber(grandTotal);
+    document.getElementById('gastosTotalLabel').textContent = formatBRLNumber(filteredTotal);
     document.getElementById('gastosItemsList').innerHTML = filtered.length ? '<div class="tx-list">' + filtered.slice(0, 120).map((it) => `
       <div class="tx-row">
         <div class="tx-main">
@@ -1693,7 +1988,7 @@
           <div class="tx-meta">
             <span class="owner-tag">${C.escapeHtml(it.methodLabel)}</span>
             <span>${C.escapeHtml(it.monthKey)}</span>
-            <button type="button" class="cat-chip" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId)}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey)}" style="background:${it.catObj.color}18;color:${it.catObj.color};border-color:${it.catObj.color}40">${C.escapeHtml(it.catObj.emoji)} ${C.escapeHtml(it.catObj.label)} ▾</button>
+            <button type="button" class="cat-chip" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId)}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey)}" style="${categoryChipStyle(it.catObj.color)}">${C.escapeHtml(it.catObj.emoji)} ${C.escapeHtml(it.catObj.label)} ▾</button>
           </div>
         </div>
         <div class="tx-right">
@@ -2050,7 +2345,7 @@
     document.querySelectorAll('[data-fatura-subtab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.faturaSubtab === ui.faturaSubTab);
     });
-    ['faturas', 'calc', 'gastos'].forEach((sub) => {
+    ['faturas', 'calc'].forEach((sub) => {
       const el = document.getElementById(`faturaSub-${sub}`);
       if (el) el.classList.toggle('hidden', ui.faturaSubTab !== sub);
     });
@@ -2066,8 +2361,6 @@
       document.getElementById('calcUseBudget').checked = f.useBudget !== false;
       renderFaturaCalcResults(f);
       renderFaturaHistory(f);
-    } else if (ui.faturaSubTab === 'gastos') {
-      renderGastosCategorization(f);
     }
   }
 
@@ -2130,6 +2423,7 @@
     renderScarletFisioCard();
     renderHomeSetupCard();
     renderFaturasView();
+    if (ui.tab === 'relatorios') renderRelatoriosView();
 
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.tab);
@@ -2975,7 +3269,7 @@
     render();
   }
 
-  const TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'orcamento', 'metas', 'beneficios', 'backup'];
+  const TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'relatorios', 'orcamento', 'metas', 'beneficios', 'backup'];
 
   function handleFabClick() {
     if (ui.tab === 'metas') {
@@ -3216,6 +3510,36 @@
         goToToday();
         return;
       }
+      const reportMonthsBtn = e.target.closest('[data-report-months]');
+      if (reportMonthsBtn) {
+        const months = Number(reportMonthsBtn.dataset.reportMonths);
+        if ([3, 6, 12].includes(months)) {
+          ui.reportMonths = months;
+          saveUiPrefs();
+          renderRelatoriosView();
+        }
+        return;
+      }
+      if (e.target.closest('#btnGastosFiltersToggle')) {
+        ui.gastosFiltersCollapsed = !ui.gastosFiltersCollapsed;
+        saveUiPrefs();
+        applyGastosFiltersVisibility();
+        return;
+      }
+      const chartCat = e.target.closest('[data-gastos-cat-filter]');
+      if (chartCat && F) {
+        const id = chartCat.dataset.gastosCatFilter;
+        ui.gastosCat = ui.gastosCat === id ? 'all' : id;
+        renderGastosCategorization(F.ensureFaturasState(state));
+        return;
+      }
+      const chartMonth = e.target.closest('[data-gastos-month-filter]');
+      if (chartMonth && F) {
+        const mk = chartMonth.dataset.gastosMonthFilter;
+        ui.gastosMonth = ui.gastosMonth === mk ? 'all' : mk;
+        renderGastosCategorization(F.ensureFaturasState(state));
+        return;
+      }
       const editTx = e.target.closest('[data-edit-tx]');
       if (editTx) {
         const tx = state.transactions.find((t) => t.id === editTx.dataset.editTx);
@@ -3374,8 +3698,12 @@
 
       const subBtn = e.target.closest('[data-fatura-subtab]');
       if (subBtn) {
-        ui.faturaSubTab = subBtn.dataset.faturaSubtab;
-        renderFaturasView();
+        const nextSub = subBtn.dataset.faturaSubtab;
+        if (nextSub === 'faturas' || nextSub === 'calc') {
+          ui.faturaSubTab = nextSub;
+          saveUiPrefs();
+          renderFaturasView();
+        }
         return;
       }
       const fFilter = e.target.closest('[data-fatura-filter]');

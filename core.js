@@ -18,18 +18,18 @@
 
   const EXPENSE_CATEGORIES = [
     { id: 'casa', label: 'Casa', color: '#B5542E' },
-    { id: 'carro', label: 'Carro', color: '#8C3B2B' },
-    { id: 'pets', label: 'Pets', color: '#C98A2B' },
-    { id: 'alimentacao', label: 'Alimentação', color: '#5E7B47' },
-    { id: 'lazer', label: 'Lazer', color: '#D16B38' },
-    { id: 'saude', label: 'Saúde', color: '#A63A3A' },
-    { id: 'investimentos', label: 'Investimentos', color: '#6E4E37' }
+    { id: 'carro', label: 'Carro', color: '#1565C0' },
+    { id: 'pets', label: 'Pets', color: '#D84315' },
+    { id: 'alimentacao', label: 'Alimentação', color: '#2E7D32' },
+    { id: 'lazer', label: 'Lazer', color: '#EF6C00' },
+    { id: 'saude', label: 'Saúde', color: '#C62828' },
+    { id: 'investimentos', label: 'Investimentos', color: '#00695C' }
   ];
 
   const INCOME_CATEGORIES = [
-    { id: 'salario_matheus', label: 'Salário de Matheus', color: '#2E6F40' },
-    { id: 'fisio_scarlet', label: 'Atendimentos Fisio da Scarlet', color: '#4B7F52' },
-    { id: 'outras_rendas', label: 'Outras Rendas', color: '#789262' }
+    { id: 'salario_matheus', label: 'Salário de Matheus', color: '#1B7F3B' },
+    { id: 'fisio_scarlet', label: 'Atendimentos Fisio da Scarlet', color: '#00897B' },
+    { id: 'outras_rendas', label: 'Outras Rendas', color: '#689F38' }
   ];
 
   const OWNERS = [
