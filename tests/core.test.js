@@ -545,6 +545,11 @@ test('feriados nacionais, estaduais e municipais aparecem por mês', () => {
   assert.ok(nov.some((h) => h.date === '2026-11-20' && h.scope === 'Nacional'));
   const corpus = B.getHolidaysForMonth(2026, 5).find((h) => h.name === 'Corpus Christi');
   assert.ok(corpus && /Ribeirão Preto/.test(corpus.scope) && /São Carlos/.test(corpus.scope));
+
+  const fev2027 = B.getHolidaysForMonth(2027, 1);
+  assert.ok(fev2027.some((h) => h.date === '2027-02-08' && h.name === 'Carnaval'));
+  assert.ok(fev2027.some((h) => h.date === '2027-02-09' && h.name === 'Carnaval'));
+  assert.ok(fev2027.some((h) => h.name === 'Carnaval' && /Ponto facultativo/.test(h.scope)));
 });
 
 test('modo ocultar valores mascara reais sem alterar cálculos', () => {

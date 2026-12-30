@@ -212,8 +212,12 @@
   function getNationalHolidaysDetailed(year) {
     const pad = (n) => String(n).padStart(2, '0');
     const mk = (m, d) => `${year}-${pad(m)}-${pad(d)}`;
+    const easter = getEasterDate(year);
+    const move = (days) => localDateStr(new Date(easter.getTime() + days * 86400000));
     const list = [
       { date: mk(1, 1), name: 'Confraternização Universal', scope: 'Nacional' },
+      { date: move(-48), name: 'Carnaval', scope: 'Ponto facultativo nacional' },
+      { date: move(-47), name: 'Carnaval', scope: 'Ponto facultativo nacional' },
       { date: mk(4, 21), name: 'Tiradentes', scope: 'Nacional' },
       { date: mk(5, 1), name: 'Dia do Trabalho', scope: 'Nacional' },
       { date: mk(9, 7), name: 'Independência do Brasil', scope: 'Nacional' },
@@ -222,7 +226,8 @@
       { date: mk(11, 15), name: 'Proclamação da República', scope: 'Nacional' },
       { date: mk(11, 20), name: 'Consciência Negra', scope: 'Nacional' },
       { date: mk(12, 25), name: 'Natal', scope: 'Nacional' },
-      { date: localDateStr(new Date(getEasterDate(year).getTime() - 2 * 86400000)), name: 'Paixão de Cristo', scope: 'Nacional' }
+      { date: move(-2), name: 'Paixão de Cristo', scope: 'Nacional' },
+      { date: move(60), name: 'Corpus Christi', scope: 'Ponto facultativo nacional' }
     ];
     return list.sort((a, b) => a.date.localeCompare(b.date));
   }
