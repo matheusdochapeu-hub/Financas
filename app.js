@@ -40,13 +40,29 @@
   };
   const ACCENT_PRESETS = [
     { label: 'Terracota', value: '#B5542E' },
-    { label: 'Azul', value: '#1F5FA8' },
-    { label: 'Verde', value: '#2E6F40' },
-    { label: 'Roxo', value: '#6A3FA0' },
+    { label: 'Vermelho', value: '#B83A2D' },
+    { label: 'Cereja', value: '#A61E3F' },
     { label: 'Vinho', value: '#8A2E45' },
-    { label: 'Grafite', value: '#474A57' },
+    { label: 'Rosa', value: '#A23D6A' },
+    { label: 'Magenta', value: '#A8328C' },
+    { label: 'Roxo', value: '#6A3FA0' },
+    { label: 'Violeta', value: '#6F52B8' },
+    { label: 'Índigo', value: '#3F4B9A' },
+    { label: 'Azul-marinho', value: '#24406F' },
+    { label: 'Azul', value: '#1F5FA8' },
+    { label: 'Azul-céu', value: '#2B7FB8' },
+    { label: 'Ciano', value: '#1B8A9E' },
+    { label: 'Verde-água', value: '#2A9D8F' },
+    { label: 'Verde', value: '#2E6F40' },
+    { label: 'Esmeralda', value: '#1F7A5C' },
+    { label: 'Oliva', value: '#6B7B2E' },
+    { label: 'Âmbar', value: '#C28A2E' },
+    { label: 'Areia', value: '#A68A64' },
     { label: 'Laranja', value: '#C2571A' },
-    { label: 'Rosa', value: '#A23D6A' }
+    { label: 'Cacau', value: '#7A4E2D' },
+    { label: 'Grafite', value: '#474A57' },
+    { label: 'Cinza', value: '#5F6B7A' },
+    { label: 'Carvão', value: '#2D201A' }
   ];
   const WALLPAPER_PRESETS = {
     amanhecer: { label: 'Amanhecer', css: 'linear-gradient(135deg, #F6D5B8 0%, #E9A07A 45%, #B5542E 100%)' },
@@ -539,13 +555,17 @@
       syncChipSelect(headingSel);
     }
     const baseAccent = normalizeHexColor(ui.accent) || DEFAULT_ACCENT;
-    const accentInput = document.getElementById('settingAccent');
-    if (accentInput) accentInput.value = baseAccent;
+    const activePreset = ACCENT_PRESETS.find((preset) => preset.value.toLowerCase() === baseAccent);
     const swatches = document.getElementById('accentSwatches');
     if (swatches) {
+      const customSwatch = activePreset
+        ? ''
+        : `<button type="button" class="accent-swatch active" data-accent="${C.escapeHtml(baseAccent)}" title="Cor personalizada" aria-label="Cor personalizada" style="background:${baseAccent}"></button>`;
       swatches.innerHTML = ACCENT_PRESETS.map((preset) =>
-        `<button type="button" class="accent-swatch${preset.value.toLowerCase() === baseAccent ? ' active' : ''}" data-accent="${C.escapeHtml(preset.value)}" title="${C.escapeHtml(preset.label)}" aria-label="${C.escapeHtml(preset.label)}" style="background:${preset.value}"></button>`).join('');
+        `<button type="button" class="accent-swatch${preset.value.toLowerCase() === baseAccent ? ' active' : ''}" data-accent="${C.escapeHtml(preset.value)}" title="${C.escapeHtml(preset.label)}" aria-label="${C.escapeHtml(preset.label)}" style="background:${preset.value}"></button>`).join('') + customSwatch;
     }
+    const accentChoiceLabel = document.getElementById('accentChoiceLabel');
+    if (accentChoiceLabel) accentChoiceLabel.textContent = activePreset ? activePreset.label : 'Cor personalizada';
     const theme = themeForCurrentSetting();
     const wp = wallpaperBackgroundFor(theme);
     const preview = document.getElementById('wallpaperPreview');
@@ -6312,16 +6332,6 @@
       applyAppearance();
       renderSettingsUI();
     });
-    document.getElementById('settingAccent').addEventListener('input', (e) => {
-      const color = normalizeHexColor(e.target.value);
-      if (!color) return;
-      ui.accent = color;
-      saveUiPrefs();
-      applyAppearance();
-      document.querySelectorAll('.accent-swatch').forEach((btn) => {
-        btn.classList.toggle('active', String(btn.dataset.accent || '').toLowerCase() === color);
-      });
-    });
     document.getElementById('accentSwatches').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-accent]');
       if (!btn) return;
@@ -6330,8 +6340,7 @@
       ui.accent = color;
       saveUiPrefs();
       applyAppearance();
-      document.getElementById('settingAccent').value = color;
-      document.querySelectorAll('.accent-swatch').forEach((swatch) => swatch.classList.toggle('active', swatch === btn));
+      renderSettingsUI();
     });
     document.getElementById('btnResetAccent').addEventListener('click', () => {
       ui.accent = DEFAULT_ACCENT;

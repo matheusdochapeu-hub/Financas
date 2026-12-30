@@ -1014,11 +1014,11 @@
     .settings-section { margin-top: 14px; }
     .settings-section + .settings-section { padding-top: 14px; border-top: 1px solid var(--line-soft); }
     .settings-heading { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
-    .accent-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+    .accent-swatches { display: grid; grid-template-columns: repeat(12, 30px); gap: 8px; margin-bottom: 8px; }
     .accent-swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); padding: 0; cursor: pointer; }
     .accent-swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
-    .accent-custom-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .accent-custom-row input[type="color"] { width: 64px; height: 38px; padding: 3px; }
+    .accent-choice-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .accent-choice-label { font-size: 12px; font-weight: 700; color: var(--muted); }
     .wallpaper-preview { height: 110px; border-radius: 12px; border: 1px solid var(--line); background-color: var(--bg); background-size: cover; background-position: center; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; overflow: hidden; }
     .wallpaper-preview.empty { border-style: dashed; }
     .wallpaper-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -1040,7 +1040,10 @@
     :root[data-theme="dark"] .cal-cell.holiday { background: var(--orange-bg); border-color: var(--line); }
     :root[data-theme="dark"] .confirm-box { border-color: var(--yellow-fg); }
     :root[data-theme="dark"] .cat-chip { filter: brightness(1.28) saturate(1.05); }
-    @media (max-width: 560px) { .wallpaper-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) {
+      .wallpaper-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .accent-swatches { grid-template-columns: repeat(8, 30px); }
+    }
   </style>
 </head>
 <body>
@@ -1713,10 +1716,10 @@
                 </select>
               </div>
               <div class="field">
-                <label for="settingAccent">Cor do app</label>
-                <div id="accentSwatches" class="accent-swatches"></div>
-                <div class="accent-custom-row">
-                  <input id="settingAccent" class="input" type="color" aria-label="Cor personalizada">
+                <label>Cor do app</label>
+                <div id="accentSwatches" class="accent-swatches" role="group" aria-label="Cores predefinidas"></div>
+                <div class="accent-choice-row">
+                  <span id="accentChoiceLabel" class="accent-choice-label" aria-live="polite">Terracota</span>
                   <button type="button" class="btn-sm" id="btnResetAccent">Cor padrão</button>
                 </div>
               </div>
