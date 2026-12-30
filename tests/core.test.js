@@ -1073,3 +1073,53 @@ test('Orçamento: getMonthUncategorizedItems detecta itens sem categoria e calcB
   assert.equal(purItem.sourceType, 'beneficios');
   assert.equal(purItem.scopeKey, 'nfe_pur_com_cat');
 });
+
+test('VA e VR: rollover para janeiro ignora monthlyEndingBalances obsoleto de dezembro (2050/845) e usa saldo real atual', () => {
+  const state = C.createEmptyState();
+  state.benefits = {
+    vaFixedAmount: 2050,
+    vrDailyAmount: 65,
+    monthlyDays: { '2026-10': 17, '2026-11': 17, '2026-12': 13 },
+    monthlyVaAmounts: { '2026-12': 4100 },
+    monthlyEndingBalances: {
+      '2026-10': { vaEndingBalance: 9.84 },
+      '2026-12': { vaEndingBalance: 2050, vrEndingBalance: 845 }
+    }
+  };
+  // Nov/2026 gasta tudo para chegar limpo em Dez/2026, e Dez/2026 fica com 738,25 VA e 67,95 VR
+  state.purchases = [
+    { id: 'nov_va', marketName: 'Mercado Nov', date: '2026-11-10', monthKey: '2026-11', total: 2059.84, paymentMethod: 'va' },
+    { id: 'nov_vr', marketName: 'Rest Nov', date: '2026-11-11', monthKey: '2026-11', total: 1105.16, paymentMethod: 'vr' },
+    { id: 'dez_va', marketName: 'Mercado Dez', date: '2026-12-10', monthKey: '2026-12', total: 3361.75, paymentMethod: 'va' },
+    { id: 'dez_vr', marketName: 'Rest Dez', date: '2026-12-12', monthKey: '2026-12', total: 777.05, paymentMethod: 'vr' }
+  ];
+
+  // Em 30/12/2026 (ciclo de dezembro ainda ativo)
+  const decActive = B.getMonthlyBenefitDetails(state, '2026-12', new Date(2026, 11, 30));
+  assert.equal(decActive.vaBalance, 738.25);
+  assert.equal(decActive.vrBalance, 67.95);
+
+  const janWhileDecActive = B.getMonthlyBenefitDetails(state, '2027-01', new Date(2026, 11, 30));
+  assert.equal(janWhileDecActive.vaRollover, 738.25);
+  assert.equal(janWhileDecActive.vrRollover, 67.95);
+  assert.equal(janWhileDecActive.vaTotal, 2788.25);
+
+  // Em 10/01/2027 (ciclo de dezembro já encerrado, monthlyEndingBalances obsoleto maior que saldo real também não sobrescreve)
+  const janAfterDecClosed = B.getMonthlyBenefitDetails(state, '2027-01', new Date(2027, 0, 10));
+  assert.equal(janAfterDecClosed.vaRollover, 738.25);
+  assert.equal(janAfterDecClosed.vrRollover, 67.95);
+
+  // closeBenefitCycleEarly + compra tardia continua refletindo no ciclo seguinte
+  B.closeBenefitCycleEarly(state, '2026-12', '2027-01-05', new Date(2027, 0, 5));
+  state.purchases.push({ id: 'dez_tardio', marketName: 'Padaria', date: '2026-12-29', monthKey: '2026-12', total: 38.25, paymentMethod: 'va' });
+  const janLate = B.getMonthlyBenefitDetails(state, '2027-01', new Date(2027, 0, 6));
+  assert.equal(janLate.vaRollover, 700.00);
+
+  // mergeMaracajuBackupPayload preserva monthlyVaAmounts
+  const merged = C.mergeMaracajuBackupPayload(state, JSON.stringify({
+    comprasRegistros: [],
+    settings: { benefits: { vaFixedAmount: 2050, monthlyDays: { '2027-01': 22 } } }
+  }));
+  assert.equal(merged.ok, true);
+  assert.equal(merged.state.benefits.monthlyVaAmounts['2026-12'], 4100);
+});

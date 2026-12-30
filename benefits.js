@@ -442,11 +442,7 @@
     } else {
       const prev = new Date(year, month - 2, 1);
       const prevKey = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
-      const prevEnd = cfg.monthlyEndingBalances[prevKey];
-      if (prevEnd) {
-        if (prevEnd.vaEndingBalance !== undefined) vaRollover = Number(prevEnd.vaEndingBalance);
-        if (prevEnd.vrEndingBalance !== undefined) vrRollover = Number(prevEnd.vrEndingBalance);
-      } else if (prevKey >= '2026-10') {
+      if (prevKey >= '2026-10') {
         const visited = _visited instanceof Set ? _visited : new Set();
         if (!visited.has(cycleKey) && !visited.has(prevKey) && visited.size < 36) {
           const nextVisited = new Set(visited);
@@ -594,7 +590,7 @@
 
     if (fromCycleKey !== nextCycleKey) {
       cfg.monthlyEndingBalances[fromCycleKey] = { vaEndingBalance: vaFinal, vrEndingBalance: vrFinal };
-      cfg.monthlyRolloverOverrides[nextCycleKey] = { vaRollover: vaFinal, vrRollover: vrFinal, manual: true };
+      delete cfg.monthlyRolloverOverrides[nextCycleKey];
     }
     delete cfg.monthlyEndingBalances[nextCycleKey];
     cfg.monthlyCreditDates[nextCycleKey] = cleanDate;

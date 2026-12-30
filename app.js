@@ -1785,7 +1785,9 @@
     document.getElementById('vaMetaText').textContent = `Gasto: ${B.formatCurrencyBRL(ben.vaSpent)} · Total: ${B.formatCurrencyBRL(ben.vaTotal)}`;
     document.getElementById('vaBarFill').style.width = `${ben.vaUsagePercent}%`;
 
-    document.getElementById('vrTagInfo').textContent = ben.vrRollover > 0 ? `+ ${B.formatCurrencyBRL(ben.vrRollover)} sobra` : `${ben.vrDays}d × ${B.formatCurrencyBRL(ben.vrDaily)}`;
+    document.getElementById('vrTagInfo').textContent = ben.vrRollover > 0
+      ? `${ben.vrDays}d + ${B.formatCurrencyBRL(ben.vrRollover)} sobra`
+      : `${ben.vrDays}d × ${B.formatCurrencyBRL(ben.vrDaily)}`;
     document.getElementById('vrBalanceVal').textContent = B.formatCurrencyBRL(ben.vrBalance);
     document.getElementById('vrMetaText').textContent = `Gasto: ${B.formatCurrencyBRL(ben.vrSpent)} · Total: ${B.formatCurrencyBRL(ben.vrTotal)}`;
     document.getElementById('vrBarFill').style.width = `${ben.vrUsagePercent}%`;
@@ -7469,6 +7471,7 @@
 
   function registerSW() {
     if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.register('./sw.js').then((reg) => {
       if (reg.waiting) {
         ui.waitingWorker = reg.waiting;
@@ -7488,7 +7491,7 @@
 
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
+      if (hadController && !refreshing) {
         refreshing = true;
         window.location.reload();
       }

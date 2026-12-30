@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v37';
+const CACHE_NAME = 'financas-pwa-v38';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,7 @@ const STATIC_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
   );
@@ -40,8 +41,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  const isHtml = req.mode === 'navigate' || url.endsWith('index.html');
-  if (isHtml) {
+  const isAppShell = req.mode === 'navigate' || /\.(?:html|js|json)$/i.test(new URL(url).pathname);
+  if (isAppShell) {
     event.respondWith(
       fetch(req)
         .then((res) => {

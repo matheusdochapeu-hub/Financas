@@ -1465,6 +1465,7 @@
         ...(next.benefits || {}),
         ...safeBen,
         monthlyDays: { ...((next.benefits && next.benefits.monthlyDays) || {}), ...(safeBen.monthlyDays || {}) },
+        monthlyVaAmounts: { ...((next.benefits && next.benefits.monthlyVaAmounts) || {}), ...(safeBen.monthlyVaAmounts || {}) },
         monthlyCreditDates: { ...((next.benefits && next.benefits.monthlyCreditDates) || {}), ...(safeBen.monthlyCreditDates || {}) },
         monthlyEndingBalances: { ...((next.benefits && next.benefits.monthlyEndingBalances) || {}), ...(safeBen.monthlyEndingBalances || {}) },
         monthlyRolloverOverrides: { ...((next.benefits && next.benefits.monthlyRolloverOverrides) || {}), ...(safeBen.monthlyRolloverOverrides || {}) }
