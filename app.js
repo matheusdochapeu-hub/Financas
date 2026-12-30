@@ -1200,18 +1200,29 @@
 
   async function requestFisioData(url, token) {
     try {
-      const res = await fetch(url, {
+      const sep = url.includes('?') ? '&' : '?';
+      const resGet = await fetch(`${url}${sep}token=${encodeURIComponent(token)}&_t=${Date.now()}`, {
+        method: 'GET',
+        mode: 'cors',
+        redirect: 'follow',
+        cache: 'no-store'
+      });
+      if (resGet.ok) {
+        const j = await resGet.json();
+        if (j) return j;
+      }
+    } catch {
+      // Fallback para POST caso o GET falhe
+    }
+    try {
+      const resPost = await fetch(url, {
         method: 'POST',
+        mode: 'cors',
+        redirect: 'follow',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: 'get_data', token })
       });
-      return await res.json();
-    } catch {
-      // Resposta ileg\u00edvel (HTML/CORS): uma \u00fanica tentativa extra via GET, para n\u00e3o disparar o bloqueio por tokens inv\u00e1lidos
-    }
-    try {
-      const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`);
-      return await res.json();
+      return await resPost.json();
     } catch {
       return null;
     }
@@ -2923,17 +2934,42 @@
       document.getElementById('cloudConfirmBox').classList.add('hidden');
     });
 
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    if (isStandalone) {
+      document.getElementById('btnInstallPwa').classList.add('hidden');
+      const moreInst = document.getElementById('btnMoreInstall');
+      if (moreInst) moreInst.classList.add('hidden');
+    }
+
+    async function handleInstallClick() {
+      if (ui.deferredInstallPrompt) {
+        ui.deferredInstallPrompt.prompt();
+        await ui.deferredInstallPrompt.userChoice;
+        ui.deferredInstallPrompt = null;
+        return;
+      }
+      document.getElementById('moreModal').classList.add('hidden');
+      document.getElementById('installHelpModal').classList.remove('hidden');
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       ui.deferredInstallPrompt = e;
       document.getElementById('btnInstallPwa').classList.remove('hidden');
     });
-    document.getElementById('btnInstallPwa').addEventListener('click', async () => {
-      if (!ui.deferredInstallPrompt) return;
-      ui.deferredInstallPrompt.prompt();
-      await ui.deferredInstallPrompt.userChoice;
+    window.addEventListener('appinstalled', () => {
       ui.deferredInstallPrompt = null;
       document.getElementById('btnInstallPwa').classList.add('hidden');
+      const moreInst = document.getElementById('btnMoreInstall');
+      if (moreInst) moreInst.classList.add('hidden');
+    });
+    document.getElementById('btnInstallPwa').addEventListener('click', handleInstallClick);
+    document.getElementById('btnMoreInstall').addEventListener('click', handleInstallClick);
+    document.getElementById('btnCloseInstallHelp').addEventListener('click', () => {
+      document.getElementById('installHelpModal').classList.add('hidden');
+    });
+    document.getElementById('installHelpModal').addEventListener('click', (e) => {
+      if (e.target.id === 'installHelpModal') e.currentTarget.classList.add('hidden');
     });
     document.getElementById('btnApplyUpdate').addEventListener('click', () => {
       if (ui.waitingWorker) ui.waitingWorker.postMessage({ type: 'SKIP_WAITING' });

@@ -1194,7 +1194,7 @@
               <h1 class="page-title serif">Backup</h1>
               <div class="page-sub">Salve e restaure seus dados sem depender de servidor</div>
             </div>
-            <button type="button" class="btn-ghost hidden" id="btnInstallPwa">Instalar app</button>
+            <button type="button" class="btn-ghost" id="btnInstallPwa">📲 Instalar app</button>
           </div>
 
           <div class="card">
@@ -1942,6 +1942,26 @@
       <button type="button" class="more-link" data-more-tab="metas">Metas</button>
       <button type="button" class="more-link" data-more-tab="beneficios">VA &amp; VR</button>
       <button type="button" class="more-link" data-more-tab="backup">Backup e conexões</button>
+      <button type="button" class="more-link" id="btnMoreInstall">📲 Instalar app no celular</button>
+    </div>
+  </div>
+
+  <!-- Modal: Instalar PWA -->
+  <div id="installHelpModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="installHelpTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="installHelpTitle" class="card-title serif">Instalar Finanças</h2>
+        <button type="button" class="btn-sm" id="btnCloseInstallHelp">Fechar</button>
+      </div>
+      <p class="page-sub" style="margin-top:0;">Adicione o Finanças na tela inicial para abrir como aplicativo, sem barra do navegador:</p>
+      <div class="items-mini" style="margin-bottom:10px;">
+        <strong>Android (Chrome / Edge):</strong><br>
+        Toque no menu <strong>⋮</strong> (canto superior direito) e escolha <strong>Instalar app</strong> ou <strong>Adicionar à tela inicial</strong>.
+      </div>
+      <div class="items-mini">
+        <strong>iPhone / iPad (Safari):</strong><br>
+        Toque no botão <strong>Compartilhar</strong> (quadrado com seta) e escolha <strong>Adicionar à Tela de Início</strong>.
+      </div>
     </div>
   </div>
 
