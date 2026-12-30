@@ -19,7 +19,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      color-scheme: light only;
+      color-scheme: light;
+      --font-body: 'Inter', system-ui, -apple-system, sans-serif;
+      --font-heading: 'Fraunces', Georgia, serif;
       --bg: #FBF5F0;
       --surface: #FFFFFF;
       --line: #E8DAD0;
@@ -27,8 +29,10 @@
       --text: #2D201A;
       --muted: #766257;
       --accent: #B5542E;
+      --accent-text: #B5542E;
       --accent-hover: #944120;
       --accent-soft: #FAECE5;
+      --accent-fg: #FFFFFF;
       --green-bg: #ECF7EE;
       --green-fg: #235F34;
       --red-bg: #FCECEC;
@@ -42,20 +46,50 @@
       --nav-h: 64px;
     }
 
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #15110F;
+      --surface: #211A16;
+      --line: #3B2F28;
+      --line-soft: #2C231E;
+      --text: #F5EDE7;
+      --muted: #B9A89B;
+      --green-bg: #173322;
+      --green-fg: #8FD8A3;
+      --red-bg: #3A1C1C;
+      --red-fg: #F4A3A3;
+      --yellow-bg: #3A2F16;
+      --yellow-fg: #F0D088;
+      --orange-bg: #3A2418;
+      --orange-fg: #F1B68F;
+      --month-tint: #2B201A;
+    }
+
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
       background: var(--bg);
       color: var(--text);
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      font-family: var(--font-body);
       font-size: 15px;
       line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
 
-    .serif { font-family: 'Fraunces', Georgia, serif; }
+    .serif { font-family: var(--font-heading); }
     .hidden { display: none !important; }
+
+    body {
+      background-color: var(--bg);
+      background-repeat: no-repeat;
+      background-size: cover;
+      background-position: center;
+      background-attachment: fixed;
+    }
+    body.has-wallpaper {
+      background-image: linear-gradient(var(--wallpaper-overlay, transparent), var(--wallpaper-overlay, transparent)), var(--wallpaper-image);
+    }
 
     .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 
@@ -97,13 +131,16 @@
       padding: 6px 1px;
     }
     .nav-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.9; }
-    .nav-btn.active { color: var(--accent); }
+    .nav-btn.active { color: var(--accent-text); }
     .nav-btn { min-width: 0; }
     .nav-more-btn { display: flex; }
-    @media (max-width: 767px) { .nav-extra { display: none; } }
+    @media (max-width: 767px) {
+      .side-nav .nav-btn[data-tab] { display: none; }
+      .side-nav .nav-btn[data-tab].nav-mobile-main { display: flex; }
+    }
     @media (min-width: 768px) { .nav-more-btn { display: none; } }
-    .card.forecast-card { border-style: dashed; border-color: var(--accent); }
-    .pill-forecast { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-hover); border: 1px dashed var(--accent); }
+    .card.forecast-card { border-style: dashed; border-color: var(--accent-text); }
+    .pill-forecast { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); border: 1px dashed var(--accent); }
     .setup-step { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
     .setup-step:last-child { border-bottom: 0; }
     .more-link { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
@@ -219,7 +256,7 @@
       border-radius: 999px;
       cursor: pointer;
     }
-    .pill-btn.active { background: var(--accent); color: #FFF; }
+    .pill-btn.active { background: var(--accent); color: var(--accent-fg); }
 
     .period-bar {
       background: var(--surface);
@@ -249,7 +286,7 @@
       font-weight: 700;
       cursor: pointer;
     }
-    .year-chip.active { background: var(--accent); border-color: var(--accent); color: #FFF; }
+    .year-chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
     .year-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .year-select {
       font-family: inherit;
@@ -273,6 +310,7 @@
     .month-chip {
       border: 1px solid var(--line-soft);
       border-radius: 8px;
+      background: transparent;
       padding: 7px 2px;
       font-family: inherit;
       font-size: 12px;
@@ -283,7 +321,7 @@
     }
     .month-chip.active {
       border: 1.5px solid var(--accent);
-      color: var(--accent-hover);
+      color: var(--accent-text);
       font-weight: 700;
     }
 
@@ -448,7 +486,7 @@
     }
     .cat-tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--text); }
     .owner-tag { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 11px; }
-    .bill-tag { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); font-weight: 600; }
+    .bill-tag { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); font-weight: 600; }
     button.bill-tag { cursor: pointer; }
     button.bill-tag:hover { filter: brightness(0.97); }
     .bill-hint-warn { color: var(--red-fg); font-weight: 600; }
@@ -468,10 +506,10 @@
       justify-content: center;
       gap: 6px;
     }
-    .btn { background: var(--accent); color: #FFF; border: 0; padding: 11px 16px; font-size: 14px; min-height: 44px; }
+    .btn { background: var(--accent); color: var(--accent-fg); border: 0; padding: 11px 16px; font-size: 14px; min-height: 44px; }
     .btn:hover { background: var(--accent-hover); }
-    .btn-ghost { background: var(--surface); color: var(--accent); border: 1px solid var(--line); padding: 10px 14px; font-size: 14px; min-height: 44px; }
-    .btn-sm { background: transparent; color: var(--accent); border: 1px solid var(--line); padding: 5px 9px; font-size: 12px; min-height: 32px; }
+    .btn-ghost { background: var(--surface); color: var(--accent-text); border: 1px solid var(--line); padding: 10px 14px; font-size: 14px; min-height: 44px; }
+    .btn-sm { background: transparent; color: var(--accent-text); border: 1px solid var(--line); padding: 5px 9px; font-size: 12px; min-height: 32px; }
     .btn-sm.danger { color: var(--red-fg); }
 
     .fab {
@@ -483,7 +521,7 @@
       border-radius: 50%;
       border: 0;
       background: var(--accent);
-      color: #FFF;
+      color: var(--accent-fg);
       font-size: 28px;
       line-height: 1;
       cursor: pointer;
@@ -548,7 +586,7 @@
       color: var(--muted);
       cursor: pointer;
     }
-    .seg-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
+    .seg-btn.active { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
 
     .confirm-box {
       margin-top: 12px;
@@ -619,9 +657,9 @@
     }
     @media (min-width: 640px) { .cal-cell { min-height: 78px; padding: 6px; } }
     .cal-cell.empty { background: transparent; border-color: transparent; }
-    .cal-cell.today { border-color: var(--accent); background: var(--surface); }
+    .cal-cell.today { border-color: var(--accent-text); background: var(--surface); }
     .cal-day { font-size: 11px; font-weight: 700; color: var(--muted); }
-    .cal-cell.today .cal-day { color: var(--accent); }
+    .cal-cell.today .cal-day { color: var(--accent-text); }
     .cal-pill {
       border: 0;
       border-radius: 5px;
@@ -651,9 +689,9 @@
       color: var(--text);
       cursor: pointer;
     }
-    .preset-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
+    .preset-btn.active { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
     .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
-    .check-row input { width: 18px; height: 18px; accent-color: var(--accent); }
+    .check-row input { width: 18px; height: 18px; accent-color: var(--accent-text); }
 
     /* VA & VR + QR Code */
     .qr-video-box {
@@ -779,7 +817,7 @@
       height: 44px;
       font-size: 20px;
       background: var(--surface);
-      color: var(--accent);
+      color: var(--accent-text);
       border: 1px solid var(--line);
       box-shadow: 0 2px 8px rgba(45, 32, 26, 0.14);
     }
@@ -814,7 +852,7 @@
       cursor: pointer;
       white-space: nowrap;
     }
-    .chip-btn.active { background: var(--accent); border-color: var(--accent); color: #FFF; }
+    .chip-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
     .chip-btn:active { transform: scale(0.98); }
     .chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn:disabled, .btn-ghost:disabled, .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -844,7 +882,7 @@
     .report-projection-value { font-size: 26px; font-weight: 700; margin: 4px 0; }
     .report-projection-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); }
     .report-projection-row strong { color: var(--text); }
-    .report-projection-note { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--accent-hover); }
+    .report-projection-note { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
     .report-insights { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--text); }
     .reports-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; align-items: start; }
     .reports-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
@@ -874,11 +912,11 @@
     .field-label-row label { margin: 0; }
     .fatura-cat-existing { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; }
     .fatura-cat-existing .btn-sm { min-height: 36px; }
-    .fatura-cat-existing .btn-sm.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
+    .fatura-cat-existing .btn-sm.active { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
     .desc-suggest-wrap { margin-top: 4px; }
     .desc-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
     .desc-chip { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 6px 10px; font: inherit; font-size: 12px; line-height: 1.2; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
-    .desc-chip:hover, .desc-chip:focus-visible { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-hover); outline: none; }
+    .desc-chip:hover, .desc-chip:focus-visible { border-color: var(--accent-text); background: var(--accent-soft); color: var(--accent-text); outline: none; }
     .input-with-action .btn-sm { flex: 0 0 auto; white-space: nowrap; }
     .month-nav { display: flex; gap: 6px; align-items: center; }
     .month-nav .btn-sm { min-width: 40px; min-height: 38px; font-size: 15px; }
@@ -888,13 +926,13 @@
     .cal-cell.today { border-width: 2px; box-shadow: 0 0 0 2px var(--accent-soft); }
     .cal-top { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
     .cal-holiday { font-size: 8.5px; line-height: 1.15; font-weight: 700; color: var(--orange-fg); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-    .cal-today-badge { font-size: 8px; font-weight: 800; color: var(--accent); text-transform: uppercase; }
+    .cal-today-badge { font-size: 8px; font-weight: 800; color: var(--accent-text); text-transform: uppercase; }
     .cal-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 12px; font-size: 11px; color: var(--muted); }
     .cal-legend span { display: inline-flex; align-items: center; gap: 5px; }
     .cal-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
     .holiday-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); font-size: 13px; }
     .holiday-row:first-child { border-top: 0; padding-top: 2px; }
-    .holiday-date { font-weight: 800; color: var(--accent-hover); min-width: 42px; }
+    .holiday-date { font-weight: 800; color: var(--accent-text); min-width: 42px; }
     .holiday-scope { font-size: 11px; color: var(--muted); }
     .qr-actions, .qr-manual-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
     .qr-manual-actions .btn, .qr-manual-actions .btn-ghost { flex: 1 1 130px; }
@@ -941,6 +979,51 @@
       .kpi-grid { grid-template-columns: 1fr; }
       .owner-pills .pill-btn { padding: 6px 9px; font-size: 11px; }
     }
+
+    .chart-ring { stroke: var(--line-soft); }
+    .chart-muted { fill: var(--muted); }
+    .chart-text { fill: var(--text); }
+    .chart-axis { stroke: var(--line); }
+    .chart-income { fill: var(--green-fg); }
+    .chart-expense { fill: var(--red-fg); }
+    .chart-bar { fill: var(--accent); }
+    .chart-bar-active { fill: var(--accent-hover); stroke: var(--text); stroke-width: 2; }
+    .chart-label { fill: var(--muted); font-weight: 400; }
+    .chart-label-active { fill: var(--text); font-weight: 700; }
+
+    /* Configurações do app */
+    .settings-icon-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
+    .settings-icon-btn svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .settings-section { margin-top: 14px; }
+    .settings-section + .settings-section { padding-top: 14px; border-top: 1px solid var(--line-soft); }
+    .settings-heading { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+    .accent-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+    .accent-swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); padding: 0; cursor: pointer; }
+    .accent-swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+    .accent-custom-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .accent-custom-row input[type="color"] { width: 64px; height: 38px; padding: 3px; }
+    .wallpaper-preview { height: 110px; border-radius: 12px; border: 1px solid var(--line); background-color: var(--bg); background-size: cover; background-position: center; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; overflow: hidden; }
+    .wallpaper-preview.empty { border-style: dashed; }
+    .wallpaper-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .wallpaper-preset { display: flex; flex-direction: column; gap: 5px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+    .wallpaper-preset.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .wallpaper-thumb { display: block; height: 52px; border-radius: 7px; border: 1px solid var(--line-soft); background-size: cover; background-position: center; }
+    .wallpaper-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+    .tab-order-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+    .tab-order-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--bg); }
+    .tab-order-name { font-size: 13px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    .tab-order-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .tab-order-actions .btn-sm { min-width: 34px; padding: 4px 7px; }
+    .tab-order-actions .btn-sm:disabled { opacity: .4; cursor: not-allowed; }
+    .tab-order-footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+
+    :root[data-theme="dark"] .storage-banner { background: var(--orange-bg); border-color: var(--orange-fg); color: var(--orange-fg); }
+    :root[data-theme="dark"] .toast { background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+    :root[data-theme="dark"] .cal-cell.weekend { background: #1B1512; }
+    :root[data-theme="dark"] .cal-cell.holiday { background: var(--orange-bg); border-color: var(--line); }
+    :root[data-theme="dark"] .confirm-box { border-color: var(--yellow-fg); }
+    :root[data-theme="dark"] .cat-chip { filter: brightness(1.28) saturate(1.05); }
+    @media (max-width: 560px) { .wallpaper-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   </style>
 </head>
 <body>
@@ -950,39 +1033,39 @@
         <div class="brand-title serif">S &amp; M</div>
         <div class="brand-sub">Finanças</div>
       </div>
-      <button type="button" class="nav-btn active" data-tab="inicio">
+      <button type="button" class="nav-btn nav-mobile-main active" data-tab="inicio">
         <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         <span>Início</span>
       </button>
-      <button type="button" class="nav-btn" data-tab="extrato">
+      <button type="button" class="nav-btn nav-mobile-main" data-tab="extrato">
         <svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
         <span>Extrato</span>
       </button>
-      <button type="button" class="nav-btn nav-extra" data-tab="orcamento">
-        <svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9m5 7V5m5 11v-5"/></svg>
-        <span>Orçamento</span>
-      </button>
-      <button type="button" class="nav-btn nav-extra" data-tab="metas">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
-        <span>Metas</span>
-      </button>
-      <button type="button" class="nav-btn" data-tab="contas">
+      <button type="button" class="nav-btn nav-mobile-main" data-tab="contas">
         <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
         <span>Contas</span>
       </button>
-      <button type="button" class="nav-btn nav-extra" data-tab="beneficios">
-        <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M7 15h3"/></svg>
-        <span>VA &amp; VR</span>
-      </button>
-      <button type="button" class="nav-btn" data-tab="faturas">
+      <button type="button" class="nav-btn nav-mobile-main" data-tab="faturas">
         <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M16 15h2"/></svg>
         <span>Cartões</span>
       </button>
-      <button type="button" class="nav-btn" data-tab="relatorios">
+      <button type="button" class="nav-btn nav-mobile-main" data-tab="relatorios">
         <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M14 3.2A9 9 0 0 1 20.8 10H14z"/></svg>
         <span>Relatórios</span>
       </button>
-      <button type="button" class="nav-btn nav-extra" data-tab="backup">
+      <button type="button" class="nav-btn" data-tab="orcamento">
+        <svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9m5 7V5m5 11v-5"/></svg>
+        <span>Orçamento</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="metas">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>Metas</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="beneficios">
+        <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M7 15h3"/></svg>
+        <span>VA &amp; VR</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="backup">
         <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
         <span>Backup</span>
       </button>
@@ -1020,7 +1103,12 @@
               <button type="button" class="pill-btn" data-owner-filter="matheus">Matheus</button>
               <button type="button" class="pill-btn" data-owner-filter="scarlet">Scarlet</button>
             </div>
-            <button type="button" class="btn-sm privacy-inline" data-toggle-values aria-label="Ocultar valores">🙈 Ocultar</button>
+            <div class="header-actions">
+              <button type="button" class="btn-sm settings-icon-btn" id="btnOpenSettings" aria-label="Configurações do app" title="Configurações do app">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.09A1.7 1.7 0 0 0 8.97 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3v-4h.09A1.7 1.7 0 0 0 4.6 8.97a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 8.97 4.6 1.7 1.7 0 0 0 10 3.04V3h4v.09A1.7 1.7 0 0 0 15.03 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 8.97a1.7 1.7 0 0 0 1.56 1.03H21v4h-.09A1.7 1.7 0 0 0 19.4 15z"/></svg>
+              </button>
+              <button type="button" class="btn-sm privacy-inline" data-toggle-values aria-label="Ocultar valores">🙈 Ocultar</button>
+            </div>
           </div>
 
           <div id="periodContainer"></div>
@@ -1243,7 +1331,7 @@
                 </div>
                 <div id="vaBalanceVal" class="kpi-val serif" style="font-size:24px;margin:4px 0;">R$ 0,00</div>
                 <div id="vaMetaText" class="kpi-sub" style="margin-bottom:6px;"></div>
-                <div class="bar-track"><div id="vaBarFill" class="bar-fill" style="width:0%;background:#235F34"></div></div>
+                <div class="bar-track"><div id="vaBarFill" class="bar-fill" style="width:0%;background:var(--green-fg)"></div></div>
               </div>
               <div class="kpi-card orange" style="padding:14px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1252,7 +1340,7 @@
                 </div>
                 <div id="vrBalanceVal" class="kpi-val serif" style="font-size:24px;margin:4px 0;">R$ 0,00</div>
                 <div id="vrMetaText" class="kpi-sub" style="margin-bottom:6px;"></div>
-                <div class="bar-track"><div id="vrBarFill" class="bar-fill" style="width:0%;background:#B85218"></div></div>
+                <div class="bar-track"><div id="vrBarFill" class="bar-fill" style="width:0%;background:var(--orange-fg)"></div></div>
               </div>
             </div>
           </div>
@@ -1538,10 +1626,77 @@
         <section id="view-backup" class="tab-view hidden">
           <div class="top-row">
             <div>
-              <h1 class="page-title serif">Backup</h1>
-              <div class="page-sub">Salve e restaure seus dados sem depender de servidor</div>
+              <h1 class="page-title serif">Backup e conexões</h1>
+              <div class="page-sub">Configurações do app, cópia de segurança e integrações</div>
             </div>
             <button type="button" class="btn-ghost" id="btnInstallPwa">📲 Instalar app</button>
+          </div>
+
+          <div class="card" id="appSettingsCard">
+            <div class="card-head">
+              <h2 class="card-title serif">Configurações do app</h2>
+            </div>
+            <p class="page-sub" style="margin-top:0;">Aparência, fontes, papel de parede e navegação. As preferências ficam salvas neste aparelho.</p>
+
+            <div class="settings-section">
+              <div class="settings-heading">Aparência</div>
+              <div class="field">
+                <label for="settingTheme">Tema</label>
+                <select id="settingTheme" class="select">
+                  <option value="light">Claro</option>
+                  <option value="dark">Escuro</option>
+                  <option value="auto">Automático</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="settingAccent">Cor do app</label>
+                <div id="accentSwatches" class="accent-swatches"></div>
+                <div class="accent-custom-row">
+                  <input id="settingAccent" class="input" type="color" aria-label="Cor personalizada">
+                  <button type="button" class="btn-sm" id="btnResetAccent">Cor padrão</button>
+                </div>
+              </div>
+              <div class="seg-row">
+                <div class="field">
+                  <label for="settingFontBody">Fonte do texto</label>
+                  <select id="settingFontBody" class="select"></select>
+                </div>
+                <div class="field">
+                  <label for="settingFontHeading">Fonte dos títulos</label>
+                  <select id="settingFontHeading" class="select"></select>
+                </div>
+              </div>
+              <div class="field">
+                <label>Papel de parede</label>
+                <div id="wallpaperPreview" class="wallpaper-preview empty">Sem papel de parede</div>
+                <div id="wallpaperPresets" class="wallpaper-grid"></div>
+                <div class="wallpaper-actions">
+                  <label class="btn-sm" style="cursor:pointer;">
+                    Escolher imagem
+                    <input id="wallpaperInput" type="file" accept="image/*" style="display:none;">
+                  </label>
+                  <button type="button" class="btn-sm" id="btnRemoveWallpaper">Remover papel de parede</button>
+                </div>
+                <div id="wallpaperStatus" class="status-msg hidden"></div>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-heading">Navegação</div>
+              <div class="field">
+                <label for="settingStartTab">Aba inicial</label>
+                <select id="settingStartTab" class="select"></select>
+                <div class="page-sub">Aplicada na próxima vez que o app for aberto.</div>
+              </div>
+              <div class="field">
+                <label>Ordem das páginas</label>
+                <div id="tabOrderList" class="tab-order-list"></div>
+                <div class="tab-order-footer">
+                  <div class="page-sub" style="margin:0;flex:1;min-width:200px;">No celular, as 5 primeiras ficam no menu inferior; as outras ficam em Mais.</div>
+                  <button type="button" class="btn-sm" id="btnResetTabOrder">Restaurar ordem</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <div class="card">
@@ -1697,7 +1852,7 @@
             <button type="button" class="btn-sm" id="btnTxNewCategory">+ Nova categoria</button>
             <button type="button" class="btn-sm" id="btnTxManageCategories">Editar categorias</button>
           </div>
-          <div id="txCatAutoHint" class="page-sub hidden" style="margin-top:3px;color:var(--accent);"></div>
+          <div id="txCatAutoHint" class="page-sub hidden" style="margin-top:3px;color:var(--accent-text);"></div>
         </div>
         <div class="field" id="txPaymentMethodWrap">
           <label for="txPaymentMethod" id="txPaymentMethodLabel">Forma de pagamento</label>
@@ -2352,11 +2507,7 @@
         <h2 id="moreModalTitle" class="card-title serif">Mais opções</h2>
         <button type="button" class="btn-sm" id="btnCloseMore">Fechar</button>
       </div>
-      <button type="button" class="more-link" data-more-tab="relatorios">Relatórios financeiros</button>
-      <button type="button" class="more-link" data-more-tab="orcamento">Orçamento por categoria</button>
-      <button type="button" class="more-link" data-more-tab="metas">Metas</button>
-      <button type="button" class="more-link" data-more-tab="beneficios">VA &amp; VR</button>
-      <button type="button" class="more-link" data-more-tab="backup">Backup e conexões</button>
+      <div id="moreTabLinks"></div>
       <button type="button" class="more-link" id="btnMoreInstall">📲 Instalar app no celular</button>
     </div>
   </div>

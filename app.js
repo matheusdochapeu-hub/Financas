@@ -8,10 +8,68 @@
   const DATA_KEY = 'financas_ms_data_v1';
   const CLOUD_KEY = 'financas_ms_cloud_v1';
   const UI_KEY = 'financas_ms_ui_v1';
+  const WALLPAPER_KEY = 'financas_ms_wallpaper_v1';
+  const DEFAULT_ACCENT = '#B5542E';
+  const DEFAULT_TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'relatorios', 'orcamento', 'metas', 'beneficios', 'backup'];
+  const TAB_LABELS = {
+    inicio: 'Início',
+    extrato: 'Extrato',
+    contas: 'Contas',
+    faturas: 'Cartões',
+    relatorios: 'Relatórios',
+    orcamento: 'Orçamento',
+    metas: 'Metas',
+    beneficios: 'VA & VR',
+    backup: 'Backup e conexões'
+  };
+  const BODY_FONTS = {
+    inter: { label: 'Inter', stack: "'Inter', system-ui, -apple-system, sans-serif" },
+    sistema: { label: 'Sistema', stack: "system-ui, -apple-system, 'Segoe UI', sans-serif" },
+    georgia: { label: 'Geórgia', stack: "Georgia, 'Times New Roman', serif" },
+    verdana: { label: 'Verdana', stack: "Verdana, Geneva, sans-serif" },
+    trebuchet: { label: 'Trebuchet', stack: "'Trebuchet MS', sans-serif" },
+    mono: { label: 'Monoespaçada', stack: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }
+  };
+  const HEADING_FONTS = {
+    fraunces: { label: 'Fraunces', stack: "'Fraunces', Georgia, serif" },
+    inter: { label: 'Inter', stack: "'Inter', system-ui, sans-serif" },
+    georgia: { label: 'Geórgia', stack: "Georgia, 'Times New Roman', serif" },
+    palatino: { label: 'Palatino', stack: "'Palatino Linotype', Palatino, 'Book Antiqua', serif" },
+    trebuchet: { label: 'Trebuchet', stack: "'Trebuchet MS', sans-serif" },
+    mono: { label: 'Monoespaçada', stack: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }
+  };
+  const ACCENT_PRESETS = [
+    { label: 'Terracota', value: '#B5542E' },
+    { label: 'Azul', value: '#1F5FA8' },
+    { label: 'Verde', value: '#2E6F40' },
+    { label: 'Roxo', value: '#6A3FA0' },
+    { label: 'Vinho', value: '#8A2E45' },
+    { label: 'Grafite', value: '#474A57' },
+    { label: 'Laranja', value: '#C2571A' },
+    { label: 'Rosa', value: '#A23D6A' }
+  ];
+  const WALLPAPER_PRESETS = {
+    amanhecer: { label: 'Amanhecer', css: 'linear-gradient(135deg, #F6D5B8 0%, #E9A07A 45%, #B5542E 100%)' },
+    oceano: { label: 'Oceano', css: 'linear-gradient(135deg, #CFE8F5 0%, #7FB4D6 45%, #2F6F9A 100%)' },
+    floresta: { label: 'Floresta', css: 'linear-gradient(135deg, #D8E8D2 0%, #8DB580 45%, #335F3C 100%)' },
+    lavanda: { label: 'Lavanda', css: 'linear-gradient(135deg, #EDE1F5 0%, #B99BD6 45%, #5D3B85 100%)' },
+    noite: { label: 'Noite', css: 'linear-gradient(135deg, #2A2438 0%, #15111F 55%, #09070C 100%)' },
+    areia: { label: 'Areia', css: 'radial-gradient(circle at 20% 20%, #F8EFE5 0%, #EAD7C3 45%, #D3B89D 100%)' }
+  };
+  const THEME_MEDIA = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null;
 
   const now = new Date();
   const ui = {
     tab: 'inicio',
+    startTab: 'inicio',
+    tabOrder: DEFAULT_TAB_ORDER.slice(),
+    theme: 'light',
+    accent: DEFAULT_ACCENT,
+    fontBody: 'inter',
+    fontHeading: 'fraunces',
+    wallpaper: '',
     year: now.getFullYear(),
     month: now.getMonth(),
     ownerFilter: 'todos',
@@ -73,7 +131,18 @@
     if (prefs && typeof prefs.gastosFiltersCollapsed === 'boolean') ui.gastosFiltersCollapsed = prefs.gastosFiltersCollapsed;
     else if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 899px)').matches) ui.gastosFiltersCollapsed = true;
     if (prefs && [3, 6, 12].includes(prefs.reportMonths)) ui.reportMonths = prefs.reportMonths;
+    if (prefs && typeof prefs.startTab === 'string' && DEFAULT_TAB_ORDER.includes(prefs.startTab)) ui.startTab = prefs.startTab;
+    if (prefs && Array.isArray(prefs.tabOrder)) ui.tabOrder = normalizeTabOrder(prefs.tabOrder);
+    if (prefs && ['light', 'dark', 'auto'].includes(prefs.theme)) ui.theme = prefs.theme;
+    if (prefs && /^#[0-9a-fA-F]{6}$/.test(String(prefs.accent || ''))) ui.accent = prefs.accent;
+    if (prefs && hasOwn(BODY_FONTS, prefs.fontBody)) ui.fontBody = prefs.fontBody;
+    if (prefs && hasOwn(HEADING_FONTS, prefs.fontHeading)) ui.fontHeading = prefs.fontHeading;
+    try {
+      const savedWallpaper = localStorage.getItem(WALLPAPER_KEY);
+      if (isWallpaperValue(savedWallpaper)) ui.wallpaper = savedWallpaper;
+    } catch (_) {}
   }
+  ui.tab = DEFAULT_TAB_ORDER.includes(ui.startTab) ? ui.startTab : 'inicio';
   C.setHideValues(ui.hideValues);
   if (B) B.setHideValues(ui.hideValues);
 
@@ -117,11 +186,398 @@
         hideValues: ui.hideValues,
         faturaSubTab: ui.faturaSubTab,
         gastosFiltersCollapsed: ui.gastosFiltersCollapsed,
-        reportMonths: ui.reportMonths
+        reportMonths: ui.reportMonths,
+        startTab: ui.startTab,
+        tabOrder: ui.tabOrder,
+        theme: ui.theme,
+        accent: ui.accent,
+        fontBody: ui.fontBody,
+        fontHeading: ui.fontHeading
       }));
     } catch {
       // Preferência visual; não bloqueia o app.
     }
+  }
+
+  function hasOwn(obj, key) {
+    return Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function normalizeTabOrder(order) {
+    const requested = Array.isArray(order) ? order : [];
+    const seen = new Set();
+    const out = [];
+    requested.forEach((id) => {
+      if (typeof id !== 'string' || !DEFAULT_TAB_ORDER.includes(id) || seen.has(id)) return;
+      seen.add(id);
+      out.push(id);
+    });
+    DEFAULT_TAB_ORDER.forEach((id) => {
+      if (!seen.has(id)) out.push(id);
+    });
+    return out;
+  }
+
+  function isWallpaperValue(value) {
+    if (!value || typeof value !== 'string') return false;
+    if (value.startsWith('data:image/')) {
+      return /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(value) && value.length <= 4500000;
+    }
+    return hasOwn(WALLPAPER_PRESETS, value);
+  }
+
+  function normalizeHexColor(color) {
+    const s = String(color || '').trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return '#' + s.slice(1).split('').map((c) => c + c).join('').toLowerCase();
+    }
+    return '';
+  }
+
+  function hexToRgb(hex) {
+    const h = normalizeHexColor(hex) || DEFAULT_ACCENT;
+    return {
+      r: parseInt(h.slice(1, 3), 16),
+      g: parseInt(h.slice(3, 5), 16),
+      b: parseInt(h.slice(5, 7), 16)
+    };
+  }
+
+  function rgbToHex(r, g, b) {
+    const to = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+    return '#' + to(r) + to(g) + to(b);
+  }
+
+  function blendHex(colorA, colorB, amountB) {
+    const a = hexToRgb(colorA);
+    const b = hexToRgb(colorB);
+    const t = Math.max(0, Math.min(1, Number(amountB) || 0));
+    return rgbToHex(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t);
+  }
+
+  function relativeLuminance(hex) {
+    const { r, g, b } = hexToRgb(hex);
+    const lin = (value) => {
+      const v = value / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  }
+
+  function contrastRatio(hexA, hexB) {
+    const l1 = relativeLuminance(hexA);
+    const l2 = relativeLuminance(hexB);
+    const hi = Math.max(l1, l2);
+    const lo = Math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  function ensureContrast(hex, background, minRatio) {
+    if (contrastRatio(hex, background) >= minRatio) return hex;
+    for (let i = 1; i <= 20; i++) {
+      const t = i / 20;
+      const lighter = blendHex(hex, '#FFFFFF', t);
+      if (contrastRatio(lighter, background) >= minRatio) return lighter;
+      const darker = blendHex(hex, '#000000', t);
+      if (contrastRatio(darker, background) >= minRatio) return darker;
+    }
+    return hex;
+  }
+
+  function themeForCurrentSetting() {
+    if (ui.theme === 'auto') return THEME_MEDIA && THEME_MEDIA.matches ? 'dark' : 'light';
+    return ui.theme === 'dark' ? 'dark' : 'light';
+  }
+
+  function surfaceForTheme(theme) {
+    return theme === 'dark' ? '#211A16' : '#FFFFFF';
+  }
+
+  function wallpaperBackgroundFor(theme) {
+    const wp = ui.wallpaper;
+    if (!wp) return { has: false, image: 'none', overlay: 'transparent' };
+    if (wp.startsWith('data:image/')) {
+      return {
+        has: true,
+        image: `url("${wp}")`,
+        overlay: theme === 'dark' ? 'rgba(21, 17, 15, 0.68)' : 'rgba(251, 245, 240, 0.5)'
+      };
+    }
+    if (!hasOwn(WALLPAPER_PRESETS, wp)) return { has: false, image: 'none', overlay: 'transparent' };
+    const preset = WALLPAPER_PRESETS[wp];
+    return {
+      has: true,
+      image: preset.css,
+      overlay: theme === 'dark' ? 'rgba(21, 17, 15, 0.28)' : 'rgba(251, 245, 240, 0.08)'
+    };
+  }
+
+  function applyWallpaper(theme) {
+    const wp = wallpaperBackgroundFor(theme);
+    document.body.classList.toggle('has-wallpaper', wp.has);
+    if (wp.has) {
+      document.documentElement.style.setProperty('--wallpaper-image', wp.image);
+      document.documentElement.style.setProperty('--wallpaper-overlay', wp.overlay);
+    } else {
+      document.documentElement.style.removeProperty('--wallpaper-image');
+      document.documentElement.style.removeProperty('--wallpaper-overlay');
+    }
+  }
+
+  function monthTintForTheme(tint, theme) {
+    return theme === 'dark' ? blendHex(surfaceForTheme('dark'), tint, 0.16) : tint;
+  }
+
+  function payBadgeColors(info) {
+    if (themeForCurrentSetting() !== 'dark') return { bg: info.bg, color: info.color };
+    const bg = blendHex(surfaceForTheme('dark'), info.color, 0.25);
+    const color = ensureContrast(blendHex(info.color, '#FFFFFF', 0.38), bg, 4.5);
+    return { bg, color };
+  }
+
+  function payBadgeStyle(info) {
+    const colors = payBadgeColors(info);
+    return `background:${colors.bg};color:${colors.color}`;
+  }
+
+  function refreshPayBadgeStyles() {
+    document.querySelectorAll('.pay-badge[data-pay-method]').forEach((el) => {
+      const info = B.getPaymentMethodInfo(el.dataset.payMethod);
+      if (!info) return;
+      const colors = payBadgeColors(info);
+      el.style.background = colors.bg;
+      el.style.color = colors.color;
+    });
+  }
+
+  function updateMonthChipTints(theme) {
+    document.querySelectorAll('.month-chip[data-month]').forEach((btn) => {
+      const month = C.MONTHS[Number(btn.dataset.month)];
+      if (!month) return;
+      btn.style.background = monthTintForTheme(month.tint, theme);
+    });
+  }
+
+  function applyMonthTint(theme) {
+    const shell = document.getElementById('summaryShell');
+    if (!shell) return;
+    const month = C.MONTHS[ui.month] || C.MONTHS[0];
+    shell.style.setProperty('--month-tint', monthTintForTheme(month.tint, theme));
+  }
+
+  function applyAppearance() {
+    const theme = themeForCurrentSetting();
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.style.colorScheme = theme;
+    const baseAccent = normalizeHexColor(ui.accent) || DEFAULT_ACCENT;
+    const surface = surfaceForTheme(theme);
+    const accent = baseAccent;
+    const accentText = ensureContrast(accent, surface, 4.5);
+    const accentHover = theme === 'dark' ? blendHex(accent, '#FFFFFF', 0.12) : blendHex(accent, '#000000', 0.16);
+    const accentSoft = blendHex(surface, accent, theme === 'dark' ? 0.22 : 0.12);
+    const accentFg = contrastRatio(accent, '#FFFFFF') >= contrastRatio(accent, '#1A120E') ? '#FFFFFF' : '#1A120E';
+    root.style.setProperty('--accent', accent);
+    root.style.setProperty('--accent-text', accentText);
+    root.style.setProperty('--accent-hover', accentHover);
+    root.style.setProperty('--accent-soft', accentSoft);
+    root.style.setProperty('--accent-fg', accentFg);
+    root.style.setProperty('--font-body', (hasOwn(BODY_FONTS, ui.fontBody) ? BODY_FONTS[ui.fontBody] : BODY_FONTS.inter).stack);
+    root.style.setProperty('--font-heading', (hasOwn(HEADING_FONTS, ui.fontHeading) ? HEADING_FONTS[ui.fontHeading] : HEADING_FONTS.fraunces).stack);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', accent);
+    applyWallpaper(theme);
+    applyMonthTint(theme);
+    updateMonthChipTints(theme);
+    refreshPayBadgeStyles();
+  }
+
+  function getMoreTabIds() {
+    return ui.tabOrder.slice(5);
+  }
+
+  function renderMoreTabs() {
+    const container = document.getElementById('moreTabLinks');
+    const moreBtn = document.getElementById('btnNavMore');
+    const moreTabs = getMoreTabIds();
+    if (container) {
+      container.innerHTML = moreTabs.map((id) =>
+        `<button type="button" class="more-link" data-more-tab="${C.escapeHtml(id)}">${C.escapeHtml(TAB_LABELS[id] || id)}</button>`).join('');
+    }
+    if (moreBtn) {
+      moreBtn.classList.toggle('hidden', moreTabs.length === 0);
+      moreBtn.classList.toggle('active', moreTabs.includes(ui.tab));
+    }
+  }
+
+  function applyTabNavigation() {
+    const nav = document.querySelector('.side-nav');
+    const moreBtn = document.getElementById('btnNavMore');
+    if (!nav || !moreBtn) return;
+    const mobileMain = ui.tabOrder.slice(0, 5);
+    ui.tabOrder.forEach((id) => {
+      const btn = nav.querySelector(`.nav-btn[data-tab="${id}"]`);
+      if (!btn) return;
+      nav.insertBefore(btn, moreBtn);
+      btn.classList.toggle('nav-mobile-main', mobileMain.includes(id));
+    });
+    renderMoreTabs();
+  }
+
+  function setSettingsStatus(message, isError, autoHideMs) {
+    const el = document.getElementById('wallpaperStatus');
+    if (!el) return;
+    clearTimeout(el.__hideTimer);
+    if (!message) {
+      el.textContent = '';
+      el.classList.add('hidden');
+      return;
+    }
+    el.textContent = message;
+    el.classList.toggle('err', Boolean(isError));
+    el.classList.toggle('ok', !isError);
+    el.classList.remove('hidden');
+    if (autoHideMs) {
+      el.__hideTimer = setTimeout(() => el.classList.add('hidden'), autoHideMs);
+    }
+  }
+
+  function saveWallpaperPreference(value) {
+    const previous = ui.wallpaper;
+    const next = value && isWallpaperValue(value) ? value : '';
+    ui.wallpaper = next;
+    try {
+      if (next) localStorage.setItem(WALLPAPER_KEY, next);
+      else localStorage.removeItem(WALLPAPER_KEY);
+    } catch (err) {
+      ui.wallpaper = previous;
+      applyWallpaper(themeForCurrentSetting());
+      return false;
+    }
+    applyWallpaper(themeForCurrentSetting());
+    renderSettingsUI();
+    return true;
+  }
+
+  function processWallpaperFile(file) {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      setSettingsStatus('Escolha um arquivo de imagem.', true);
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setSettingsStatus('A imagem é muito grande. Use uma foto de até 25 MB.', true);
+      return;
+    }
+    setSettingsStatus('Preparando imagem...', false);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1400;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round((img.width || 1) * scale));
+        const height = Math.max(1, Math.round((img.height || 1) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setSettingsStatus('Não foi possível preparar a imagem.', true);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let dataUrl = canvas.toDataURL('image/webp', 0.74);
+        if (!dataUrl.startsWith('data:image/webp')) dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        if (dataUrl.length > 3000000) dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+        if (dataUrl.length > 3000000) {
+          setSettingsStatus('A imagem ficou muito grande. Tente uma foto menor.', true);
+          return;
+        }
+        if (saveWallpaperPreference(dataUrl)) {
+          setSettingsStatus('Papel de parede atualizado.', false, 3000);
+        } else {
+          setSettingsStatus('Não foi possível salvar a imagem. Tente uma foto menor.', true);
+        }
+      };
+      img.onerror = () => setSettingsStatus('Não foi possível ler a imagem.', true);
+      img.src = reader.result;
+    };
+    reader.onerror = () => setSettingsStatus('Não foi possível ler o arquivo.', true);
+    reader.readAsDataURL(file);
+  }
+
+  function renderSettingsUI() {
+    const themeSel = document.getElementById('settingTheme');
+    if (themeSel) themeSel.value = ui.theme;
+    const startSel = document.getElementById('settingStartTab');
+    if (startSel) {
+      startSel.innerHTML = ui.tabOrder.map((id) => `<option value="${C.escapeHtml(id)}">${C.escapeHtml(TAB_LABELS[id] || id)}</option>`).join('');
+      startSel.value = ui.tabOrder.includes(ui.startTab) ? ui.startTab : ui.tabOrder[0];
+      rebuildChipSelect(startSel);
+      syncChipSelect(startSel);
+    }
+    const bodySel = document.getElementById('settingFontBody');
+    if (bodySel) {
+      bodySel.innerHTML = Object.keys(BODY_FONTS).map((id) => `<option value="${C.escapeHtml(id)}">${C.escapeHtml(BODY_FONTS[id].label)}</option>`).join('');
+      bodySel.value = hasOwn(BODY_FONTS, ui.fontBody) ? ui.fontBody : 'inter';
+      rebuildChipSelect(bodySel);
+      syncChipSelect(bodySel);
+    }
+    const headingSel = document.getElementById('settingFontHeading');
+    if (headingSel) {
+      headingSel.innerHTML = Object.keys(HEADING_FONTS).map((id) => `<option value="${C.escapeHtml(id)}">${C.escapeHtml(HEADING_FONTS[id].label)}</option>`).join('');
+      headingSel.value = hasOwn(HEADING_FONTS, ui.fontHeading) ? ui.fontHeading : 'fraunces';
+      rebuildChipSelect(headingSel);
+      syncChipSelect(headingSel);
+    }
+    const baseAccent = normalizeHexColor(ui.accent) || DEFAULT_ACCENT;
+    const accentInput = document.getElementById('settingAccent');
+    if (accentInput) accentInput.value = baseAccent;
+    const swatches = document.getElementById('accentSwatches');
+    if (swatches) {
+      swatches.innerHTML = ACCENT_PRESETS.map((preset) =>
+        `<button type="button" class="accent-swatch${preset.value.toLowerCase() === baseAccent ? ' active' : ''}" data-accent="${C.escapeHtml(preset.value)}" title="${C.escapeHtml(preset.label)}" aria-label="${C.escapeHtml(preset.label)}" style="background:${preset.value}"></button>`).join('');
+    }
+    const theme = themeForCurrentSetting();
+    const wp = wallpaperBackgroundFor(theme);
+    const preview = document.getElementById('wallpaperPreview');
+    if (preview) {
+      preview.classList.toggle('empty', !wp.has);
+      preview.textContent = wp.has ? '' : 'Sem papel de parede';
+      preview.style.backgroundImage = wp.has ? `linear-gradient(${wp.overlay}, ${wp.overlay}), ${wp.image}` : 'none';
+    }
+    const presetsHost = document.getElementById('wallpaperPresets');
+    if (presetsHost) {
+      presetsHost.innerHTML = Object.keys(WALLPAPER_PRESETS).map((key) => {
+        const preset = WALLPAPER_PRESETS[key];
+        return `<button type="button" class="wallpaper-preset${ui.wallpaper === key ? ' active' : ''}" data-wallpaper-preset="${C.escapeHtml(key)}" aria-label="${C.escapeHtml(preset.label)}"><span class="wallpaper-thumb" style="background-image:${preset.css}"></span><span>${C.escapeHtml(preset.label)}</span></button>`;
+      }).join('');
+    }
+    const removeBtn = document.getElementById('btnRemoveWallpaper');
+    if (removeBtn) removeBtn.disabled = !ui.wallpaper;
+    const orderList = document.getElementById('tabOrderList');
+    if (orderList) {
+      orderList.innerHTML = ui.tabOrder.map((id, idx) => {
+        const label = TAB_LABELS[id] || id;
+        return `<div class="tab-order-row">
+          <span class="tab-order-name">${C.escapeHtml(label)}</span>
+          <div class="tab-order-actions">
+            <button type="button" class="btn-sm" data-tab-up="${C.escapeHtml(id)}" aria-label="Mover ${C.escapeHtml(label)} para cima" title="Mover para cima" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="btn-sm" data-tab-down="${C.escapeHtml(id)}" aria-label="Mover ${C.escapeHtml(label)} para baixo" title="Mover para baixo" ${idx === ui.tabOrder.length - 1 ? 'disabled' : ''}>↓</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+    if (themeSel) syncChipSelect(themeSel);
+  }
+
+  function openSettings() {
+    ui.tab = 'backup';
+    render();
+    renderSettingsUI();
+    const card = document.getElementById('appSettingsCard');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function loadCloudConfig() {
@@ -576,7 +1032,7 @@
     const monthBtns = C.MONTHS.map((m) => {
       if (ymIndex(ui.year, m.idx) < PERIOD_FLOOR) return '';
       const active = m.idx === ui.month ? ' active' : '';
-      return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${m.tint}">${m.short}</button>`;
+      return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${monthTintForTheme(m.tint, themeForCurrentSetting())}">${m.short}</button>`;
     }).join('');
 
     document.getElementById('periodContainer').innerHTML = `
@@ -597,7 +1053,7 @@
       </div>
     `;
 
-    document.getElementById('summaryShell').style.setProperty('--month-tint', C.MONTHS[ui.month].tint);
+    applyMonthTint(themeForCurrentSetting());
   }
 
   function renderDonut(breakdown) {
@@ -631,10 +1087,10 @@
     box.innerHTML = `
       <div class="donut-wrap">
         <svg class="donut-svg" viewBox="0 0 156 156" role="img" aria-label="Gráfico de gastos por categoria">
-          <circle cx="78" cy="78" r="${r}" fill="none" stroke="#F1E6DE" stroke-width="22" />
+          <circle cx="78" cy="78" r="${r}" fill="none" class="chart-ring" stroke-width="22" />
           ${slices}
-          <text x="78" y="74" text-anchor="middle" font-size="11" fill="#766257" font-family="Inter, sans-serif">Total</text>
-          <text x="78" y="92" text-anchor="middle" font-size="13" font-weight="700" fill="#2D201A" font-family="Fraunces, serif">${C.escapeHtml(C.formatBRL(breakdown.totalCents))}</text>
+          <text x="78" y="74" text-anchor="middle" font-size="11" class="chart-muted">Total</text>
+          <text x="78" y="92" text-anchor="middle" font-size="13" font-weight="700" class="chart-text serif">${C.escapeHtml(C.formatBRL(breakdown.totalCents))}</text>
         </svg>
         <div class="legend-list">${legend}</div>
       </div>
@@ -712,7 +1168,7 @@
     document.getElementById('budgetPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
     const items = C.calcBudgetStatusList(state, ui.year, ui.month, ui.ownerFilter);
     document.getElementById('budgetList').innerHTML = items.map((item) => {
-      const barColor = item.status === 'over' ? '#A33333' : item.status === 'warn' ? '#C98A2B' : item.color;
+      const barColor = item.status === 'over' ? 'var(--red-fg)' : item.status === 'warn' ? 'var(--yellow-fg)' : item.color;
       const barWidth = item.limitCents > 0 ? Math.min(100, item.pct).toFixed(1) : '0';
       const limitTxt = item.limitCents > 0 ? C.formatBRL(item.limitCents) : 'Sem limite';
       const pctTxt = item.limitCents > 0 ? `${item.pct.toFixed(0)}%` : '—';
@@ -833,7 +1289,7 @@
             <strong class="serif">${C.escapeHtml(C.formatBRL(m.savedCents))}</strong> de ${C.escapeHtml(C.formatBRL(m.targetCents))} · ${m.pct.toFixed(0)}%
           </div>
           <div class="bar-track">
-            <div class="bar-fill" style="width:${m.pct.toFixed(1)}%;background:#B5542E"></div>
+            <div class="bar-fill" style="width:${m.pct.toFixed(1)}%;background:var(--accent)"></div>
           </div>
 
           ${renderGoalInsight(goal, m)}
@@ -912,7 +1368,7 @@
         <span><i style="background:var(--green-bg)"></i>Pago</span>
         <span><i style="background:var(--orange-bg)"></i>A pagar</span>
         <span><i style="background:var(--red-bg)"></i>Atrasado</span>
-        <span><i style="background:#FFF3E6;border:1px solid #E7C2A7"></i>Feriado</span>
+        <span><i style="background:var(--orange-bg);border:1px solid var(--line)"></i>Feriado</span>
         <span><i style="border:2px solid var(--accent);background:transparent"></i>Hoje</span>`;
     }
     const holidaysList = document.getElementById('holidaysList');
@@ -1090,7 +1546,7 @@
       .filter(([, val]) => val > 0)
       .map(([mId, val]) => {
         const info = B.getPaymentMethodInfo(mId);
-        return `<span class="pay-badge" style="background:${info.bg};color:${info.color}">${C.escapeHtml(info.label)}: ${C.escapeHtml(B.formatCurrencyBRL(val))}</span>`;
+        return `<span class="pay-badge" data-pay-method="${C.escapeHtml(mId)}" style="${payBadgeStyle(info)}">${C.escapeHtml(info.label)}: ${C.escapeHtml(B.formatCurrencyBRL(val))}</span>`;
       }).join(' ');
 
     const topMarkets = Array.from(marketMap.values()).sort((a, b) => b.total - a.total).slice(0, 4);
@@ -1118,7 +1574,7 @@
       const splits = B.getPurchasePayments(p);
       const badges = splits.map((s) => {
         const info = B.getPaymentMethodInfo(s.method);
-        return `<span class="pay-badge" style="background:${info.bg};color:${info.color}">${C.escapeHtml(info.label)}${splits.length > 1 ? ' ' + C.escapeHtml(B.formatCurrencyBRL(s.amount)) : ''}</span>`;
+        return `<span class="pay-badge" data-pay-method="${C.escapeHtml(s.method)}" style="${payBadgeStyle(info)}">${C.escapeHtml(info.label)}${splits.length > 1 ? ' ' + C.escapeHtml(B.formatCurrencyBRL(s.amount)) : ''}</span>`;
       }).join(' ');
       const items = Array.isArray(p.items) ? p.items : [];
       const expanded = ui.expandedPurchaseIds.has(p.id);
@@ -1775,12 +2231,12 @@
       const x = padL + idx * groupW + (groupW - (barW * 2 + gap)) / 2;
       const hIn = m.entrou > 0 ? Math.max(3, Math.round((m.entrou / maxVal) * chartH)) : 0;
       const hOut = m.saiu > 0 ? Math.max(3, Math.round((m.saiu / maxVal) * chartH)) : 0;
-      return `<g><rect x="${x}" y="${baseY - hIn}" width="${barW}" height="${hIn}" rx="3" fill="#1B7F3B" /><rect x="${x + barW + gap}" y="${baseY - hOut}" width="${barW}" height="${hOut}" rx="3" fill="#C62828" /><text x="${x + barW + gap / 2}" y="${baseY + 18}" text-anchor="middle" font-size="10" fill="#766257">${C.escapeHtml(m.label)}</text></g>`;
+      return `<g><rect x="${x}" y="${baseY - hIn}" width="${barW}" height="${hIn}" rx="3" class="chart-income" /><rect x="${x + barW + gap}" y="${baseY - hOut}" width="${barW}" height="${hOut}" rx="3" class="chart-expense" /><text x="${x + barW + gap / 2}" y="${baseY + 18}" text-anchor="middle" font-size="10" class="chart-label">${C.escapeHtml(m.label)}</text></g>`;
     }).join('');
     chartHost.innerHTML = `
-      <div class="report-chart-legend"><span><i style="background:#1B7F3B"></i>Entrou</span><span><i style="background:#C62828"></i>Saiu</span></div>
+      <div class="report-chart-legend"><span><i style="background:var(--green-fg)"></i>Entrou</span><span><i style="background:var(--red-fg)"></i>Saiu</span></div>
       <div class="svg-bars-wrap"><svg width="${width}" height="164" viewBox="0 0 ${width} 164" role="img" aria-label="Fluxo de caixa por mês">
-        <line x1="${padL}" y1="${baseY}" x2="${width - padR}" y2="${baseY}" stroke="#E8DAD0" stroke-width="1" />
+        <line x1="${padL}" y1="${baseY}" x2="${width - padR}" y2="${baseY}" class="chart-axis" stroke-width="1" />
         ${bars}
       </svg></div>
     `;
@@ -2045,7 +2501,7 @@
             const lbl = mk.slice(5) + '/' + mk.slice(2, 4);
             const active = selectedMonthKey === mk;
             const opacity = selectedMonthKey && !active ? 0.3 : 1;
-            return `<g class="report-month-click" data-gastos-month-filter="${mk}" opacity="${opacity}"><rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="${active ? '#944120' : '#B5542E'}" stroke="${active ? '#2D201A' : 'none'}" stroke-width="2" /><text x="${x + barW / 2}" y="95" text-anchor="middle" font-size="9.5" fill="${active ? '#2D201A' : '#766257'}" font-weight="${active ? '700' : '400'}">${C.escapeHtml(lbl)}</text></g>`;
+            return `<g class="report-month-click" data-gastos-month-filter="${mk}" opacity="${opacity}"><rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" class="chart-bar${active ? ' chart-bar-active' : ''}" /><text x="${x + barW / 2}" y="95" text-anchor="middle" font-size="9.5" class="chart-label${active ? ' chart-label-active' : ''}">${C.escapeHtml(lbl)}</text></g>`;
           }).join('')}
         </svg>
       </div>
@@ -2054,10 +2510,10 @@
     document.getElementById('gastosChartsBox').innerHTML = baseFiltered.length ? `
       <div class="donut-wrap">
         <svg class="donut-svg" viewBox="0 0 144 144" role="img" aria-label="Gastos por categoria. Clique em uma fatia para filtrar">
-          <circle cx="72" cy="72" r="${r}" fill="none" stroke="#F1E6DE" stroke-width="22" />
+          <circle cx="72" cy="72" r="${r}" fill="none" class="chart-ring" stroke-width="22" />
           ${slices}
-          <text x="72" y="69" text-anchor="middle" font-size="10.5" fill="#766257">Total</text>
-          <text x="72" y="85" text-anchor="middle" font-size="12" font-weight="700" fill="#2D201A">${C.escapeHtml(formatBRLNumber(grandTotal))}</text>
+          <text x="72" y="69" text-anchor="middle" font-size="10.5" class="chart-muted">Total</text>
+          <text x="72" y="85" text-anchor="middle" font-size="12" font-weight="700" class="chart-text">${C.escapeHtml(formatBRLNumber(grandTotal))}</text>
         </svg>
         <div class="legend-list">${legendHtml}</div>
       </div>
@@ -2514,7 +2970,7 @@
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.tab);
     });
-    document.getElementById('btnNavMore').classList.toggle('active', ['orcamento', 'metas', 'beneficios', 'backup'].includes(ui.tab));
+    document.getElementById('btnNavMore').classList.toggle('active', getMoreTabIds().includes(ui.tab));
     document.getElementById('moreModal').classList.add('hidden');
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${ui.tab}`);
@@ -3647,8 +4103,6 @@
     render();
   }
 
-  const TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'relatorios', 'orcamento', 'metas', 'beneficios', 'backup'];
-
   function handleFabClick() {
     if (ui.tab === 'metas') {
       openGoalModal(null);
@@ -3672,13 +4126,13 @@
   }
 
   function switchTab(nextTab) {
-    if (!TAB_ORDER.includes(nextTab) || nextTab === ui.tab) {
+    if (!ui.tabOrder.includes(nextTab) || nextTab === ui.tab) {
       ui.tab = nextTab;
       render();
       return;
     }
-    const prevIdx = TAB_ORDER.indexOf(ui.tab);
-    const nextIdx = TAB_ORDER.indexOf(nextTab);
+    const prevIdx = ui.tabOrder.indexOf(ui.tab);
+    const nextIdx = ui.tabOrder.indexOf(nextTab);
     const cls = nextIdx > prevIdx ? 'slide-from-right' : 'slide-from-left';
     ui.tab = nextTab;
     render();
@@ -3794,11 +4248,11 @@
         const dx = e.changedTouches[0].clientX - touchStartX;
         const dy = e.changedTouches[0].clientY - touchStartY;
         if (Math.abs(dx) < 58 || Math.abs(dy) > 70 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-        const curIdx = TAB_ORDER.indexOf(ui.tab);
+        const curIdx = ui.tabOrder.indexOf(ui.tab);
         if (curIdx === -1) return;
         const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
-        if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) {
-          switchTab(TAB_ORDER[nextIdx]);
+        if (nextIdx >= 0 && nextIdx < ui.tabOrder.length) {
+          switchTab(ui.tabOrder[nextIdx]);
         }
       }, { passive: true });
     }
@@ -5537,6 +5991,99 @@
         }
       });
     }
+
+    // Configurações do app
+    document.getElementById('btnOpenSettings').addEventListener('click', openSettings);
+    document.getElementById('settingTheme').addEventListener('change', (e) => {
+      const value = e.target.value;
+      if (!['light', 'dark', 'auto'].includes(value)) return;
+      ui.theme = value;
+      saveUiPrefs();
+      applyAppearance();
+      renderSettingsUI();
+    });
+    document.getElementById('settingAccent').addEventListener('input', (e) => {
+      const color = normalizeHexColor(e.target.value);
+      if (!color) return;
+      ui.accent = color;
+      saveUiPrefs();
+      applyAppearance();
+      document.querySelectorAll('.accent-swatch').forEach((btn) => {
+        btn.classList.toggle('active', String(btn.dataset.accent || '').toLowerCase() === color);
+      });
+    });
+    document.getElementById('accentSwatches').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-accent]');
+      if (!btn) return;
+      const color = normalizeHexColor(btn.dataset.accent);
+      if (!color) return;
+      ui.accent = color;
+      saveUiPrefs();
+      applyAppearance();
+      document.getElementById('settingAccent').value = color;
+      document.querySelectorAll('.accent-swatch').forEach((swatch) => swatch.classList.toggle('active', swatch === btn));
+    });
+    document.getElementById('btnResetAccent').addEventListener('click', () => {
+      ui.accent = DEFAULT_ACCENT;
+      saveUiPrefs();
+      applyAppearance();
+      renderSettingsUI();
+    });
+    document.getElementById('settingFontBody').addEventListener('change', (e) => {
+      if (!hasOwn(BODY_FONTS, e.target.value)) return;
+      ui.fontBody = e.target.value;
+      saveUiPrefs();
+      applyAppearance();
+    });
+    document.getElementById('settingFontHeading').addEventListener('change', (e) => {
+      if (!hasOwn(HEADING_FONTS, e.target.value)) return;
+      ui.fontHeading = e.target.value;
+      saveUiPrefs();
+      applyAppearance();
+    });
+    document.getElementById('wallpaperPresets').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-wallpaper-preset]');
+      if (!btn) return;
+      const key = btn.dataset.wallpaperPreset;
+      if (!hasOwn(WALLPAPER_PRESETS, key)) return;
+      if (saveWallpaperPreference(key)) setSettingsStatus('Papel de parede atualizado.', false, 2000);
+    });
+    document.getElementById('wallpaperInput').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (file) processWallpaperFile(file);
+    });
+    document.getElementById('btnRemoveWallpaper').addEventListener('click', () => {
+      if (saveWallpaperPreference('')) setSettingsStatus('Papel de parede removido.', false, 2000);
+    });
+    document.getElementById('settingStartTab').addEventListener('change', (e) => {
+      const value = e.target.value;
+      if (!ui.tabOrder.includes(value)) return;
+      ui.startTab = value;
+      saveUiPrefs();
+    });
+    document.getElementById('tabOrderList').addEventListener('click', (e) => {
+      const up = e.target.closest('[data-tab-up]');
+      const down = e.target.closest('[data-tab-down]');
+      if (!up && !down) return;
+      const id = up ? up.dataset.tabUp : down.dataset.tabDown;
+      const delta = up ? -1 : 1;
+      const idx = ui.tabOrder.indexOf(id);
+      const nextIdx = idx + delta;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= ui.tabOrder.length) return;
+      [ui.tabOrder[idx], ui.tabOrder[nextIdx]] = [ui.tabOrder[nextIdx], ui.tabOrder[idx]];
+      saveUiPrefs();
+      applyTabNavigation();
+      render();
+      renderSettingsUI();
+    });
+    document.getElementById('btnResetTabOrder').addEventListener('click', () => {
+      ui.tabOrder = DEFAULT_TAB_ORDER.slice();
+      saveUiPrefs();
+      applyTabNavigation();
+      render();
+      renderSettingsUI();
+    });
   }
 
   function registerSW() {
@@ -5568,6 +6115,9 @@
   }
 
   bindEvents();
+  applyAppearance();
+  applyTabNavigation();
+  renderSettingsUI();
   enhanceAllSelects();
   initModalBackGuard();
   applyPrivacyFlags();
@@ -5575,6 +6125,15 @@
   registerSW();
   updatePrivacyButtons();
   autoSyncOnOpen();
+  if (THEME_MEDIA) {
+    const onThemeChange = () => {
+      if (ui.theme !== 'auto') return;
+      applyAppearance();
+      if (ui.tab === 'backup') renderSettingsUI();
+    };
+    if (THEME_MEDIA.addEventListener) THEME_MEDIA.addEventListener('change', onThemeChange);
+    else if (THEME_MEDIA.addListener) THEME_MEDIA.addListener(onThemeChange);
+  }
   window.addEventListener('online', () => {
     if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(500);
   });
