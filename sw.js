@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v14';
+const CACHE_NAME = 'financas-pwa-v15';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -11,7 +11,8 @@ const STATIC_ASSETS = [
   './manifest.json',
   './icons/favicon.svg',
   './icons/icon-192.png',
-  './icons/icon-512.png'
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {

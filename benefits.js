@@ -1,6 +1,12 @@
 'use strict';
 
 (function (root) {
+  let hideValues = false;
+
+  function setHideValues(hidden) {
+    hideValues = Boolean(hidden);
+  }
+
   const DEFAULT_BENEFITS_CONFIG = {
     vaFixedAmount: 2050.00,
     vrDailyAmount: 65.00,
@@ -126,6 +132,7 @@
   }
 
   function formatCurrencyBRL(val) {
+    if (hideValues) return 'R$ ••••';
     const safe = Number.isFinite(Number(val)) ? Number(val) : 0;
     const sign = safe < 0 ? '-' : '';
     return sign + 'R$ ' + Math.abs(safe).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -199,6 +206,87 @@
     add(8, 15);
     add(11, 4);
     return holidays;
+  }
+
+  // Feriados por cidade: nacionais, estaduais de SP e municipais de Ribeirão Preto e São Carlos.
+  function getNationalHolidaysDetailed(year) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const mk = (m, d) => `${year}-${pad(m)}-${pad(d)}`;
+    const list = [
+      { date: mk(1, 1), name: 'Confraternização Universal', scope: 'Nacional' },
+      { date: mk(4, 21), name: 'Tiradentes', scope: 'Nacional' },
+      { date: mk(5, 1), name: 'Dia do Trabalho', scope: 'Nacional' },
+      { date: mk(9, 7), name: 'Independência do Brasil', scope: 'Nacional' },
+      { date: mk(10, 12), name: 'Nossa Senhora Aparecida', scope: 'Nacional' },
+      { date: mk(11, 2), name: 'Finados', scope: 'Nacional' },
+      { date: mk(11, 15), name: 'Proclamação da República', scope: 'Nacional' },
+      { date: mk(11, 20), name: 'Consciência Negra', scope: 'Nacional' },
+      { date: mk(12, 25), name: 'Natal', scope: 'Nacional' },
+      { date: localDateStr(new Date(getEasterDate(year).getTime() - 2 * 86400000)), name: 'Paixão de Cristo', scope: 'Nacional' }
+    ];
+    return list.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function getStateHolidaysDetailed(year) {
+    return [{ date: `${year}-07-09`, name: 'Revolução Constitucionalista', scope: 'São Paulo' }];
+  }
+
+  function getHolidaysRibeiraoPretoDetailed(year) {
+    const easter = getEasterDate(year);
+    const corpus = new Date(easter.getTime() + 60 * 86400000);
+    return [
+      { date: `${year}-01-20`, name: 'São Sebastião', scope: 'Ribeirão Preto' },
+      { date: localDateStr(corpus), name: 'Corpus Christi', scope: 'Ribeirão Preto' },
+      { date: `${year}-06-19`, name: 'Aniversário de Ribeirão Preto', scope: 'Ribeirão Preto' }
+    ].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function getHolidaysSaoCarlosDetailed(year) {
+    const easter = getEasterDate(year);
+    const corpus = new Date(easter.getTime() + 60 * 86400000);
+    return [
+      { date: localDateStr(corpus), name: 'Corpus Christi', scope: 'São Carlos' },
+      { date: `${year}-08-15`, name: 'Nossa Senhora da Babilônia', scope: 'São Carlos' },
+      { date: `${year}-11-04`, name: 'Aniversário de São Carlos', scope: 'São Carlos' }
+    ].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  function getHolidaysDetailed(year) {
+    const merged = new Map();
+    for (const h of [
+      ...getNationalHolidaysDetailed(year),
+      ...getStateHolidaysDetailed(year),
+      ...getHolidaysRibeiraoPretoDetailed(year),
+      ...getHolidaysSaoCarlosDetailed(year)
+    ]) {
+      const key = `${h.date}|${h.name}`;
+      const existing = merged.get(key);
+      if (!existing) {
+        merged.set(key, { ...h });
+      } else {
+        const scopes = existing.scope.split(', ').map((s) => s.trim());
+        const parts = h.scope.split(', ').map((s) => s.trim());
+        for (const part of parts) {
+          if (!scopes.includes(part)) scopes.push(part);
+        }
+        existing.scope = scopes.join(', ');
+      }
+    }
+    return Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date) || a.scope.localeCompare(b.scope));
+  }
+
+  function getHolidaysForMonth(year, monthIdx) {
+    const prefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}-`;
+    return getHolidaysDetailed(year).filter((h) => h.date.startsWith(prefix));
+  }
+
+  function getHolidaysByDate(year) {
+    const map = {};
+    for (const h of getHolidaysDetailed(year)) {
+      if (!map[h.date]) map[h.date] = [];
+      map[h.date].push(h);
+    }
+    return map;
   }
 
   function isBusinessDay(date, holidaysSet) {
@@ -766,6 +854,7 @@
 
   const api = {
     DEFAULT_BENEFITS_CONFIG,
+    setHideValues,
     PAYMENT_METHODS,
     KNOWN_MARKETS,
     RECOVERABLE_PURCHASES,
@@ -775,6 +864,13 @@
     getPaymentMethodInfo,
     getFourthBankingDay,
     getWorkingDaysInMonth,
+    getNationalHolidaysDetailed,
+    getStateHolidaysDetailed,
+    getHolidaysRibeiraoPretoDetailed,
+    getHolidaysSaoCarlosDetailed,
+    getHolidaysDetailed,
+    getHolidaysForMonth,
+    getHolidaysByDate,
     getBenefitsConfig,
     getBenefitCreditDate,
     getBenefitCycleKey,

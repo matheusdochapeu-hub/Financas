@@ -1,8 +1,8 @@
 {
   "id": "/Financas/",
-  "name": "Finanças — Scarlet & Matheus",
-  "short_name": "Finanças",
-  "description": "Controle financeiro pessoal e do casal (Scarlet e Matheus).",
+  "name": "S & M Finanças",
+  "short_name": "S & M",
+  "description": "Controle financeiro pessoal e do casal Scarlet e Matheus.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

@@ -1,18 +1,18 @@
-# Finanças — Scarlet & Matheus
+# S & M Finanças
 
-PWA minimalista para controle financeiro pessoal e do casal (Scarlet e Matheus), construído em HTML, CSS, JavaScript puro e gráficos em SVG.
+PWA minimalista para controle financeiro pessoal e do casal Scarlet e Matheus, construído em HTML, CSS, JavaScript puro e gráficos em SVG. A identidade visual usa apenas o monograma **S & M**.
 
 ## Funcionalidades
-- **Início:** saudação dinâmica, seletor de pessoa (`Todos`, `Matheus`, `Scarlet`), seletor de ano e 12 meses visíveis sem rolagem, destaque de **Livre para gastar** e valor diário restante, 4 cartões de resumo, gráfico de rosca SVG por categoria, próximas contas e últimos lançamentos.
-- **Extrato:** lista cronológica do mês com filtro de receitas/despesas, forma de pagamento (`Débito`, `PIX`, `Dinheiro`, `Cartão Crédito`, `Outro`), tag de categorização inteligente, edição, exclusão com **Desfazer**.
-- **Orçamento:** limite mensal por categoria propagado para os meses seguintes com alertas de 85% e acima do limite.
+- **Início:** saudação dinâmica, seletor de pessoa (`Todos`, `Matheus`, `Scarlet`), seletor de período com anos e os 12 meses em sequência, destaque de **Livre para gastar** e valor diário restante, 4 cartões de resumo, consolidado por pessoa, gráfico de rosca SVG por categoria, próximas contas e últimos lançamentos. Modo **Ocultar valores** com botão fixo e persistente.
+- **Extrato:** lista cronológica do mês com filtro de receitas/despesas, forma de pagamento (`Débito`, `PIX`, `Dinheiro`, `Cartão Crédito`, `Outro`), tag de categorização inteligente, edição, exclusão com **Desfazer** e navegação anterior/próximo mês.
+- **Orçamento:** limite mensal por categoria propagado para os meses seguintes com alertas de 85% e acima do limite. Categorias padrão e personalizadas.
 - **Metas:** aportes/retiradas, plano diário/semanal/mensal, ritmo atual (90 dias / mín. 30 dias) e histórico editável.
-- **Contas:** calendário mensal, lista pronta + personalizada, marcação pago/atrasado/a pagar com prompt de valor para contas variáveis e integração automática com lançamentos.
-- **VA & VR:** ciclos do 4º dia útil (São Carlos/SP), rollover, histórico/encerramento de ciclo, leitor de QR Code NFC-e (`vendor/jsqr.min.js`), divisão em 2 formas e importação de notas/VA-VR do Maracaju.
-- **Cartões & Categorização (`faturas.js`):** faturas mensais (com os 90 lançamentos históricos herdados do antigo app `Faturas`), parcelas finalizando (`🏁`), anotações por item/série, importação CSV/OFX, simulador À vista × Parcelado (`Cartão 1x`, `PIX/Dinheiro`, `Entrada + boletos`, VPL líquido, milhas), histórico com Compra Combinada e categorização universal (Cartão, Débito, PIX, Dinheiro e VA/VR) com gráficos SVG e regras customizáveis.
-- **Atendimentos Fisio — Scarlet (`fisio.js`):** leitura somente-leitura do app da Scarlet (`action: get_data`, sem alterar o app dela) usando o motor M−1 → M+1 do antigo Matrix (ganhos de Dezembro exibidos como previsão em Janeiro, Janeiro em Fevereiro etc.), mantendo o lançamento real manual via botão `+ Lançar real`.
-- **Lançamentos:** botão `+` sempre visível com suporte a valores brasileiros (`1.234,56`).
-- **Backup:** salvamento automático no `localStorage`, exportação/importação em texto JSON validado com confirmação na página, importação do Maracaju e do Faturas (texto ou planilha) e sincronização opcional segura com Google Apps Script (`apps_script.gs`).
+- **Contas:** calendário mensal com navegação, feriados nacionais, estaduais de São Paulo, de Ribeirão Preto e de São Carlos, lista pronta + personalizada, marcação pago/atrasado/a pagar com valor variável e integração automática com lançamentos. Categorias extras podem ser criadas, renomeadas e recoloridas.
+- **VA & VR:** ciclos do 4º dia útil (São Carlos/SP), rollover, histórico/encerramento de ciclo, leitor de QR Code NFC-e (`vendor/jsqr.min.js`), divisão em 2 formas, colar da SEFAZ e importação de notas/VA-VR do Maracaju.
+- **Cartões & Categorização (`faturas.js`):** faturas mensais (com os 90 lançamentos históricos herdados do antigo app `Faturas`), parcelas finalizando (`🏁`), anotações por item/série, importação CSV/OFX, simulador À vista × Parcelado, histórico com Compra Combinada e categorização universal com gráficos SVG, regras e categorias personalizadas editáveis. Todos os seletores usam botões.
+- **Atendimentos Fisio — Scarlet (`fisio.js`):** leitura somente-leitura do app da Scarlet (`action: get_data`, sem alterar o app dela) usando o motor M−1 → M+1 do antigo Matrix, mantendo o lançamento real manual via botão `+ Lançar real`.
+- **Lançamentos:** botão `+` sempre visível com suporte a valores brasileiros (`1.234,56`), categorias personalizadas de receita e gasto.
+- **Backup:** salvamento automático no `localStorage`; a aba Backup tem um único **Sincronizar com a planilha** com verificação prévia por hash/atualização para nunca sobrescrever dados mais recentes de outro aparelho, além de sincronização automática e silenciosa das fontes Maracaju, Faturas e Fisio da Scarlet. Republish `apps_script.gs` para habilitar o modo rápido por manifesto/atualização condicional.
 
 ## Testes
 ```bash

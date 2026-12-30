@@ -7,6 +7,7 @@
   const S = window.FinancasFisio;
   const DATA_KEY = 'financas_ms_data_v1';
   const CLOUD_KEY = 'financas_ms_cloud_v1';
+  const UI_KEY = 'financas_ms_ui_v1';
 
   const now = new Date();
   const ui = {
@@ -27,9 +28,9 @@
     pendingPurchaseItems: [],
     qrStream: null,
     qrInterval: null,
+    qrScanBusy: false,
+    lastQrUrl: '',
     storageBlocked: false,
-    pendingRestoreState: null,
-    pendingCloudState: null,
     confirmDeleteGoalId: null,
     confirmDeleteBillId: null,
     lastUndo: null,
@@ -47,10 +48,28 @@
     gastosCat: 'all',
     gastosSearch: '',
     pendingCsvItems: [],
-    txCategoryManual: false
+    txCategoryManual: false,
+    hideValues: false,
+    cloudSyncing: false,
+    cloudConflict: false,
+    cloudConflictRemote: null,
+    cloudConflictMeta: null,
+    cloudLastMessage: '',
+    cloudLastError: '',
+    restoringRemote: false,
+    categoryModalContext: null,
+    categoryManagerType: 'expense',
+    pendingCloudChoice: null
   };
 
   let state = loadState();
+  {
+    const prefs = loadUiPrefs();
+    if (prefs && typeof prefs.hideValues === 'boolean') ui.hideValues = prefs.hideValues;
+    if (prefs && typeof prefs.faturaSubTab === 'string' && ['faturas', 'calc', 'gastos'].includes(prefs.faturaSubTab)) ui.faturaSubTab = prefs.faturaSubTab;
+  }
+  C.setHideValues(ui.hideValues);
+  if (B) B.setHideValues(ui.hideValues);
 
   function loadState() {
     try {
@@ -64,7 +83,9 @@
     }
   }
 
-  function saveState() {
+  function saveState(opts) {
+    const markDirty = !opts || opts.markDirty !== false;
+    if (markDirty) state.updatedAt = Date.now();
     try {
       localStorage.setItem(DATA_KEY, JSON.stringify(state));
       ui.storageBlocked = false;
@@ -72,14 +93,45 @@
       ui.storageBlocked = true;
     }
     document.getElementById('storageAlert').classList.toggle('hidden', !ui.storageBlocked);
+    if (markDirty && !ui.restoringRemote) scheduleCloudSync();
+  }
+
+  function loadUiPrefs() {
+    try {
+      const raw = localStorage.getItem(UI_KEY);
+      return raw ? C.stripProto(JSON.parse(raw)) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveUiPrefs() {
+    try {
+      localStorage.setItem(UI_KEY, JSON.stringify({
+        hideValues: ui.hideValues,
+        faturaSubTab: ui.faturaSubTab
+      }));
+    } catch {
+      // Preferência visual; não bloqueia o app.
+    }
   }
 
   function loadCloudConfig() {
+    const empty = {
+      url: '',
+      token: '',
+      lastLocalHash: '',
+      lastRemoteHash: '',
+      lastSyncAt: 0,
+      lastRemoteUpdatedAt: '',
+      lastSourceSyncAt: 0,
+      cloudHasManifest: false
+    };
     try {
       const raw = localStorage.getItem(CLOUD_KEY);
-      return raw ? C.stripProto(JSON.parse(raw)) : { url: '', token: '' };
+      return raw ? { ...empty, ...C.stripProto(JSON.parse(raw)) } : empty;
     } catch {
-      return { url: '', token: '' };
+      return empty;
     }
   }
 
@@ -94,6 +146,365 @@
 
   function saveCloudConfig(url, token) {
     saveCloudPatch({ url, token });
+  }
+
+  // ---------------- Sincronização segura com a planilha ----------------
+  const CLOUD_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/;
+  const canSubtleHash = typeof crypto !== 'undefined' && Boolean(crypto.subtle) && typeof TextEncoder !== 'undefined';
+  let cloudSyncTimer = null;
+  let cloudSyncRunning = false;
+  let cloudSyncQueued = false;
+
+  function stableStringify(value) {
+    if (value === null || value === undefined) return 'null';
+    if (typeof value !== 'object') {
+      if (typeof value === 'function') return 'null';
+      return JSON.stringify(value);
+    }
+    if (Array.isArray(value)) {
+      return '[' + value.map((item) => (item === undefined || typeof item === 'function' ? 'null' : stableStringify(item))).join(',') + ']';
+    }
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined && typeof value[k] !== 'function').sort();
+    return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(value[k])).join(',') + '}';
+  }
+
+  function fallbackHash(text) {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 'local:' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+  }
+
+  async function sha256Hex(text) {
+    if (!canSubtleHash) return fallbackHash(text);
+    const data = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function stateHash(value) {
+    return sha256Hex(stableStringify(value));
+  }
+
+  function hasMeaningfulData(s) {
+    if (!s || typeof s !== 'object') return false;
+    if ((s.transactions || []).length) return true;
+    if ((s.purchases || []).length) return true;
+    if ((s.bills || []).length) return true;
+    if ((s.goals || []).length) return true;
+    if (Object.keys(s.billPayments || {}).length) return true;
+    if ((s.customCategories || []).length) return true;
+    const f = s.faturas;
+    if (f && ((f.extraItems || []).length || (f.simItems || []).length || (f.purchHist || []).length || (f.userCategories || []).length || (f.userCatRules || []).length)) return true;
+    const sf = s.scarletFisio;
+    if (sf && Object.keys(sf.ganhosPorMes || {}).length) return true;
+    const ben = s.benefits;
+    if (ben && (ben.vaFixedAmount !== undefined || ben.vrDailyAmount !== undefined || Object.keys(ben.monthlyDays || {}).length || Object.keys(ben.monthlyEndingBalances || {}).length)) return true;
+    return false;
+  }
+
+  function cloudConfigValid(cfg) {
+    return Boolean(cfg && CLOUD_URL_RE.test(cfg.url || '') && cfg.token && cfg.token.length >= 16);
+  }
+
+  function refreshCloudUi() {
+    const cfg = loadCloudConfig();
+    const info = document.getElementById('cloudSyncInfo');
+    if (info) {
+      info.textContent = cfg.lastSyncAt
+        ? `Última sincronização: ${new Date(cfg.lastSyncAt).toLocaleString('pt-BR')}`
+        : 'Ainda não sincronizado neste aparelho.';
+    }
+    const banner = document.getElementById('syncBanner');
+    if (banner) {
+      const text = ui.cloudConflict
+        ? 'A planilha tem alterações mais recentes. Abra Backup e escolha qual versão manter.'
+        : (ui.cloudLastError || '');
+      banner.classList.toggle('hidden', !text);
+      const label = document.getElementById('syncBannerText');
+      if (label) label.textContent = text;
+    }
+    const btn = document.getElementById('btnCloudSync');
+    if (btn) {
+      btn.disabled = ui.cloudSyncing;
+      btn.textContent = ui.cloudSyncing ? 'Sincronizando…' : 'Sincronizar com a planilha';
+    }
+    const box = document.getElementById('cloudConfirmBox');
+    if (box) box.classList.toggle('hidden', !ui.cloudConflict);
+  }
+
+  function setCloudConflict(message, meta) {
+    ui.cloudConflict = true;
+    ui.cloudConflictMeta = meta || null;
+    ui.cloudConflictRemote = meta && meta.state ? meta.state : null;
+    const box = document.getElementById('cloudConfirmBox');
+    const text = document.getElementById('cloudConfirmText');
+    if (text) text.textContent = message;
+    if (box) box.classList.remove('hidden');
+    refreshCloudUi();
+  }
+
+  function clearCloudConflict() {
+    ui.cloudConflict = false;
+    ui.cloudConflictMeta = null;
+    ui.cloudConflictRemote = null;
+    const box = document.getElementById('cloudConfirmBox');
+    if (box) box.classList.add('hidden');
+    refreshCloudUi();
+  }
+
+  async function fetchCloudManifest(cfg) {
+    if (!canSubtleHash) return null;
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'manifest', token: cfg.token })
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (data && data.ok) return data;
+    if (data && /desconhecida/i.test(String(data.error || ''))) return null;
+    throw new Error((data && data.error) || 'Não foi possível consultar a planilha.');
+  }
+
+  async function fetchCloudBackup(cfg) {
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'restore', token: cfg.token })
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || 'Não foi possível ler o backup da planilha.');
+    const payload = data.payload || { version: 1, transactions: [] };
+    const check = C.validateBackupPayload(JSON.stringify(payload));
+    if (!check.ok) throw new Error(check.error);
+    let hash = data.hash || '';
+    if (!hash) hash = await stateHash(payload);
+    return {
+      state: check.state,
+      hash,
+      updatedAt: data.updatedAt || '',
+      hasData: hasMeaningfulData(check.state),
+      payload
+    };
+  }
+
+  async function pushCloudBackup(cfg, expectedHash, force) {
+    const body = { action: 'backup', token: cfg.token, payload: state };
+    if (!force && expectedHash && canSubtleHash) body.expectedHash = expectedHash;
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body)
+    });
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (!res.ok || !data || !data.ok) {
+      if (data && data.conflict) {
+        const err = new Error('A planilha foi atualizada em outro aparelho.');
+        err.conflict = true;
+        err.remoteHash = data.hash || '';
+        err.updatedAt = data.updatedAt || '';
+        throw err;
+      }
+      throw new Error((data && data.error) || 'Falha ao salvar na planilha.');
+    }
+    const localHash = await stateHash(state);
+    const remoteHash = data.hash || localHash;
+    saveCloudPatch({
+      lastRemoteHash: remoteHash,
+      lastLocalHash: localHash,
+      lastSyncAt: Date.now(),
+      lastRemoteUpdatedAt: data.updatedAt || ''
+    });
+    return data;
+  }
+
+  async function applyRemoteBackup(remote, remoteHash, updatedAt) {
+    ui.restoringRemote = true;
+    try {
+      const localFisio = state.scarletFisio;
+      state = remote;
+      if (!state.scarletFisio && localFisio) state.scarletFisio = localFisio;
+      saveState({ markDirty: false });
+      const localHash = await stateHash(state);
+      saveCloudPatch({
+        lastRemoteHash: remoteHash || localHash,
+        lastLocalHash: localHash,
+        lastSyncAt: Date.now(),
+        lastRemoteUpdatedAt: updatedAt || ''
+      });
+      clearCloudConflict();
+      render();
+    } finally {
+      ui.restoringRemote = false;
+    }
+  }
+
+  async function syncMainCloud(opts) {
+    const options = opts || {};
+    const auto = Boolean(options.auto);
+    const cfg = loadCloudConfig();
+    if (!cloudConfigValid(cfg)) {
+      if (!auto) setCloudStatus('Informe uma URL e um token válidos da planilha.', true);
+      return { ok: false, error: 'Configuração ausente.' };
+    }
+    if (cloudSyncRunning) {
+      cloudSyncQueued = true;
+      return { ok: false, queued: true };
+    }
+    cloudSyncRunning = true;
+    ui.cloudSyncing = true;
+    ui.cloudLastError = '';
+    refreshCloudUi();
+    if (!auto) setCloudStatus('Verificando a planilha…', false);
+    try {
+      const localHash = await stateHash(state);
+      // Caminho rápido: quando a planilha suporta atualização condicional, envia
+      // em uma única requisição. O Apps Script recusa se outro aparelho gravou antes.
+      const fastCfg = loadCloudConfig();
+      if (fastCfg.cloudHasManifest && fastCfg.lastRemoteHash && fastCfg.lastLocalHash &&
+          localHash !== fastCfg.lastLocalHash && hasMeaningfulData(state)) {
+        try {
+          await pushCloudBackup(fastCfg, fastCfg.lastRemoteHash, false);
+          clearCloudConflict();
+          ui.cloudLastMessage = 'Backup enviado.';
+          if (!auto) setCloudStatus('Backup enviado para a planilha.', false);
+          return { ok: true, action: 'push' };
+        } catch (err) {
+          if (err && err.conflict) {
+            const remote = await fetchCloudBackup(fastCfg);
+            setCloudConflict('A planilha mudou em outro aparelho. Escolha qual backup manter.', {
+              hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
+            });
+            if (!auto) setCloudStatus('Conflito: a planilha e este aparelho têm alterações recentes.', true);
+            return { ok: false, conflict: true };
+          }
+          throw err;
+        }
+      }
+      let manifest = null;
+      try { manifest = await fetchCloudManifest(cfg); } catch (err) { manifest = null; if (!auto) throw err; }
+      if (manifest) saveCloudPatch({ cloudHasManifest: true });
+      else if (canSubtleHash) saveCloudPatch({ cloudHasManifest: false });
+      let remoteHash = manifest && manifest.hash ? manifest.hash : '';
+      let remoteHasData = manifest ? Boolean(manifest.hasData) : null;
+      let remoteUpdatedAt = manifest ? (manifest.updatedAt || '') : '';
+      let fullRemote = null;
+      if (!manifest) {
+        fullRemote = await fetchCloudBackup(cfg);
+        remoteHash = fullRemote.hash;
+        remoteHasData = fullRemote.hasData;
+        remoteUpdatedAt = fullRemote.updatedAt;
+      }
+
+      const localChanged = cfg.lastLocalHash ? localHash !== cfg.lastLocalHash : hasMeaningfulData(state);
+      const remoteChanged = cfg.lastRemoteHash ? remoteHash !== cfg.lastRemoteHash : Boolean(remoteHasData);
+
+      if (!localChanged && !remoteChanged) {
+        saveCloudPatch({ lastSyncAt: Date.now(), lastRemoteUpdatedAt: remoteUpdatedAt || cfg.lastRemoteUpdatedAt || '' });
+        ui.cloudLastMessage = 'Tudo em dia.';
+        if (!auto) setCloudStatus('Tudo em dia. Nenhuma atualização recente na planilha.', false);
+        return { ok: true, action: 'noop' };
+      }
+
+      if (remoteChanged && !localChanged) {
+        if (!remoteHasData && hasMeaningfulData(state)) {
+          setCloudConflict('A planilha está vazia, mas este aparelho tem dados. Escolha qual backup manter.', {
+            hash: remoteHash, updatedAt: remoteUpdatedAt, state: fullRemote ? fullRemote.state : null
+          });
+          return { ok: false, conflict: true };
+        }
+        const remote = fullRemote || await fetchCloudBackup(cfg);
+        await applyRemoteBackup(remote.state, remote.hash, remote.updatedAt);
+        ui.cloudLastMessage = 'Dados atualizados a partir da planilha.';
+        if (!auto) setCloudStatus('Dados atualizados a partir da planilha.', false);
+        return { ok: true, action: 'pull' };
+      }
+
+      if (!remoteChanged && localChanged) {
+        if (!hasMeaningfulData(state) && remoteHasData) {
+          const remote = fullRemote || await fetchCloudBackup(cfg);
+          setCloudConflict('Este aparelho está sem dados, mas a planilha tem backup. Traga da planilha?', {
+            hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
+          });
+          return { ok: false, conflict: true };
+        }
+        const expected = canSubtleHash ? (cfg.lastRemoteHash || remoteHash) : '';
+        await pushCloudBackup(cfg, expected, false);
+        clearCloudConflict();
+        ui.cloudLastMessage = 'Backup enviado.';
+        if (!auto) setCloudStatus('Backup enviado para a planilha.', false);
+        return { ok: true, action: 'push' };
+      }
+
+      // Ambos mudaram desde a última sincronização.
+      if (!hasMeaningfulData(state) && remoteHasData) {
+        const remote = fullRemote || await fetchCloudBackup(cfg);
+        await applyRemoteBackup(remote.state, remote.hash, remote.updatedAt);
+        ui.cloudLastMessage = 'Dados atualizados a partir da planilha.';
+        if (!auto) setCloudStatus('Dados atualizados a partir da planilha.', false);
+        return { ok: true, action: 'pull' };
+      }
+      if (remoteHasData === false && hasMeaningfulData(state)) {
+        await pushCloudBackup(cfg, '', false);
+        clearCloudConflict();
+        ui.cloudLastMessage = 'Backup enviado.';
+        if (!auto) setCloudStatus('Backup enviado para a planilha.', false);
+        return { ok: true, action: 'push' };
+      }
+      const remote = fullRemote || await fetchCloudBackup(cfg);
+      setCloudConflict('Há alterações recentes na planilha e também neste aparelho. Escolha qual backup manter.', {
+        hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
+      });
+      if (!auto) setCloudStatus('Conflito: a planilha e este aparelho têm alterações recentes.', true);
+      return { ok: false, conflict: true };
+    } catch (err) {
+      if (err && err.conflict) {
+        try {
+          const remote = await fetchCloudBackup(cfg);
+          setCloudConflict('A planilha mudou em outro aparelho. Escolha qual backup manter.', {
+            hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
+          });
+        } catch (_) {
+          ui.cloudLastError = 'A planilha mudou em outro aparelho.';
+          refreshCloudUi();
+        }
+        return { ok: false, conflict: true };
+      }
+      const message = err && err.message ? err.message : 'Erro ao sincronizar com a planilha.';
+      const offlineFailure = auto && (navigator.onLine === false || /failed to fetch|networkerror|load failed/i.test(message));
+      ui.cloudLastError = offlineFailure ? '' : message;
+      if (!auto) setCloudStatus(message, true);
+      refreshCloudUi();
+      return { ok: false, error: message };
+    } finally {
+      cloudSyncRunning = false;
+      ui.cloudSyncing = false;
+      refreshCloudUi();
+      if (cloudSyncQueued) {
+        cloudSyncQueued = false;
+        scheduleCloudSync(800);
+      }
+    }
+  }
+
+  function scheduleCloudSync(delayMs) {
+    const cfg = loadCloudConfig();
+    if (!cloudConfigValid(cfg)) return;
+    if (ui.restoringRemote) return;
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(() => {
+      cloudSyncTimer = null;
+      syncMainCloud({ auto: true, reason: 'save' });
+    }, typeof delayMs === 'number' ? delayMs : 2000);
   }
 
   // Per\u00edodo vis\u00edvel: do primeiro m\u00eas com lan\u00e7amentos (extrato, contas, metas, notas, faturas, Fisio da Scarlet) at\u00e9 12 meses \u00e0 frente.
@@ -137,41 +548,39 @@
     return { min, max };
   }
 
-  function clampPeriod() {
-    const { min } = getPeriodBounds();
-    if (ymIndex(ui.year, ui.month) < min) {
-      ui.year = Math.floor(min / 12);
-      ui.month = min % 12;
-    }
-  }
-
   function getYearOptions() {
     const { min, max } = getPeriodBounds();
     const years = [];
-    for (let y = Math.floor(min / 12); y <= Math.floor(max / 12); y++) years.push(y);
+    for (let y = Math.floor(min / 12) - 1; y <= Math.floor(max / 12) + 1; y++) years.push(y);
     if (!years.includes(ui.year)) years.push(ui.year);
     return years.sort((a, b) => a - b);
   }
 
   function renderPeriodBar() {
     const years = getYearOptions();
-    const periodMin = getPeriodBounds().min;
-    const yearOpts = years
-      .map((y) => `<option value="${y}"${y === ui.year ? ' selected' : ''}>${y}</option>`)
+    const currentLabel = `${C.MONTHS[ui.month].name} de ${ui.year}`;
+    const yearChips = years
+      .map((y) => `<button type="button" class="year-chip${y === ui.year ? ' active' : ''}" data-year="${y}">${y}</button>`)
       .join('');
-
     const monthBtns = C.MONTHS.map((m) => {
-      if (ymIndex(ui.year, m.idx) < periodMin) return '';
       const active = m.idx === ui.month ? ' active' : '';
       return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${m.tint}">${m.short}</button>`;
     }).join('');
 
     document.getElementById('periodContainer').innerHTML = `
       <div class="period-bar">
-        <div class="year-row">
-          <span class="page-sub" style="margin:0;font-weight:600;">Período</span>
-          <select id="yearSelect" class="year-select" aria-label="Selecionar ano">${yearOpts}</select>
+        <div class="period-head">
+          <div>
+            <div class="period-caption">Período</div>
+            <div class="period-current serif">${C.escapeHtml(currentLabel)}</div>
+          </div>
+          <div class="month-nav" role="group" aria-label="Navegar meses">
+            <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior">‹</button>
+            <button type="button" class="btn-sm" data-period-today>Hoje</button>
+            <button type="button" class="btn-sm" data-period-step="1" aria-label="Próximo mês">›</button>
+          </div>
         </div>
+        <div class="period-years" role="group" aria-label="Selecionar ano">${yearChips}</div>
         <div class="months-grid" role="group" aria-label="Meses do ano">${monthBtns}</div>
       </div>
     `;
@@ -220,12 +629,33 @@
     `;
   }
 
+  function renderConsolidado() {
+    const card = document.getElementById('consolidadoCard');
+    if (!card) return;
+    const show = ui.ownerFilter === 'todos';
+    card.classList.toggle('hidden', !show);
+    if (!show) return;
+    const labels = { casal: 'Casal', matheus: 'Matheus', scarlet: 'Scarlet' };
+    const rows = ['casal', 'matheus', 'scarlet'].map((id) => {
+      const s = C.calcMonthSummary(state, ui.year, ui.month, id);
+      return `
+        <div class="consolidado-row">
+          <strong>${labels[id]}</strong>
+          <span>Entrou ${C.escapeHtml(C.formatBRL(s.entrouCents))}</span>
+          <span>Saiu ${C.escapeHtml(C.formatBRL(s.saiuCents))}</span>
+          <span class="${s.isNegative ? 'neg' : ''}">Livre ${C.escapeHtml(C.formatBRL(s.livreCents))}</span>
+        </div>`;
+    }).join('');
+    document.getElementById('consolidadoBox').innerHTML = rows +
+      '<div class="consolidado-note">O total de Todos inclui o Casal e as pessoas individuais. Os filtros Matheus e Scarlet mostram apenas o que está no nome de cada um.</div>';
+  }
+
   function renderTxRows(list, showActions) {
     if (!list.length) {
       return '<div class="empty-txt">Nenhum lançamento encontrado.</div>';
     }
     return '<div class="tx-list">' + list.map((tx) => {
-      const cat = C.getCategoryInfo(tx.type, tx.category);
+      const cat = C.getCategoryInfo(tx.type, tx.category, state);
       const ownerLabel = (C.OWNERS.find((o) => o.id === (tx.owner || 'casal')) || C.OWNERS[0]).label;
       const dateBr = C.formatDateBR(tx.date);
       const sign = tx.type === 'income' ? '+' : '−';
@@ -284,7 +714,7 @@
           </div>
           <div class="budget-vals">
             <span>Gasto: <strong>${C.escapeHtml(C.formatBRL(item.spentCents))}</strong></span>
-            <span>Limite: <strong>${C.escapeHtml(limitTxt)}</strong> (${pctTxt})</span>
+            <span>Limite: <strong>${C.escapeHtml(limitTxt)}</strong> · ${pctTxt}</span>
           </div>
           <div class="bar-track">
             <div class="bar-fill" style="width:${barWidth}%;background:${barColor}"></div>
@@ -300,7 +730,7 @@
     if (m.plan.status === 'done') {
       planLine = 'Meta concluída! Você já guardou o valor desejado.';
     } else if (m.plan.status === 'overdue') {
-      planLine = `O prazo (${targetBr}) já chegou e ainda faltam ${C.formatBRL(m.remainingCents)}.`;
+      planLine = `O prazo de ${targetBr} já chegou e ainda faltam ${C.formatBRL(m.remainingCents)}.`;
     } else {
       planLine = `Para chegar lá até ${targetBr}, guarde ${C.formatBRL(m.plan.perDayCents)} por dia, ${C.formatBRL(m.plan.perWeekCents)} por semana ou ${C.formatBRL(m.plan.perMonthCents)} por mês.`;
     }
@@ -309,7 +739,7 @@
     if (m.pace.status === 'done') {
       paceLine = 'Parabéns pelo objetivo alcançado.';
     } else if (m.pace.status === 'none') {
-      paceLine = 'Guarde um primeiro valor (botão Guardar) para calcular seu ritmo atual.';
+      paceLine = 'Guarde um primeiro valor pelo botão Guardar para calcular seu ritmo atual.';
     } else if (m.pace.status === 'stalled') {
       paceLine = 'Sem ritmo positivo nos últimos 90 dias para projetar a data de conclusão.';
     } else {
@@ -320,7 +750,7 @@
         : m.pace.diffDays < 0
           ? `${absDiff} ${absDiff === 1 ? 'dia' : 'dias'} antes do prazo`
           : `${absDiff} ${absDiff === 1 ? 'dia' : 'dias'} depois do prazo`;
-      paceLine = `No seu ritmo atual (${C.formatBRL(m.pace.monthlyCents)} por mês), você conclui em ${projBr}, ${relTxt}.`;
+      paceLine = `No seu ritmo atual de ${C.formatBRL(m.pace.monthlyCents)} por mês, você conclui em ${projBr}, ${relTxt}.`;
     }
 
     return `
@@ -386,7 +816,7 @@
           </div>
 
           <div class="goal-nums">
-            <strong class="serif">${C.escapeHtml(C.formatBRL(m.savedCents))}</strong> de ${C.escapeHtml(C.formatBRL(m.targetCents))} (${m.pct.toFixed(0)}%)
+            <strong class="serif">${C.escapeHtml(C.formatBRL(m.savedCents))}</strong> de ${C.escapeHtml(C.formatBRL(m.targetCents))} · ${m.pct.toFixed(0)}%
           </div>
           <div class="bar-track">
             <div class="bar-fill" style="width:${m.pct.toFixed(1)}%;background:#B5542E"></div>
@@ -434,20 +864,58 @@
       byDay.get(b.effectiveDay).push(b);
     }
 
+    const holidaysByDate = B ? B.getHolidaysByDate(ui.year) : {};
+    const monthHolidays = B ? B.getHolidaysForMonth(ui.year, ui.month) : [];
+
     const cells = [];
     for (let i = 0; i < firstDayWeekday; i++) {
       cells.push('<div class="cal-cell empty"></div>');
     }
     for (let day = 1; day <= daysInMonth; day++) {
       const iso = `${monthKey}-${String(day).padStart(2, '0')}`;
-      const isToday = iso === todayISO ? ' today' : '';
+      const isToday = iso === todayISO;
+      const weekday = new Date(ui.year, ui.month, day).getDay();
+      const dayHolidays = holidaysByDate[iso] || [];
+      const holiday = dayHolidays[0];
       const dayBills = byDay.get(day) || [];
       const pills = dayBills.map((b) =>
-        `<button type="button" class="cal-pill ${b.status}" data-toggle-bill="${C.escapeHtml(b.id)}" title="${C.escapeHtml(b.name)} · ${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))} (${C.escapeHtml(b.statusLabel)})">${C.escapeHtml(b.name)}</button>`
+        `<button type="button" class="cal-pill ${b.status}" data-toggle-bill="${C.escapeHtml(b.id)}" title="${C.escapeHtml(b.name)} · ${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))} · ${C.escapeHtml(b.statusLabel)}">${C.escapeHtml(b.name)}</button>`
       ).join('');
-      cells.push(`<div class="cal-cell${isToday}"><div class="cal-day">${day}</div>${pills}</div>`);
+      const classes = ['cal-cell'];
+      if (isToday) classes.push('today');
+      if (weekday === 0 || weekday === 6) classes.push('weekend');
+      if (holiday) classes.push('holiday');
+      cells.push(`<div class="${classes.join(' ')}">
+        <div class="cal-top"><span class="cal-day">${day}</span>${isToday ? '<span class="cal-today-badge">Hoje</span>' : ''}</div>
+        ${holiday ? `<div class="cal-holiday" title="${C.escapeHtml(dayHolidays.map((h) => `${h.name} · ${h.scope}`).join(' / '))}">${C.escapeHtml(holiday.name)}</div>` : ''}
+        ${pills}
+      </div>`);
     }
     document.getElementById('billsCalendar').innerHTML = cells.join('');
+    const legend = document.getElementById('calendarLegend');
+    if (legend) {
+      legend.innerHTML = `
+        <span><i style="background:var(--green-bg)"></i>Pago</span>
+        <span><i style="background:var(--orange-bg)"></i>A pagar</span>
+        <span><i style="background:var(--red-bg)"></i>Atrasado</span>
+        <span><i style="background:#FFF3E6;border:1px solid #E7C2A7"></i>Feriado</span>
+        <span><i style="border:2px solid var(--accent);background:transparent"></i>Hoje</span>`;
+    }
+    const holidaysList = document.getElementById('holidaysList');
+    const holidaysCard = document.getElementById('holidaysCard');
+    if (holidaysCard) holidaysCard.classList.toggle('hidden', false);
+    if (holidaysList) {
+      holidaysList.innerHTML = monthHolidays.length
+        ? monthHolidays.map((h) => {
+            const day = Number(h.date.slice(8, 10));
+            const dateLabel = `${String(day).padStart(2, '0')}/${String(ui.month + 1).padStart(2, '0')}`;
+            return `<div class="holiday-row">
+              <span class="holiday-date">${dateLabel}</span>
+              <span style="flex:1;min-width:0;"><strong>${C.escapeHtml(h.name)}</strong><br><span class="holiday-scope">${C.escapeHtml(h.scope)}</span></span>
+            </div>`;
+          }).join('')
+        : '<div class="empty-txt">Nenhum feriado neste mês.</div>';
+    }
 
     // Lista detalhada de contas fixas do mês
     const listBox = document.getElementById('billsList');
@@ -455,7 +923,7 @@
       listBox.innerHTML = '<div class="empty-txt">Nenhuma conta fixa cadastrada. Toque em "Nova conta" para adicionar.</div>';
     } else {
       listBox.innerHTML = '<div class="tx-list">' + bills.map((b) => {
-        const cat = C.getCategoryInfo('expense', b.category);
+        const cat = C.getCategoryInfo('expense', b.category, state);
         const ownerLabel = (C.OWNERS.find((o) => o.id === (b.owner || 'casal')) || C.OWNERS[0]).label;
         const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
         const toggleLabel = b.status === 'paid' ? 'Desmarcar' : 'Marcar paga';
@@ -549,7 +1017,7 @@
     `;
 
     // Tela VA & VR
-    document.getElementById('benefitsSubtitle').textContent = `${ben.cycleLabel} (${ben.cycleRange}) · Crédito 4º dia útil (${ben.creditDateFormatted})`;
+    document.getElementById('benefitsSubtitle').textContent = `${ben.cycleLabel} · ${ben.cycleRange} · Crédito no 4º dia útil · ${ben.creditDateFormatted}`;
     document.getElementById('benefitsCyclePills').innerHTML = history.slice(0, 4).map((c) => {
       const active = c.cycleKey === ben.cycleKey ? ' active' : '';
       return `<button type="button" class="pill-btn${active}" data-ben-cycle="${C.escapeHtml(c.cycleKey)}" style="border:1px solid var(--line);">${C.escapeHtml(c.cycleLabel)}</button>`;
@@ -605,11 +1073,11 @@
 
     const topMarkets = Array.from(marketMap.values()).sort((a, b) => b.total - a.total).slice(0, 4);
     const marketsHtml = topMarkets.map((m) =>
-      `<div class="legend-row"><span>${C.escapeHtml(m.name)} (${m.count}x)</span><strong>${C.escapeHtml(B.formatCurrencyBRL(m.total))}</strong></div>`
+      `<div class="legend-row"><span>${C.escapeHtml(m.name)} · ${m.count}x</span><strong>${C.escapeHtml(B.formatCurrencyBRL(m.total))}</strong></div>`
     ).join('');
 
     document.getElementById('marketAnalyticsBox').innerHTML = scoped.length ? `
-      <div style="margin-bottom:8px;font-size:13px;">Total no período: <strong>${C.escapeHtml(B.formatCurrencyBRL(scopeSum))}</strong> (${scoped.length} notas)</div>
+      <div style="margin-bottom:8px;font-size:13px;">Total no período: <strong>${C.escapeHtml(B.formatCurrencyBRL(scopeSum))}</strong> · ${scoped.length} notas</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">${payBadges}</div>
       <div class="legend-list">${marketsHtml}</div>
     ` : '<div class="empty-txt">Nenhuma compra registrada neste período.</div>';
@@ -634,7 +1102,7 @@
       const expanded = ui.expandedPurchaseIds.has(p.id);
       const itemsHtml = items.length && expanded ? `
         <div class="items-mini" style="width:100%;">
-          ${items.map((it) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;"><span>${C.escapeHtml(it.name)} (${it.quantity} ${C.escapeHtml(it.unit || 'UN')})</span><strong>${C.escapeHtml(B.formatCurrencyBRL(it.totalPrice))}</strong></div>`).join('')}
+          ${items.map((it) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;"><span>${C.escapeHtml(it.name)} · ${it.quantity} ${C.escapeHtml(it.unit || 'UN')}</span><strong>${C.escapeHtml(B.formatCurrencyBRL(it.totalPrice))}</strong></div>`).join('')}
         </div>
       ` : '';
 
@@ -663,7 +1131,114 @@
   }
 
   function formatBRLNumber(val) {
+    if (ui.hideValues) return 'R$ ••••';
     return (Number(val) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  }
+
+  function cleanUiText(text) {
+    return String(text == null ? '' : text)
+      .replace(/\s*\(([^()]*)\)/g, ' $1')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  // Transforma <select> nativos em grupos de botões, e mantém o select oculto como fonte do valor.
+  function rebuildChipSelect(select) {
+    const row = select && select.__chipRow;
+    if (!row) return;
+    const options = Array.from(select.options || []);
+    row.innerHTML = '';
+    const wrap = row.parentElement;
+    if (wrap) wrap.classList.toggle('chip-select-many', options.length > 12);
+    options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip-btn' + (idx === select.selectedIndex ? ' active' : '');
+      btn.dataset.chipIndex = String(idx);
+      btn.textContent = opt.textContent.trim() || '—';
+      btn.disabled = Boolean(opt.disabled);
+      btn.setAttribute('aria-pressed', idx === select.selectedIndex ? 'true' : 'false');
+      row.appendChild(btn);
+    });
+  }
+
+  function syncChipSelect(select) {
+    const row = select && select.__chipRow;
+    if (!row) return;
+    row.querySelectorAll('button[data-chip-index]').forEach((btn) => {
+      const active = Number(btn.dataset.chipIndex) === select.selectedIndex;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function syncAllChipSelects() {
+    document.querySelectorAll('select[data-chip-enhanced="1"]').forEach(syncChipSelect);
+  }
+
+  function enhanceSelect(select) {
+    if (!select || select.dataset.chipEnhanced === '1') {
+      if (select) syncChipSelect(select);
+      return;
+    }
+    select.dataset.chipEnhanced = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'chip-select';
+    const row = document.createElement('div');
+    row.className = 'chip-select-row';
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    wrap.appendChild(row);
+    select.classList.add('native-select-hidden');
+    select.setAttribute('aria-hidden', 'true');
+    select.tabIndex = -1;
+    select.__chipRow = row;
+    const label = select.id ? document.querySelector(`label[for="${select.id}"]`) : null;
+    if (label) wrap.setAttribute('aria-label', label.textContent.trim());
+    wrap.setAttribute('role', 'group');
+    select.addEventListener('change', () => syncChipSelect(select));
+    row.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-chip-index]');
+      if (!btn || btn.disabled) return;
+      const idx = Number(btn.dataset.chipIndex);
+      if (!Number.isInteger(idx) || !select.options[idx]) return;
+      select.selectedIndex = idx;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      syncChipSelect(select);
+    });
+    const observer = new MutationObserver(() => rebuildChipSelect(select));
+    observer.observe(select, { childList: true });
+    rebuildChipSelect(select);
+  }
+
+  function enhanceAllSelects() {
+    document.querySelectorAll('select').forEach(enhanceSelect);
+  }
+
+  function applyPrivacyFlags() {
+    C.setHideValues(ui.hideValues);
+    if (B) B.setHideValues(ui.hideValues);
+  }
+
+  function updatePrivacyButtons() {
+    document.querySelectorAll('[data-toggle-values]').forEach((btn) => {
+      if (btn.classList.contains('privacy-inline')) {
+        btn.textContent = ui.hideValues ? '👁️ Exibir valores' : '🙈 Ocultar valores';
+      } else {
+        btn.textContent = ui.hideValues ? '👁️' : '🙈';
+      }
+      btn.setAttribute('aria-label', ui.hideValues ? 'Exibir valores' : 'Ocultar valores');
+      btn.setAttribute('title', ui.hideValues ? 'Exibir valores' : 'Ocultar valores');
+      btn.classList.toggle('active', ui.hideValues);
+    });
+  }
+
+  function togglePrivacyValues() {
+    ui.hideValues = !ui.hideValues;
+    applyPrivacyFlags();
+    saveUiPrefs();
+    updatePrivacyButtons();
+    render();
   }
 
   function mapFaturaCatToCore(catId) {
@@ -709,7 +1284,7 @@
     (state.transactions || []).forEach((tx) => {
       if (tx.type !== 'expense') return;
       const pmInfo = (C.PAYMENT_METHODS_TX || []).find((m) => m.id === (tx.paymentMethod || 'debito'));
-      const coreLabel = C.getCategoryInfo('expense', tx.category).label;
+      const coreLabel = C.getCategoryInfo('expense', tx.category, state).label;
       const desc = tx.description || coreLabel;
       const scopeKey = 'tx_' + tx.id;
       const catObj = tx.spendCat
@@ -770,7 +1345,7 @@
     const firstOpen = F.getFirstOpenMonth(f);
     const defaultM = F.getDefaultInvoiceMonth(f);
     if (!ui.expandedFaturaMonths) {
-      ui.expandedFaturaMonths = new Set([curM, firstOpen, defaultM]);
+      ui.expandedFaturaMonths = new Set([firstOpen]);
     }
     const maxM = F.getMaxActiveMonth(f);
 
@@ -787,12 +1362,12 @@
     const estMilesVal = F.milesVal(estMiles, f.profile);
 
     document.getElementById('faturaKpiGrid').innerHTML = `
-      <div class="kpi k-out"><div class="kpi-lbl">Fatura aberta (${C.escapeHtml(F.getMonthName(firstOpen))})</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(curTotal))}</div></div>
+      <div class="kpi k-out"><div class="kpi-lbl">Fatura aberta · ${C.escapeHtml(F.getMonthName(firstOpen))}</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(curTotal))}</div></div>
       <div class="kpi ${diffMeta >= 0 ? 'k-in' : 'k-out'}"><div class="kpi-lbl">Meta ${C.escapeHtml(formatBRLNumber(meta))}</div><div class="kpi-val">${C.escapeHtml(diffMeta >= 0 ? 'Livre ' + formatBRLNumber(diffMeta) : 'Passou ' + formatBRLNumber(-diffMeta))}</div></div>
-      <div class="kpi k-pay"><div class="kpi-lbl">Próxima (${C.escapeHtml(F.getMonthName(firstOpen + 1))})</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(nextTotal))}</div></div>
-      <div class="kpi k-save"><div class="kpi-lbl">Comprometido 12m</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(total12m))}</div></div>
-      <div class="kpi k-in"><div class="kpi-lbl">Alívio acabando 🏁</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(finishingSum))} (${finishingItems.length})</div></div>
-      <div class="kpi k-pay"><div class="kpi-lbl">Milhas na fatura</div><div class="kpi-val">${estMiles} pts (≈${C.escapeHtml(formatBRLNumber(estMilesVal))})</div></div>
+      <div class="kpi k-pay"><div class="kpi-lbl">Próxima · ${C.escapeHtml(F.getMonthName(firstOpen + 1))}</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(nextTotal))}</div></div>
+      <div class="kpi k-save"><div class="kpi-lbl">Comprometido em 12 meses</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(total12m))}</div></div>
+      <div class="kpi k-in"><div class="kpi-lbl">Alívio acabando 🏁</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(finishingSum))} · ${finishingItems.length} parcelas</div></div>
+      <div class="kpi k-pay"><div class="kpi-lbl">Milhas na fatura</div><div class="kpi-val">${estMiles} pts · ≈ ${C.escapeHtml(formatBRLNumber(estMilesVal))}</div></div>
     `;
 
     document.querySelectorAll('[data-fatura-filter]').forEach((b) => {
@@ -831,7 +1406,7 @@
             return `
               <div class="tx-row">
                 <div class="tx-main">
-                  <div class="tx-desc">${C.escapeHtml(it.desc)} ${fin ? '<span title="Última parcela">🏁</span>' : ''} ${it.isSimul ? '<span class="status-badge warn">Simulado</span>' : ''}</div>
+                  <div class="tx-desc">${C.escapeHtml(cleanUiText(it.desc))} ${fin ? '<span title="Última parcela">🏁</span>' : ''} ${it.isSimul ? '<span class="status-badge warn">Simulado</span>' : ''}</div>
                   <div class="tx-meta">
                     <button type="button" class="cat-chip" data-open-gasto-cat="faturas" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(scopeKey)}" style="background:${cat.color}18;color:${cat.color};border-color:${cat.color}40">${C.escapeHtml(cat.emoji)} ${C.escapeHtml(cat.label)}</button>
                     ${note ? `<span class="page-sub" style="margin:0;">📝 ${C.escapeHtml(note)}</span>` : ''}
@@ -856,7 +1431,7 @@
           <div class="fatura-month-head" data-fatura-toggle-month="${m}">
             <div>
               <strong>${C.escapeHtml(F.getMonthName(m))}</strong>
-              <span class="page-sub" style="margin-left:6px;">(${items.length} itens)</span>
+              <span class="page-sub" style="margin-left:6px;">· ${items.length} itens</span>
               ${statusBadge}
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
@@ -932,12 +1507,12 @@
     box.innerHTML = `
       <div class="calc-best-box">
         <strong>${bestIsInst ? `Melhor: Parcelar em ${winN}x` : 'Melhor: Pagar à vista'}</strong>
-        — economia real de <strong>${C.escapeHtml(formatBRLNumber(res.savings))}</strong> trazida a valor presente (Selic líquida ${params.investRate.toFixed(2)}% a.a.).
+        — economia real de <strong>${C.escapeHtml(formatBRLNumber(res.savings))}</strong> trazida a valor presente com Selic líquida de ${params.investRate.toFixed(2)}% ao ano.
         ${params.useMiles ? ` Milhas à vista: ${C.escapeHtml(formatBRLNumber(res.cMiV))} · Parcelado: ${C.escapeHtml(formatBRLNumber(res.best ? res.best.iMiV : 0))}.` : ''}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
         <button type="button" class="btn" id="btnSaveCalcToHist">Salvar simulação no histórico</button>
-        <button type="button" class="btn-ghost" id="btnApplyBestToFatura">Lançar nas faturas (${bestIsInst ? winN + 'x' : '1x'})</button>
+        <button type="button" class="btn-ghost" id="btnApplyBestToFatura">Lançar em ${bestIsInst ? winN + 'x' : '1x'}</button>
       </div>
       <div style="overflow-x:auto;">
         <table class="calc-table">
@@ -973,7 +1548,7 @@
               </label>
               <div class="tx-meta">
                 <span>À vista ${C.escapeHtml(formatBRLNumber(h.cashPrice))} · Parcelado ${h.maxN}x de ${C.escapeHtml(formatBRLNumber((h.instTot || 0) / Math.max(1, h.maxN)))}</span>
-                <span class="status-badge ${h.bestN > 0 ? 'ok' : ''}">${h.bestN > 0 ? h.bestN + 'x melhor' : 'À vista melhor'} (${C.escapeHtml(formatBRLNumber(Math.abs(h.bestDiff || 0)))})</span>
+                <span class="status-badge ${h.bestN > 0 ? 'ok' : ''}">${h.bestN > 0 ? h.bestN + 'x melhor' : 'À vista melhor'} · ${C.escapeHtml(formatBRLNumber(Math.abs(h.bestDiff || 0)))}</span>
               </div>
             </div>
             <div class="tx-actions">
@@ -1018,6 +1593,7 @@
       `<option value="${mk}"${mk === prevM ? ' selected' : ''}>${C.escapeHtml(monthsMap.get(mk))}</option>`
     ).join('');
     ui.gastosMonth = mSel.value || 'all';
+    rebuildChipSelect(mSel);
 
     const allCats = F.getAllCategories(f);
     const cSel = document.getElementById('gastosCatSelect');
@@ -1026,6 +1602,7 @@
       `<option value="${c.id}"${c.id === prevC ? ' selected' : ''}>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</option>`
     ).join('');
     ui.gastosCat = cSel.value || 'all';
+    rebuildChipSelect(cSel);
 
     const q = ui.gastosSearch.trim().toLowerCase();
     const filtered = allItems.filter((it) => {
@@ -1066,7 +1643,7 @@
 
     const legendHtml = catList.map((c) => {
       const pct = grandTotal > 0 ? ((c.val / grandTotal) * 100).toFixed(0) : '0';
-      return `<div class="legend-row"><div class="legend-left"><span class="dot" style="background:${c.color}"></span><span>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</span></div><span><strong>${C.escapeHtml(formatBRLNumber(c.val))}</strong> (${pct}%)</span></div>`;
+      return `<div class="legend-row"><div class="legend-left"><span class="dot" style="background:${c.color}"></span><span>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</span></div><span><strong>${C.escapeHtml(formatBRLNumber(c.val))}</strong> · ${pct}%</span></div>`;
     }).join('');
 
     // Barras mensais SVG (até 12 meses recentes)
@@ -1108,7 +1685,7 @@
     document.getElementById('gastosItemsList').innerHTML = filtered.length ? '<div class="tx-list">' + filtered.slice(0, 120).map((it) => `
       <div class="tx-row">
         <div class="tx-main">
-          <div class="tx-desc">${C.escapeHtml(it.desc)}</div>
+          <div class="tx-desc">${C.escapeHtml(cleanUiText(it.desc))}</div>
           <div class="tx-meta">
             <span class="owner-tag">${C.escapeHtml(it.methodLabel)}</span>
             <span>${C.escapeHtml(it.monthKey)}</span>
@@ -1229,12 +1806,12 @@
   }
 
   async function syncScarletFisio(silent) {
-    if (!S || ui.fisioSyncing) return;
+    if (!S || ui.fisioSyncing) return { ok: false, changed: false };
     const cfg = loadCloudConfig();
     const urlInput = document.getElementById('fisioUrlInput');
     const tokInput = document.getElementById('fisioTokenInput');
-    const url = ((urlInput && urlInput.value) || cfg.fisioUrl || '').trim();
-    const token = ((tokInput && tokInput.value) || cfg.fisioToken || '').trim();
+    const url = ((urlInput && !silent && urlInput.value) || cfg.fisioUrl || (urlInput && urlInput.value) || '').trim();
+    const token = ((tokInput && !silent && tokInput.value) || cfg.fisioToken || (tokInput && tokInput.value) || '').trim();
     const status = document.getElementById('fisioImportStatus');
     const show = (msg, isErr) => {
       if (!status || (silent && !isErr)) return;
@@ -1244,11 +1821,11 @@
 
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
       if (!silent) {
-        ui.fisioError = 'Informe a URL (.../exec) e o Token do App Fisio em Backup.';
+        ui.fisioError = 'Informe a URL e o Token do App Fisio em Backup.';
         show(ui.fisioError, true);
         render();
       }
-      return;
+      return { ok: false, changed: false };
     }
 
     ui.fisioSyncing = true;
@@ -1258,7 +1835,7 @@
       fisioToken: token,
       fisioAutoSync: document.getElementById('fisioAutoSyncCheck').checked
     });
-    show('Consultando atendimentos da Scarlet (somente leitura)...', false);
+    show('Consultando atendimentos da Scarlet · somente leitura…', false);
     renderScarletFisioCard();
 
     try {
@@ -1267,22 +1844,164 @@
       if (!hasData) {
         const authFail = Boolean(json && (json.authRequired || json.rateLimited));
         ui.fisioError = (json && json.error) ||
-          'Sem resposta leg\u00edvel do App Fisio. Confirme a URL (/exec) e se a implanta\u00e7\u00e3o est\u00e1 como "Qualquer pessoa".';
+          'Sem resposta leg\u00edvel do App Fisio. Confirme a URL /exec e se a implanta\u00e7\u00e3o est\u00e1 como "Qualquer pessoa".';
         saveCloudPatch({ fisioAuthBlocked: authFail });
         show(ui.fisioError, true);
-        return;
+        return { ok: false, changed: false };
       }
+      const before = JSON.stringify(state.scarletFisio || null);
       state.scarletFisio = S.processFisioData(json);
-      saveCloudPatch({ fisioAuthBlocked: false, fisioLastOk: Date.now() });
-      saveState();
+      const changed = JSON.stringify(state.scarletFisio) !== before;
+      saveCloudPatch({ fisioAuthBlocked: false, fisioLastOk: Date.now(), lastSourceSyncAt: Date.now() });
+      if (changed) saveState();
       const view = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
-      show(`App Fisio sincronizado. Previsto em ${C.MONTHS[ui.month].short}/${ui.year} (comp. ${view.prevLabel}): ${formatBRLNumber(view.valor)}.`, false);
+      show(`App Fisio sincronizado. Previsto em ${C.MONTHS[ui.month].short}/${ui.year}, competência ${view.prevLabel}: ${formatBRLNumber(view.valor)}.`, false);
+      return { ok: true, changed };
     } catch {
       ui.fisioError = 'Erro de conex\u00e3o ao consultar o App Fisio.';
       show(ui.fisioError, true);
+      return { ok: false, changed: false };
     } finally {
       ui.fisioSyncing = false;
       render();
+    }
+  }
+
+  function sourceConfig(prefix, silent) {
+    const cfg = loadCloudConfig();
+    const urlInput = document.getElementById(`${prefix}UrlInput`);
+    const tokenInput = document.getElementById(`${prefix}TokenInput`);
+    const inputUrl = urlInput ? urlInput.value.trim() : '';
+    const inputToken = tokenInput ? tokenInput.value.trim() : '';
+    return {
+      url: ((!silent && inputUrl) || cfg[`${prefix}Url`] || inputUrl || '').trim(),
+      token: ((!silent && inputToken) || cfg[`${prefix}Token`] || inputToken || '').trim()
+    };
+  }
+
+  async function syncMaracajuSource(silent) {
+    const { url, token } = sourceConfig('maracaju', silent);
+    const status = document.getElementById('maracajuImportStatus');
+    const show = (msg, isErr) => {
+      if (!status || (silent && !isErr)) return;
+      status.textContent = msg;
+      status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
+    };
+    if (!CLOUD_URL_RE.test(url) || !token) {
+      if (!silent) show('Informe a URL e o Token do Maracaju.', true);
+      return { ok: false, changed: false };
+    }
+    saveCloudPatch({ maracajuUrl: url, maracajuToken: token });
+    if (!silent) show('Buscando notas e VA/VR do Maracaju…', false);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'restore', token })
+      });
+      const json = await res.json();
+      if (!res.ok || !json || json.status !== 'success' || !json.data) {
+        if (!silent) show((json && json.message) || 'Não foi possível ler o backup do Maracaju.', true);
+        return { ok: false, changed: false };
+      }
+      const before = JSON.stringify(state);
+      const merged = C.mergeMaracajuBackupPayload(state, json.data);
+      if (!merged.ok) {
+        if (!silent) show(merged.error, true);
+        return { ok: false, changed: false };
+      }
+      const changed = before !== JSON.stringify(merged.state);
+      state = merged.state;
+      saveCloudPatch({ lastSourceSyncAt: Date.now() });
+      if (changed) {
+        saveState();
+        render();
+      }
+      if (!silent) show(`Maracaju sincronizado: ${merged.addedCount} novas notas, ${merged.totalPurchases} no total e VA/VR atualizado.`, false);
+      return { ok: true, changed };
+    } catch {
+      if (!silent) show('Erro de conexão ao acessar a planilha do Maracaju.', true);
+      return { ok: false, changed: false };
+    }
+  }
+
+  async function syncFaturasSource(silent) {
+    if (!F) return { ok: false, changed: false };
+    const { url, token } = sourceConfig('faturas', silent);
+    const status = document.getElementById('faturasImportStatus');
+    const show = (msg, isErr) => {
+      if (!status || (silent && !isErr)) return;
+      status.textContent = msg;
+      status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
+    };
+    if (!CLOUD_URL_RE.test(url) || !token) {
+      if (!silent) show('Informe a URL e o Token do Faturas.', true);
+      return { ok: false, changed: false };
+    }
+    saveCloudPatch({ faturasUrl: url, faturasToken: token });
+    if (!silent) show('Buscando histórico e categorias do Faturas…', false);
+    try {
+      const res = await fetch(`${url}?action=restore&token=${encodeURIComponent(token)}`);
+      const json = await res.json();
+      if (!res.ok || !json || !json.ok) {
+        if (!silent) show((json && json.error) || 'Não foi possível ler o backup do Faturas.', true);
+        return { ok: false, changed: false };
+      }
+      const before = JSON.stringify(state);
+      const merged = F.mergeFaturasBackupPayload(state, json);
+      if (!merged.ok) {
+        if (!silent) show(merged.error, true);
+        return { ok: false, changed: false };
+      }
+      const changed = before !== JSON.stringify(merged.state);
+      state = merged.state;
+      saveCloudPatch({ lastSourceSyncAt: Date.now() });
+      if (changed) {
+        saveState();
+        render();
+      }
+      if (!silent) show(`Faturas sincronizado: ${merged.extraCount} compras extras e ${merged.histCount} simulações no histórico.`, false);
+      return { ok: true, changed };
+    } catch {
+      if (!silent) show('Erro de conexão ao acessar a planilha do Faturas.', true);
+      return { ok: false, changed: false };
+    }
+  }
+
+  async function syncAllSources(silent) {
+    const cfg = loadCloudConfig();
+    let changed = false;
+    let ok = true;
+    if (cfg.maracajuUrl && cfg.maracajuToken) {
+      const r = await syncMaracajuSource(silent);
+      if (!r.ok) ok = false;
+      if (r.changed) changed = true;
+    }
+    if (cfg.faturasUrl && cfg.faturasToken) {
+      const r = await syncFaturasSource(silent);
+      if (!r.ok) ok = false;
+      if (r.changed) changed = true;
+    }
+    if (S && cfg.fisioUrl && cfg.fisioToken && cfg.fisioAutoSync !== false && !cfg.fisioAuthBlocked) {
+      const r = await syncScarletFisio(silent);
+      if (r && !r.ok) ok = false;
+      if (r && r.changed) changed = true;
+    }
+    return { ok, changed };
+  }
+
+  async function autoSyncOnOpen() {
+    const cfg = loadCloudConfig();
+    let mainResult = null;
+    if (cloudConfigValid(cfg)) {
+      mainResult = await syncMainCloud({ auto: true, reason: 'open' });
+    }
+    if (!mainResult || !mainResult.conflict) {
+      const sources = await syncAllSources(true);
+      if (sources.changed) {
+        if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(1500);
+        else if (ui.tab) render();
+      }
     }
   }
 
@@ -1315,6 +2034,8 @@
       document.getElementById('faturaEditAllWrap').classList.add('hidden');
     }
     document.getElementById('faturaEditModal').classList.remove('hidden');
+    const deSel = document.getElementById('faturaItemDe');
+    if (deSel) rebuildChipSelect(deSel);
     document.getElementById('faturaItemDesc').focus();
   }
 
@@ -1336,6 +2057,7 @@
       const startSel = document.getElementById('calcStartMonth');
       const defStart = Number(startSel.value) || F.getDefaultInvoiceMonth(f);
       startSel.innerHTML = buildMonthOptionsHtml(f, defStart);
+      rebuildChipSelect(startSel);
       document.getElementById('calcUseMiles').checked = f.useMiles !== false;
       document.getElementById('calcUseBudget').checked = f.useBudget !== false;
       renderFaturaCalcResults(f);
@@ -1346,7 +2068,6 @@
   }
 
   function render() {
-    clampPeriod();
     document.getElementById('storageAlert').classList.toggle('hidden', !ui.storageBlocked);
 
     const who = ui.ownerFilter === 'matheus'
@@ -1370,7 +2091,7 @@
 
     const dailyEl = document.getElementById('heroDailyText');
     if (summary.remainingDays > 0) {
-      dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'} (contando hoje)`;
+      dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'}, contando hoje`;
     } else {
       dailyEl.textContent = 'Mês encerrado';
     }
@@ -1381,7 +2102,8 @@
     document.getElementById('kpiGuardado').textContent = C.formatBRL(summary.guardadoCents);
     document.getElementById('kpiAPagar').textContent = C.formatBRL(summary.aPagarCents);
 
-    renderDonut(C.calcCategoryBreakdown(summary.list));
+    renderConsolidado();
+    renderDonut(C.calcCategoryBreakdown(summary.list, state));
     document.getElementById('recentTxList').innerHTML = renderTxRows(summary.list.slice(0, 5), true);
 
     document.getElementById('extratoPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
@@ -1409,6 +2131,9 @@
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${ui.tab}`);
     });
+    updatePrivacyButtons();
+    syncAllChipSelects();
+    refreshCloudUi();
   }
 
   function renderHomeSetupCard() {
@@ -1420,7 +2145,7 @@
       <div class="card-head"><h2 class="card-title serif">Comece por aqui</h2></div>
       <div class="setup-step"><span>1. Lance o primeiro gasto ou entrada</span><button type="button" class="btn-sm" data-setup="tx">Lançar</button></div>
       <div class="setup-step"><span>2. Cadastre as contas fixas do mês</span><button type="button" class="btn-sm" data-setup="bills">Contas</button></div>
-      <div class="setup-step"><span>3. Conecte o App Fisio da Scarlet (previsão)</span><button type="button" class="btn-sm" data-setup="fisio">Conectar</button></div>`;
+      <div class="setup-step"><span>3. Conecte o App Fisio da Scarlet para ver a previsão</span><button type="button" class="btn-sm" data-setup="fisio">Conectar</button></div>`;
   }
 
   function showUndoToast(label, undoFn) {
@@ -1436,12 +2161,129 @@
   }
 
   function populateModalCategories(selectedId) {
-    const list = ui.modalType === 'income' ? C.INCOME_CATEGORIES : C.EXPENSE_CATEGORIES;
+    const list = C.getCategories(state, ui.modalType);
     const sel = document.getElementById('txCategory');
     sel.innerHTML = list
       .map((c) => `<option value="${c.id}">${C.escapeHtml(c.label)}</option>`)
       .join('');
     if (selectedId && list.some((c) => c.id === selectedId)) sel.value = selectedId;
+    rebuildChipSelect(sel);
+  }
+
+  function populateBillCategories(selectedId) {
+    const list = C.getCategories(state, 'expense');
+    const sel = document.getElementById('billCategory');
+    sel.innerHTML = list
+      .map((c) => `<option value="${c.id}">${C.escapeHtml(c.label)}</option>`)
+      .join('');
+    if (selectedId && list.some((c) => c.id === selectedId)) sel.value = selectedId;
+    rebuildChipSelect(sel);
+  }
+
+  function findCategoryById(type, id) {
+    return C.getCategories(state, type).find((c) => c.id === id) || null;
+  }
+
+  function openCategoryModal(type, target, editId) {
+    const safeType = type === 'income' ? 'income' : 'expense';
+    ui.categoryModalContext = { type: safeType, target: target || '', editId: editId || '' };
+    const editing = editId ? findCategoryById(safeType, editId) : null;
+    const titleEl = document.getElementById('categoryModalTitle');
+    const nameEl = document.getElementById('categoryModalName');
+    const colorEl = document.getElementById('categoryModalColor');
+    const resetBtn = document.getElementById('btnResetCategory');
+    document.getElementById('categoryModalEditId').value = editing ? editing.id : '';
+    if (editing) {
+      titleEl.textContent = 'Editar categoria';
+      nameEl.value = editing.label;
+      colorEl.value = editing.color || (safeType === 'income' ? '#2E6F40' : '#B5542E');
+      const isCustom = Boolean(editing.custom);
+      const hasOverride = Boolean(state.categoryEdits && state.categoryEdits[editing.id]);
+      resetBtn.classList.toggle('hidden', isCustom || !hasOverride);
+    } else {
+      titleEl.textContent = safeType === 'income' ? 'Nova categoria de receita' : 'Nova categoria de gasto';
+      nameEl.value = '';
+      colorEl.value = safeType === 'income' ? '#2E6F40' : '#B5542E';
+      resetBtn.classList.add('hidden');
+    }
+    document.getElementById('categoryModalError').classList.add('hidden');
+    document.getElementById('categoryModal').classList.remove('hidden');
+    nameEl.focus();
+  }
+
+  function addCustomCategory(rawName, type, color) {
+    const label = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!label) return null;
+    state.customCategories = Array.isArray(state.customCategories) ? state.customCategories : [];
+    const existing = C.getCategories(state, type).find((c) => c.label.toLowerCase() === label.toLowerCase());
+    if (existing) return existing;
+    const cat = {
+      id: 'uc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      label,
+      type,
+      color: /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : (type === 'income' ? '#2E6F40' : '#B5542E')
+    };
+    state.customCategories.push(cat);
+    return cat;
+  }
+
+  function updateCategory(type, id, rawName, color) {
+    const label = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!label) return null;
+    const cat = findCategoryById(type, id);
+    if (!cat) return null;
+    const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : (cat.color || '#B5542E');
+    if (cat.custom) {
+      const target = (state.customCategories || []).find((c) => c.id === id);
+      if (!target) return null;
+      target.label = label;
+      target.color = safeColor;
+    } else {
+      state.categoryEdits = state.categoryEdits && typeof state.categoryEdits === 'object' ? state.categoryEdits : {};
+      state.categoryEdits[id] = { label, color: safeColor };
+    }
+    return { ...cat, label, color: safeColor };
+  }
+
+  function renderCategoryManager() {
+    const type = ui.categoryManagerType === 'income' ? 'income' : 'expense';
+    document.querySelectorAll('[data-category-manager-type]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.categoryManagerType === type);
+    });
+    const list = C.getCategories(state, type);
+    const box = document.getElementById('categoryManagerList');
+    if (!list.length) {
+      box.innerHTML = '<div class="empty-txt">Nenhuma categoria cadastrada.</div>';
+      return;
+    }
+    box.innerHTML = list.map((cat) => {
+      const edited = !cat.custom && state.categoryEdits && state.categoryEdits[cat.id];
+      return `<div class="category-manage-row">
+        <span class="cat-tag" style="min-width:0;"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>
+        <div class="tx-actions">
+          ${cat.custom ? '<span class="status-badge warn">Personalizada</span>' : (edited ? '<span class="status-badge ok">Editada</span>' : '')}
+          <button type="button" class="btn-sm" data-edit-category="${C.escapeHtml(cat.id)}" data-category-type="${type}">Editar</button>
+          ${edited ? `<button type="button" class="btn-sm" data-restore-category="${C.escapeHtml(cat.id)}" data-category-type="${type}">Restaurar</button>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function openCategoryManager(type) {
+    ui.categoryManagerType = type === 'income' ? 'income' : 'expense';
+    renderCategoryManager();
+    document.getElementById('categoryManagerModal').classList.remove('hidden');
+  }
+
+  function refreshOpenCategorySelects() {
+    const txModal = document.getElementById('txModal');
+    if (txModal && !txModal.classList.contains('hidden')) {
+      populateModalCategories(document.getElementById('txCategory').value);
+    }
+    const billModal = document.getElementById('billModal');
+    if (billModal && !billModal.classList.contains('hidden')) {
+      populateBillCategories(document.getElementById('billCategory').value);
+    }
   }
 
   function populatePaymentMethods(type, selected) {
@@ -1455,6 +2297,7 @@
       return `<option value="${id}">${C.escapeHtml(m ? m.label : id)}</option>`;
     }).join('');
     sel.value = ids.includes(selected) ? selected : ids[0];
+    rebuildChipSelect(sel);
     document.getElementById('txPaymentMethodLabel').textContent = isIncome ? 'Forma de recebimento' : 'Forma de pagamento';
   }
 
@@ -1482,6 +2325,7 @@
     const mappedCore = mapFaturaCatToCore(fCat.id);
     if (!ui.txCategoryManual && mappedCore) {
       document.getElementById('txCategory').value = mappedCore;
+      syncChipSelect(document.getElementById('txCategory'));
     }
     hint.textContent = `Categoria inteligente: ${fCat.emoji} ${fCat.label}`;
     hint.classList.remove('hidden');
@@ -1520,7 +2364,7 @@
   }
 
   function openBudgetModal(catId) {
-    const cat = C.getCategoryInfo('expense', catId);
+    const cat = C.getCategoryInfo('expense', catId, state);
     const current = C.getEffectiveBudgetCents(state.budgets, catId, ui.year, ui.month);
     document.getElementById('budgetCatId').value = catId;
     document.getElementById('budgetModalTitle').textContent = `Limite · ${cat.label}`;
@@ -1579,9 +2423,7 @@
   function openBillModal(bill) {
     document.getElementById('billFormError').classList.add('hidden');
     const catSel = document.getElementById('billCategory');
-    catSel.innerHTML = C.EXPENSE_CATEGORIES
-      .map((c) => `<option value="${c.id}">${C.escapeHtml(c.label)}</option>`)
-      .join('');
+    populateBillCategories(bill && bill.category ? bill.category : 'casa');
 
     document.getElementById('billPresetGrid').innerHTML = C.BILL_PRESETS.map((p) =>
       `<button type="button" class="preset-btn" data-bill-preset="${C.escapeHtml(p.id)}">${C.escapeHtml(p.name)}</button>`
@@ -1607,6 +2449,7 @@
       ui.billOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
     }
     document.querySelectorAll('[data-bill-owner]').forEach((b) => b.classList.toggle('active', b.dataset.billOwner === ui.billOwner));
+    syncChipSelect(catSel);
     document.getElementById('billModal').classList.remove('hidden');
     document.getElementById('billName').focus();
   }
@@ -1714,74 +2557,41 @@
 
   function showCloudStatus(msg, isError) {
     const el = document.getElementById('cloudStatus');
+    if (!el) return;
     el.textContent = msg;
     el.className = `status-msg ${isError ? 'err' : 'ok'}`;
+  }
+
+  function setCloudStatus(msg, isError) {
+    showCloudStatus(msg, isError);
   }
 
   function validateCloudInputs() {
     const url = document.getElementById('cloudUrlInput').value.trim();
     const token = document.getElementById('cloudTokenInput').value.trim();
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url)) {
-      showCloudStatus('Informe uma URL válida do Google Apps Script (https://script.google.com/macros/s/.../exec).', true);
+      showCloudStatus('Informe uma URL válida do Google Apps Script, como https://script.google.com/macros/s/.../exec.', true);
       return null;
     }
     if (token.length < 16) {
-      showCloudStatus('Informe um token válido (mínimo 16 caracteres).', true);
+      showCloudStatus('Informe um token válido de pelo menos 16 caracteres.', true);
       return null;
     }
-    saveCloudConfig(url, token);
+    const prev = loadCloudConfig();
+    if (prev.url !== url || prev.token !== token) {
+      saveCloudPatch({
+        url,
+        token,
+        lastLocalHash: '',
+        lastRemoteHash: '',
+        lastSyncAt: 0,
+        lastRemoteUpdatedAt: '',
+        cloudHasManifest: false
+      });
+    } else {
+      saveCloudConfig(url, token);
+    }
     return { url, token };
-  }
-
-  async function pushToCloud() {
-    const cfg = validateCloudInputs();
-    if (!cfg) return;
-    showCloudStatus('Enviando para a planilha...', false);
-    try {
-      const res = await fetch(cfg.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'backup', token: cfg.token, payload: state })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        showCloudStatus(data.error || 'Falha ao salvar na planilha.', true);
-        return;
-      }
-      showCloudStatus('Backup enviado para a planilha com sucesso.', false);
-    } catch {
-      showCloudStatus('Erro de conexão ao acessar a planilha.', true);
-    }
-  }
-
-  async function pullFromCloud() {
-    const cfg = validateCloudInputs();
-    if (!cfg) return;
-    showCloudStatus('Buscando backup na planilha...', false);
-    try {
-      const res = await fetch(cfg.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'restore', token: cfg.token })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        showCloudStatus(data.error || 'Não foi possível ler o backup.', true);
-        return;
-      }
-      const check = C.validateBackupPayload(JSON.stringify(data.payload));
-      if (!check.ok) {
-        showCloudStatus(check.error, true);
-        return;
-      }
-      ui.pendingCloudState = check.state;
-      document.getElementById('cloudConfirmText').textContent =
-        `Backup da nuvem encontrado (${check.state.transactions.length} lançamentos, ${check.state.goals.length} metas). Substituir os dados locais?`;
-      document.getElementById('cloudConfirmBox').classList.remove('hidden');
-      document.getElementById('cloudStatus').classList.add('hidden');
-    } catch {
-      showCloudStatus('Erro de conexão ao buscar da planilha.', true);
-    }
   }
 
   function updateSplitPreview() {
@@ -1792,7 +2602,27 @@
     const amt1Cents = C.parseBRL(document.getElementById('purchaseSplitAmt1').value) || 0;
     const restCents = Math.max(0, totalCents - amt1Cents);
     const m2 = document.getElementById('purchaseSplitMethod2').value.toUpperCase();
-    document.getElementById('purchaseSplitPreview').textContent = `Restante na 2ª forma (${m2}): ${C.formatBRL(restCents)}`;
+    document.getElementById('purchaseSplitPreview').textContent = `Restante na 2ª forma ${m2}: ${C.formatBRL(restCents)}`;
+  }
+
+  function updatePurchaseSefazBox() {
+    const box = document.getElementById('purchaseNfeBox');
+    const link = document.getElementById('purchaseSefazLink');
+    const copyBtn = document.getElementById('btnCopySefazLink');
+    const url = document.getElementById('purchaseNfeUrl').value.trim();
+    const key = document.getElementById('purchaseNfeKey').value.trim();
+    if (!box) return;
+    const hasValue = Boolean(url || key);
+    box.classList.toggle('hidden', !hasValue);
+    if (!hasValue) return;
+    if (url) {
+      link.href = url;
+      link.classList.remove('hidden');
+    } else {
+      link.classList.add('hidden');
+      link.removeAttribute('href');
+    }
+    copyBtn.textContent = url ? 'Copiar link da SEFAZ' : 'Copiar chave da nota';
   }
 
   function openPurchaseModal(p) {
@@ -1829,6 +2659,7 @@
       document.getElementById('purchaseSplitToggle').checked = false;
       document.getElementById('purchaseSplitAmt1').value = '';
     }
+    updatePurchaseSefazBox();
     const itemsBox = document.getElementById('purchaseItemsPreview');
     if (ui.pendingPurchaseItems.length) {
       itemsBox.textContent = `${ui.pendingPurchaseItems.length} itens extraídos da nota serão salvos junto.`;
@@ -1837,6 +2668,7 @@
       itemsBox.classList.add('hidden');
     }
     updateSplitPreview();
+    syncAllChipSelects();
     document.getElementById('purchaseModal').classList.remove('hidden');
   }
 
@@ -1857,6 +2689,7 @@
   function stopQrCamera() {
     clearInterval(ui.qrInterval);
     ui.qrInterval = null;
+    ui.qrScanBusy = false;
     if (ui.qrStream) {
       ui.qrStream.getTracks().forEach((t) => t.stop());
       ui.qrStream = null;
@@ -1865,13 +2698,29 @@
     if (video) video.srcObject = null;
   }
 
+  function looksLikeNfceCode(text) {
+    if (!text || typeof text !== 'string') return false;
+    const t = text.trim();
+    if (/[?&](?:p|chaveConsulta|chNFe)=\d{44}/i.test(t)) return true;
+    if (/\d{44}/.test(t.replace(/[\s.\-]/g, ''))) return true;
+    if (t.includes('<tr') || t.includes('txtTit') || t.includes('txtTopo')) return true;
+    if (/^https?:\/\//i.test(t) && /(nfce|fazenda|sefaz|consulta|qrcode)/i.test(t)) return true;
+    return false;
+  }
+
   async function processScannedText(rawText) {
     if (!B) return;
     const statusEl = document.getElementById('qrStatusMsg');
     try {
+      if (!looksLikeNfceCode(rawText)) {
+        statusEl.textContent = 'Esse QR Code não parece ser de uma NFC-e. Aponte para o QR do cupom fiscal.';
+        return;
+      }
       let parsed = B.parseNfceQrCodeText(rawText);
+      if (parsed.rawUrl) ui.lastQrUrl = parsed.rawUrl;
+      else if (/^https?:\/\//i.test(String(rawText || '').trim())) ui.lastQrUrl = String(rawText).trim();
       if (parsed.rawUrl && !parsed.items.length) {
-        statusEl.textContent = 'QR lido! Buscando itens da nota na SEFAZ...';
+        statusEl.textContent = 'QR lido! Buscando itens da nota na SEFAZ…';
         const cfg = loadCloudConfig();
         const online = await B.fetchNfceDetailsOnline(parsed.rawUrl, { sheetsUrl: cfg.url, sheetsToken: cfg.token });
         if (online && (online.items.length || online.total > 0)) parsed = online;
@@ -1893,39 +2742,60 @@
     }
     stopQrCamera();
     try {
-      ui.qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      }
+      ui.qrStream = stream;
       video.srcObject = ui.qrStream;
       await video.play();
-      statusEl.textContent = 'Aponte para o QR Code da nota...';
+      statusEl.textContent = 'Aponte para o QR Code da nota…';
 
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const detector = window.BarcodeDetector ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+      let ignoredCodeAt = 0;
 
       ui.qrInterval = setInterval(async () => {
-        if (!ui.qrStream || video.readyState < 2 || !ctx) return;
-        const size = Math.min(600, Math.min(video.videoWidth, video.videoHeight));
+        if (!ui.qrStream || video.readyState < 2 || !ctx || ui.qrScanBusy) return;
+        const size = Math.min(720, Math.min(video.videoWidth || 0, video.videoHeight || 0));
         if (!size) return;
-        canvas.width = size;
-        canvas.height = size;
-        const sx = Math.round((video.videoWidth - size) / 2);
-        const sy = Math.round((video.videoHeight - size) / 2);
-        ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
-        if (detector) {
-          try {
-            const found = await detector.detect(canvas);
-            if (found && found[0] && found[0].rawValue) {
-              processScannedText(found[0].rawValue);
-              return;
+        ui.qrScanBusy = true;
+        try {
+          canvas.width = size;
+          canvas.height = size;
+          const sx = Math.round((video.videoWidth - size) / 2);
+          const sy = Math.round((video.videoHeight - size) / 2);
+          ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+          let foundValue = '';
+          if (detector) {
+            try {
+              const found = await detector.detect(canvas);
+              if (found && found[0] && found[0].rawValue) foundValue = found[0].rawValue;
+            } catch (_) {}
+          }
+          if (!foundValue && typeof window.jsQR === 'function') {
+            const img = ctx.getImageData(0, 0, size, size);
+            const qr = window.jsQR(img.data, size, size, { inversionAttempts: 'attemptBoth' });
+            if (qr && qr.data) foundValue = qr.data;
+          }
+          if (foundValue) {
+            if (looksLikeNfceCode(foundValue)) {
+              stopQrCamera();
+              processScannedText(foundValue);
+            } else if (Date.now() - ignoredCodeAt > 4000) {
+              ignoredCodeAt = Date.now();
+              statusEl.textContent = 'QR Code lido, mas não é de NFC-e. Aponte para o QR do cupom fiscal.';
             }
-          } catch (_) {}
+          }
+        } finally {
+          ui.qrScanBusy = false;
         }
-        if (typeof window.jsQR === 'function') {
-          const img = ctx.getImageData(0, 0, size, size);
-          const qr = window.jsQR(img.data, size, size, { inversionAttempts: 'attemptBoth' });
-          if (qr && qr.data) processScannedText(qr.data);
-        }
-      }, 280);
+      }, 220);
     } catch {
       statusEl.textContent = 'Permissão de câmera negada. Use Foto do cupom ou cole a URL.';
     }
@@ -1980,6 +2850,41 @@
     reader.readAsDataURL(file);
   }
 
+  async function pasteSefazFromClipboard() {
+    const statusEl = document.getElementById('qrStatusMsg');
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+      statusEl.textContent = 'Seu navegador não permite colar automaticamente. Cole o link ou o HTML no campo abaixo.';
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text || !text.trim()) {
+        statusEl.textContent = 'A área de transferência está vazia. Copie o link ou o HTML da nota na SEFAZ e tente novamente.';
+        return;
+      }
+      document.getElementById('qrManualInput').value = text.trim();
+      if (looksLikeNfceCode(text)) {
+        statusEl.textContent = 'Conteúdo da SEFAZ encontrado! Lendo a nota…';
+        processScannedText(text.trim());
+      } else {
+        statusEl.textContent = 'O texto colado não parece ser uma nota da SEFAZ. Confira o link ou o HTML.';
+      }
+    } catch {
+      statusEl.textContent = 'Não foi possível ler a área de transferência. Cole o link ou o HTML no campo abaixo.';
+    }
+  }
+
+  function openSefazFromQrModal() {
+    const statusEl = document.getElementById('qrStatusMsg');
+    const typed = document.getElementById('qrManualInput').value.trim();
+    const url = /^https?:\/\//i.test(typed) ? typed : (/^https?:\/\//i.test(ui.lastQrUrl || '') ? ui.lastQrUrl : '');
+    if (!url) {
+      statusEl.textContent = 'Nenhum link da SEFAZ disponível. Leia o QR Code ou cole o link no campo abaixo.';
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   function openBenefitsAdjustModal() {
     if (!B) return;
     const cycleKey = ui.benefitsCycle || B.getCurrentBenefitCycleKey(state);
@@ -2005,8 +2910,8 @@
           <span>Crédito: ${C.escapeHtml(c.creditDateFormatted)}</span>
         </div>
         <div class="page-sub" style="margin:0;">
-          VA: ${C.escapeHtml(B.formatCurrencyBRL(c.vaBalance))} livre (de ${C.escapeHtml(B.formatCurrencyBRL(c.vaTotal))}) ·
-          VR: ${C.escapeHtml(B.formatCurrencyBRL(c.vrBalance))} livre (de ${C.escapeHtml(B.formatCurrencyBRL(c.vrTotal))})
+          VA: ${C.escapeHtml(B.formatCurrencyBRL(c.vaBalance))} livre de ${C.escapeHtml(B.formatCurrencyBRL(c.vaTotal))} ·
+          VR: ${C.escapeHtml(B.formatCurrencyBRL(c.vrBalance))} livre de ${C.escapeHtml(B.formatCurrencyBRL(c.vrTotal))}
         </div>
       </div>
     `).join('');
@@ -2019,7 +2924,7 @@
     const d = B.getMonthlyBenefitDetails(state, cycleKey);
     document.getElementById('benefitsExtraTitle').textContent = `Encerrar ${d.cycleLabel}`;
     document.getElementById('benefitsExtraBody').innerHTML = `
-      <p class="page-sub" style="margin-top:0;">Transfere o saldo livre atual (VA ${C.escapeHtml(B.formatCurrencyBRL(d.vaBalance))} e VR ${C.escapeHtml(B.formatCurrencyBRL(d.vrBalance))}) como sobra para o próximo ciclo.</p>
+      <p class="page-sub" style="margin-top:0;">Transfere o saldo livre atual, VA ${C.escapeHtml(B.formatCurrencyBRL(d.vaBalance))} e VR ${C.escapeHtml(B.formatCurrencyBRL(d.vrBalance))}, como sobra para o próximo ciclo.</p>
       <div class="field">
         <label for="closeCycleDateInput">Data em que o novo crédito caiu</label>
         <input id="closeCycleDateInput" class="input" type="date" value="${C.localDateISO(new Date())}">
@@ -2027,6 +2932,20 @@
       <button type="button" class="btn" id="btnConfirmCloseCycle" style="width:100%;">Confirmar encerramento</button>
     `;
     document.getElementById('benefitsExtraModal').classList.remove('hidden');
+  }
+
+  function shiftPeriod(months) {
+    const idx = ymIndex(ui.year, ui.month) + Number(months || 0);
+    ui.year = Math.floor(idx / 12);
+    ui.month = ((idx % 12) + 12) % 12;
+    render();
+  }
+
+  function goToToday() {
+    const today = new Date();
+    ui.year = today.getFullYear();
+    ui.month = today.getMonth();
+    render();
   }
 
   const TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'orcamento', 'metas', 'beneficios', 'backup'];
@@ -2048,6 +2967,72 @@
       void el.offsetWidth;
       el.classList.add(cls);
     }
+  }
+
+  // Mantém o botão Voltar do celular fechando o modal em vez de sair do app.
+  let modalHistoryActive = false;
+  let modalHistoryTimer = null;
+  let ignoreNextPop = false;
+  let modalOpenStack = [];
+
+  function visibleModals() {
+    return Array.from(document.querySelectorAll('.modal-bg')).filter((m) => !m.classList.contains('hidden'));
+  }
+
+  function syncModalHistory() {
+    const visible = visibleModals();
+    modalOpenStack = modalOpenStack.filter((m) => document.body.contains(m) && !m.classList.contains('hidden'));
+    visible.forEach((m) => {
+      if (!modalOpenStack.includes(m)) modalOpenStack.push(m);
+    });
+    const hasVisible = visible.length > 0;
+    if (hasVisible && !modalHistoryActive) {
+      modalHistoryActive = true;
+      try { history.pushState({ ...(history.state || {}), financasModal: true }, ''); } catch (_) {}
+    } else if (!hasVisible && modalHistoryActive) {
+      modalHistoryActive = false;
+      ignoreNextPop = true;
+      try { history.back(); } catch (_) {}
+    }
+  }
+
+  function scheduleModalHistorySync() {
+    clearTimeout(modalHistoryTimer);
+    modalHistoryTimer = setTimeout(syncModalHistory, 0);
+  }
+
+  function closeTopModal() {
+    let top = modalOpenStack[modalOpenStack.length - 1];
+    if (top && top.classList.contains('hidden')) top = null;
+    if (!top) {
+      const modals = visibleModals();
+      top = modals[modals.length - 1] || null;
+    }
+    if (!top) return false;
+    modalOpenStack = modalOpenStack.filter((m) => m !== top);
+    top.classList.add('hidden');
+    if (top.id === 'qrModal') stopQrCamera();
+    return true;
+  }
+
+  function initModalBackGuard() {
+    const observer = new MutationObserver(scheduleModalHistorySync);
+    document.querySelectorAll('.modal-bg').forEach((m) => {
+      observer.observe(m, { attributes: true, attributeFilter: ['class'] });
+    });
+    window.addEventListener('popstate', () => {
+      if (ignoreNextPop) {
+        ignoreNextPop = false;
+        return;
+      }
+      if (modalHistoryActive || visibleModals().length) {
+        modalHistoryActive = false;
+        closeTopModal();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && visibleModals().length) closeTopModal();
+    });
   }
 
   function bindEvents() {
@@ -2130,10 +3115,10 @@
       document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === 'scarlet'));
       populatePaymentMethods('income', 'pix');
       populateModalCategories('fisio_scarlet');
-      document.getElementById('txDescription').value = `Atendimentos Fisio (comp. ${res.prevLabel || ''})`.trim();
+      document.getElementById('txDescription').value = `Atendimentos Fisio · comp. ${res.prevLabel || ''}`.trim();
       const hint = document.getElementById('txCatAutoHint');
       if (hint && res.valor > 0) {
-        hint.textContent = `Previsão vinda do Fisio (${res.prevLabel}): ${formatBRLNumber(res.valor)} — digite o valor real recebido`;
+        hint.textContent = `Previsão vinda do Fisio · ${res.prevLabel}: ${formatBRLNumber(res.valor)} — digite o valor real recebido`;
         hint.classList.remove('hidden');
       }
       document.getElementById('txAmount').focus();
@@ -2153,14 +3138,13 @@
       });
     });
 
-    document.getElementById('periodContainer').addEventListener('change', (e) => {
-      if (e.target.id === 'yearSelect') {
-        ui.year = Number(e.target.value);
-        render();
-      }
-    });
-
     document.getElementById('periodContainer').addEventListener('click', (e) => {
+      const yearBtn = e.target.closest('[data-year]');
+      if (yearBtn) {
+        ui.year = Number(yearBtn.dataset.year);
+        render();
+        return;
+      }
       const btn = e.target.closest('[data-month]');
       if (btn) {
         ui.month = Number(btn.dataset.month);
@@ -2169,6 +3153,20 @@
     });
 
     document.body.addEventListener('click', (e) => {
+      const privacyBtn = e.target.closest('[data-toggle-values]');
+      if (privacyBtn) {
+        togglePrivacyValues();
+        return;
+      }
+      const periodStep = e.target.closest('[data-period-step]');
+      if (periodStep) {
+        shiftPeriod(Number(periodStep.dataset.periodStep));
+        return;
+      }
+      if (e.target.closest('[data-period-today]')) {
+        goToToday();
+        return;
+      }
       const editTx = e.target.closest('[data-edit-tx]');
       if (editTx) {
         const tx = state.transactions.find((t) => t.id === editTx.dataset.editTx);
@@ -2274,6 +3272,7 @@
           if (p) {
             document.getElementById('billName').value = p.name;
             document.getElementById('billCategory').value = p.category;
+            syncChipSelect(document.getElementById('billCategory'));
             document.getElementById('billVariable').checked = p.variableAmount;
           }
         }
@@ -2418,7 +3417,7 @@
         document.getElementById('faturaCatSourceId').value = catChip.dataset.catId || '';
         document.getElementById('faturaCatDesc').value = catChip.dataset.catDesc || '';
         document.getElementById('faturaCatScope').value = catChip.dataset.catScope || '';
-        document.getElementById('faturaCatItemLabel').textContent = catChip.dataset.catDesc || '';
+        document.getElementById('faturaCatItemLabel').textContent = cleanUiText(catChip.dataset.catDesc || '');
         document.getElementById('faturaCatChoices').innerHTML = F.getAllCategories(f).map((c) =>
           `<button type="button" class="preset-btn" data-pick-gasto-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</button>`
         ).join('');
@@ -2438,7 +3437,7 @@
           const normTarget = F.normalizeDesc(desc);
           (state.transactions || []).forEach((tx) => {
             if (tx.type !== 'expense') return;
-            const d = tx.description || C.getCategoryInfo('expense', tx.category).label;
+            const d = tx.description || C.getCategoryInfo('expense', tx.category, state).label;
             if (tx.id === sId || (applyAll && F.normalizeDesc(d) === normTarget)) {
               tx.spendCat = newCatId;
               const mapped = mapFaturaCatToCore(newCatId);
@@ -2479,7 +3478,7 @@
           const pmt = winN > 0 ? (res.instTotal / nParc) : res.cashPrice;
           const de = params.mOff;
           f.extraItems.push({
-            desc: `${params.name}${nParc > 1 ? ` (${nParc}x)` : ''}`,
+            desc: `${params.name}${nParc > 1 ? ` · ${nParc}x` : ''}`,
             val: Math.round(pmt * 100) / 100,
             de,
             ate: de + nParc - 1,
@@ -2574,7 +3573,7 @@
       const paymentMethod = document.getElementById('txPaymentMethod').value;
 
       if (!amountCents) {
-        errEl.textContent = 'Informe um valor válido maior que zero (ex.: 1.234,56).';
+        errEl.textContent = 'Informe um valor válido maior que zero, como 1.234,56.';
         errEl.classList.remove('hidden');
         return;
       }
@@ -2618,6 +3617,95 @@
       render();
     });
 
+    // Categorias personalizadas
+    document.getElementById('btnTxNewCategory').addEventListener('click', () => openCategoryModal(ui.modalType, 'tx'));
+    document.getElementById('btnBillNewCategory').addEventListener('click', () => openCategoryModal('expense', 'bill'));
+    document.getElementById('btnTxManageCategories').addEventListener('click', () => openCategoryManager(ui.modalType));
+    document.getElementById('btnBillManageCategories').addEventListener('click', () => openCategoryManager('expense'));
+    document.getElementById('btnNewCategoryContas').addEventListener('click', () => openCategoryManager('expense'));
+    document.getElementById('btnCloseCategoryModal').addEventListener('click', () => document.getElementById('categoryModal').classList.add('hidden'));
+    document.getElementById('btnCloseCategoryManager').addEventListener('click', () => document.getElementById('categoryManagerModal').classList.add('hidden'));
+    document.getElementById('categoryManagerModal').addEventListener('click', (e) => {
+      if (e.target.id === 'categoryManagerModal') e.currentTarget.classList.add('hidden');
+    });
+    document.getElementById('categoryManagerModal').addEventListener('click', (e) => {
+      const typeBtn = e.target.closest('[data-category-manager-type]');
+      if (typeBtn) {
+        ui.categoryManagerType = typeBtn.dataset.categoryManagerType === 'income' ? 'income' : 'expense';
+        renderCategoryManager();
+        return;
+      }
+      const editBtn = e.target.closest('[data-edit-category]');
+      if (editBtn) {
+        openCategoryModal(editBtn.dataset.categoryType, 'manager', editBtn.dataset.editCategory);
+        return;
+      }
+      const restoreBtn = e.target.closest('[data-restore-category]');
+      if (restoreBtn) {
+        const id = restoreBtn.dataset.restoreCategory;
+        if (state.categoryEdits && state.categoryEdits[id]) delete state.categoryEdits[id];
+        saveState();
+        render();
+        refreshOpenCategorySelects();
+        renderCategoryManager();
+      }
+    });
+    document.getElementById('btnManagerNewCategory').addEventListener('click', () => {
+      openCategoryModal(ui.categoryManagerType, 'manager');
+    });
+    document.getElementById('categoryModal').addEventListener('click', (e) => {
+      if (e.target.id === 'categoryModal') e.currentTarget.classList.add('hidden');
+    });
+    document.getElementById('categoryForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('categoryModalError');
+      const name = document.getElementById('categoryModalName').value.trim();
+      const color = document.getElementById('categoryModalColor').value;
+      const ctx = ui.categoryModalContext || { type: 'expense', target: 'contas' };
+      const editId = document.getElementById('categoryModalEditId').value;
+      if (!name) {
+        errEl.textContent = 'Informe o nome da categoria.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      const cat = editId ? updateCategory(ctx.type, editId, name, color) : addCustomCategory(name, ctx.type, color);
+      if (!cat) {
+        errEl.textContent = editId ? 'Não foi possível editar a categoria.' : 'Não foi possível criar a categoria.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      errEl.classList.add('hidden');
+      document.getElementById('categoryModal').classList.add('hidden');
+      saveState();
+      if (ctx.target === 'tx') {
+        populateModalCategories(cat.id);
+        ui.txCategoryManual = true;
+      } else if (ctx.target === 'bill') {
+        populateBillCategories(cat.id);
+      }
+      render();
+      refreshOpenCategorySelects();
+      if (ctx.target === 'manager' && !document.getElementById('categoryManagerModal').classList.contains('hidden')) {
+        renderCategoryManager();
+      }
+    });
+
+    document.getElementById('btnResetCategory').addEventListener('click', () => {
+      const id = document.getElementById('categoryModalEditId').value;
+      const ctx = ui.categoryModalContext || {};
+      if (!id || !ctx.type) return;
+      if (state.categoryEdits && state.categoryEdits[id]) {
+        delete state.categoryEdits[id];
+      }
+      saveState();
+      document.getElementById('categoryModal').classList.add('hidden');
+      render();
+      refreshOpenCategorySelects();
+      if (ctx.target === 'manager' && !document.getElementById('categoryManagerModal').classList.contains('hidden')) {
+        renderCategoryManager();
+      }
+    });
+
     // Modal Orçamento
     document.getElementById('btnCloseBudgetModal').addEventListener('click', () => document.getElementById('budgetModal').classList.add('hidden'));
     document.getElementById('budgetModal').addEventListener('click', (e) => {
@@ -2629,7 +3717,7 @@
       const limitCents = C.parseBRL(document.getElementById('budgetLimitInput').value);
       const errEl = document.getElementById('budgetFormError');
       if (!limitCents) {
-        errEl.textContent = 'Informe um limite válido maior que zero (ex.: 2.500,00).';
+        errEl.textContent = 'Informe um limite válido maior que zero, como 2.500,00.';
         errEl.classList.remove('hidden');
         return;
       }
@@ -2887,64 +3975,33 @@
         status.textContent = 'Backup copiado para a área de transferência.';
         status.classList.remove('hidden');
       } catch {
-        const area = document.getElementById('backupPasteArea');
-        area.value = text;
-        area.select();
-        status.textContent = 'Texto colocado na caixa abaixo; copie manualmente.';
+        status.textContent = 'Não foi possível copiar automaticamente. Use a sincronização com a planilha.';
+        status.className = 'status-msg err';
         status.classList.remove('hidden');
       }
-    });
-
-    document.getElementById('btnValidateRestore').addEventListener('click', () => {
-      const raw = document.getElementById('backupPasteArea').value;
-      const errEl = document.getElementById('restoreError');
-      const confirmBox = document.getElementById('restoreConfirmBox');
-      errEl.classList.add('hidden');
-      confirmBox.classList.add('hidden');
-
-      const check = C.validateBackupPayload(raw);
-      if (!check.ok) {
-        errEl.textContent = check.error;
-        errEl.classList.remove('hidden');
-        ui.pendingRestoreState = null;
-        return;
-      }
-
-      ui.pendingRestoreState = check.state;
-      document.getElementById('restoreConfirmText').textContent =
-        `Backup válido (${check.state.transactions.length} lançamentos, ${check.state.goals.length} metas). Substituir os dados atuais?`;
-      confirmBox.classList.remove('hidden');
-    });
-
-    document.getElementById('btnConfirmRestore').addEventListener('click', () => {
-      if (!ui.pendingRestoreState) return;
-      state = ui.pendingRestoreState;
-      ui.pendingRestoreState = null;
-      document.getElementById('restoreConfirmBox').classList.add('hidden');
-      document.getElementById('backupPasteArea').value = '';
-      saveState();
-      render();
-      const status = document.getElementById('copyStatus');
-      status.textContent = 'Dados restaurados com sucesso.';
-      status.classList.remove('hidden');
-    });
-
-    document.getElementById('btnCancelRestore').addEventListener('click', () => {
-      ui.pendingRestoreState = null;
-      document.getElementById('restoreConfirmBox').classList.add('hidden');
     });
 
     const cloudCfg = loadCloudConfig();
     document.getElementById('cloudUrlInput').value = cloudCfg.url || '';
     document.getElementById('cloudTokenInput').value = cloudCfg.token || '';
     const saveCloudInputsDraft = () => {
-      saveCloudPatch({
-        url: document.getElementById('cloudUrlInput').value.trim(),
-        token: document.getElementById('cloudTokenInput').value.trim()
-      });
+      const url = document.getElementById('cloudUrlInput').value.trim();
+      const token = document.getElementById('cloudTokenInput').value.trim();
+      const prev = loadCloudConfig();
+      const patch = { url, token };
+      if (prev.url !== url || prev.token !== token) {
+        patch.lastLocalHash = '';
+        patch.lastRemoteHash = '';
+        patch.lastSyncAt = 0;
+        patch.lastRemoteUpdatedAt = '';
+        patch.cloudHasManifest = false;
+      }
+      saveCloudPatch(patch);
     };
     document.getElementById('cloudUrlInput').addEventListener('input', saveCloudInputsDraft);
     document.getElementById('cloudTokenInput').addEventListener('input', saveCloudInputsDraft);
+    document.getElementById('cloudUrlInput').addEventListener('change', saveCloudInputsDraft);
+    document.getElementById('cloudTokenInput').addEventListener('change', saveCloudInputsDraft);
     document.getElementById('fisioUrlInput').value = cloudCfg.fisioUrl || '';
     document.getElementById('fisioTokenInput').value = cloudCfg.fisioToken || '';
     const saveFisioInputsDraft = () => {
@@ -2956,6 +4013,8 @@
     };
     document.getElementById('fisioUrlInput').addEventListener('input', saveFisioInputsDraft);
     document.getElementById('fisioTokenInput').addEventListener('input', saveFisioInputsDraft);
+    document.getElementById('fisioUrlInput').addEventListener('change', saveFisioInputsDraft);
+    document.getElementById('fisioTokenInput').addEventListener('change', saveFisioInputsDraft);
     document.getElementById('maracajuUrlInput').value = cloudCfg.maracajuUrl || '';
     document.getElementById('maracajuTokenInput').value = cloudCfg.maracajuToken || '';
     const saveMaracajuInputsDraft = () => {
@@ -2966,6 +4025,8 @@
     };
     document.getElementById('maracajuUrlInput').addEventListener('input', saveMaracajuInputsDraft);
     document.getElementById('maracajuTokenInput').addEventListener('input', saveMaracajuInputsDraft);
+    document.getElementById('maracajuUrlInput').addEventListener('change', saveMaracajuInputsDraft);
+    document.getElementById('maracajuTokenInput').addEventListener('change', saveMaracajuInputsDraft);
     document.getElementById('faturasUrlInput').value = cloudCfg.faturasUrl || '';
     document.getElementById('faturasTokenInput').value = cloudCfg.faturasToken || '';
     const saveFaturasInputsDraft = () => {
@@ -2976,48 +4037,53 @@
     };
     document.getElementById('faturasUrlInput').addEventListener('input', saveFaturasInputsDraft);
     document.getElementById('faturasTokenInput').addEventListener('input', saveFaturasInputsDraft);
+    document.getElementById('faturasUrlInput').addEventListener('change', saveFaturasInputsDraft);
+    document.getElementById('faturasTokenInput').addEventListener('change', saveFaturasInputsDraft);
     document.getElementById('fisioAutoSyncCheck').checked = cloudCfg.fisioAutoSync !== false;
     document.getElementById('fisioAutoSyncCheck').addEventListener('change', (e) => {
       saveCloudPatch({ fisioAutoSync: e.target.checked });
     });
     document.getElementById('btnSyncFisioBackup').addEventListener('click', () => syncScarletFisio(false));
-    document.getElementById('btnImportFisioText').addEventListener('click', () => {
-      if (!S) return;
-      const raw = document.getElementById('fisioPasteArea').value.trim();
-      const status = document.getElementById('fisioImportStatus');
-      if (!raw) {
-        status.textContent = 'Cole o JSON do App Fisio antes de importar.';
-        status.className = 'status-msg err';
-        return;
-      }
+    document.getElementById('btnCloudSync').addEventListener('click', async () => {
+      const cfg = validateCloudInputs();
+      if (!cfg) return;
+      const res = await syncMainCloud({ auto: false, reason: 'manual' });
+      if (res && res.ok) refreshCloudUi();
+    });
+    document.getElementById('btnConfirmCloudPull').addEventListener('click', async () => {
+      if (!ui.cloudConflictMeta) return;
+      let remoteState = ui.cloudConflictRemote;
       try {
-        const parsed = C.stripProto(JSON.parse(raw));
-        state.scarletFisio = S.processFisioData(parsed);
-        document.getElementById('fisioPasteArea').value = '';
-        saveState();
-        render();
-        const boxRes = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
-        status.textContent = `Previsão calculada! Para ${C.MONTHS[ui.month].short}/${ui.year} (comp. ${boxRes.prevLabel}): ${formatBRLNumber(boxRes.valor)}.`;
-        status.className = 'status-msg ok';
-      } catch {
-        status.textContent = 'JSON inválido para o App Fisio.';
-        status.className = 'status-msg err';
+        if (!remoteState) {
+          const remote = await fetchCloudBackup(loadCloudConfig());
+          remoteState = remote.state;
+        }
+        await applyRemoteBackup(remoteState, ui.cloudConflictMeta.hash || '', ui.cloudConflictMeta.updatedAt || '');
+        ui.cloudLastMessage = 'Dados atualizados a partir da planilha.';
+        showCloudStatus('Dados atualizados a partir da planilha.', false);
+      } catch (err) {
+        showCloudStatus((err && err.message) || 'Não foi possível trazer o backup da planilha.', true);
       }
     });
-    document.getElementById('btnCloudPush').addEventListener('click', pushToCloud);
-    document.getElementById('btnCloudPull').addEventListener('click', pullFromCloud);
-    document.getElementById('btnConfirmCloudPull').addEventListener('click', () => {
-      if (!ui.pendingCloudState) return;
-      state = ui.pendingCloudState;
-      ui.pendingCloudState = null;
-      document.getElementById('cloudConfirmBox').classList.add('hidden');
-      saveState();
-      render();
-      showCloudStatus('Dados atualizados a partir da planilha.', false);
+    document.getElementById('btnConfirmCloudPush').addEventListener('click', async () => {
+      const cfg = loadCloudConfig();
+      if (!cloudConfigValid(cfg)) return;
+      try {
+        await pushCloudBackup(cfg, '', true);
+        clearCloudConflict();
+        showCloudStatus('Backup deste aparelho enviado para a planilha.', false);
+      } catch (err) {
+        showCloudStatus((err && err.message) || 'Não foi possível enviar o backup.', true);
+      }
     });
     document.getElementById('btnCancelCloudPull').addEventListener('click', () => {
-      ui.pendingCloudState = null;
-      document.getElementById('cloudConfirmBox').classList.add('hidden');
+      clearCloudConflict();
+    });
+    document.getElementById('btnSyncBanner').addEventListener('click', () => {
+      ui.tab = 'backup';
+      render();
+      const box = document.getElementById('cloudConfirmBox');
+      if (box && ui.cloudConflict) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
 
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -3163,7 +4229,7 @@
     // QR Code Modal
     document.getElementById('btnOpenQrScanner').addEventListener('click', () => {
       document.getElementById('qrManualInput').value = '';
-      document.getElementById('qrStatusMsg').textContent = 'Aponte a câmera para o QR Code da nota ou envie uma foto.';
+      document.getElementById('qrStatusMsg').textContent = 'Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link da SEFAZ.';
       document.getElementById('qrModal').classList.remove('hidden');
       startQrCamera();
     });
@@ -3186,6 +4252,24 @@
     document.getElementById('btnParseQrManual').addEventListener('click', () => {
       const txt = document.getElementById('qrManualInput').value.trim();
       if (txt) processScannedText(txt);
+    });
+    document.getElementById('btnQrPasteSefaz').addEventListener('click', pasteSefazFromClipboard);
+    document.getElementById('btnQrOpenSefaz').addEventListener('click', openSefazFromQrModal);
+
+    document.getElementById('btnCopySefazLink').addEventListener('click', async () => {
+      const url = document.getElementById('purchaseNfeUrl').value.trim();
+      const key = document.getElementById('purchaseNfeKey').value.trim();
+      const value = url || key;
+      if (!value) return;
+      const btn = document.getElementById('btnCopySefazLink');
+      try {
+        await navigator.clipboard.writeText(value);
+        btn.textContent = 'Copiado!';
+        setTimeout(() => { btn.textContent = url ? 'Copiar link da SEFAZ' : 'Copiar chave da nota'; }, 1800);
+      } catch (_) {
+        btn.textContent = 'Não foi possível copiar';
+        setTimeout(() => { btn.textContent = url ? 'Copiar link da SEFAZ' : 'Copiar chave da nota'; }, 1800);
+      }
     });
 
     // Ajustar / Histórico / Encerrar ciclo VA & VR
@@ -3224,62 +4308,12 @@
       }
     });
 
-    // Importar backup do Maracaju (VA/VR & Notas) — texto ou planilha
+    // Sincronizar planilha do Maracaju
     document.getElementById('btnPullMaracajuCloud').addEventListener('click', async () => {
-      const url = document.getElementById('maracajuUrlInput').value.trim();
-      const token = document.getElementById('maracajuTokenInput').value.trim();
-      const status = document.getElementById('maracajuImportStatus');
-      if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
-        status.textContent = 'Informe a URL do Apps Script e o Token do Maracaju.';
-        status.className = 'status-msg err';
-        return;
+      const res = await syncMaracajuSource(false);
+      if (res.ok && res.changed && cloudConfigValid(loadCloudConfig())) {
+        scheduleCloudSync(1200);
       }
-      status.textContent = 'Buscando notas e VA/VR do Maracaju...';
-      status.className = 'status-msg ok';
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'restore', token })
-        });
-        const json = await res.json();
-        if (!res.ok || json.status !== 'success' || !json.data) {
-          status.textContent = (json && json.message) || 'Não foi possível ler o backup do Maracaju.';
-          status.className = 'status-msg err';
-          return;
-        }
-        const merged = C.mergeMaracajuBackupPayload(state, json.data);
-        if (!merged.ok) {
-          status.textContent = merged.error;
-          status.className = 'status-msg err';
-          return;
-        }
-        state = merged.state;
-        saveState();
-        render();
-        status.textContent = `Importado da planilha do Maracaju: ${merged.addedCount} novas notas (${merged.totalPurchases} no total) e VA/VR.`;
-        status.className = 'status-msg ok';
-      } catch {
-        status.textContent = 'Erro de conexão ao acessar a planilha do Maracaju.';
-        status.className = 'status-msg err';
-      }
-    });
-
-    document.getElementById('btnImportMaracajuText').addEventListener('click', () => {
-      const raw = document.getElementById('maracajuPasteArea').value;
-      const status = document.getElementById('maracajuImportStatus');
-      const res = C.mergeMaracajuBackupPayload(state, raw);
-      if (!res.ok) {
-        status.textContent = res.error;
-        status.className = 'status-msg err';
-        return;
-      }
-      state = res.state;
-      document.getElementById('maracajuPasteArea').value = '';
-      saveState();
-      render();
-      status.textContent = `Importado do Maracaju: ${res.addedCount} novas notas (${res.totalPurchases} no total) e configurações de VA/VR.`;
-      status.className = 'status-msg ok';
     });
 
     // Faturas: modal edição/adição, perfil, CSV/OFX, calculadora, combo, categorização, notas e import backup
@@ -3356,6 +4390,7 @@
       document.getElementById('btnFaturaOpenImport').addEventListener('click', () => {
         const f = F.ensureFaturasState(state);
         document.getElementById('faturaImportMonth').innerHTML = buildMonthOptionsHtml(f, F.getDefaultInvoiceMonth(f));
+        rebuildChipSelect(document.getElementById('faturaImportMonth'));
         document.getElementById('faturaImportPreview').innerHTML = '';
         ui.pendingCsvItems = [];
         document.getElementById('faturaImportModal').classList.remove('hidden');
@@ -3378,13 +4413,14 @@
         }
         const inferred = F.inferTargetMonthFromItems(parsed, f);
         if (inferred) document.getElementById('faturaImportMonth').value = String(inferred);
+        syncChipSelect(document.getElementById('faturaImportMonth'));
         const mIdx = Number(document.getElementById('faturaImportMonth').value) || F.getDefaultInvoiceMonth(f);
         const existing = F.getMonthItems(f, mIdx);
         ui.pendingCsvItems = parsed.map((c) => ({ ...c, match: F.detectItemMatch(c, existing) }));
         document.getElementById('faturaImportPreview').innerHTML = `
           <div style="font-size:12.5px;margin-bottom:8px;">Encontrados <strong>${ui.pendingCsvItems.length}</strong> itens para <strong>${C.escapeHtml(F.getMonthName(mIdx))}</strong>:</div>
           <div class="items-mini" style="max-height:180px;overflow-y:auto;">
-            ${ui.pendingCsvItems.map((it, i) => `<label class="check-row" style="padding:3px 0;"><input type="checkbox" data-csv-idx="${i}" ${it.match.type === 'exact' ? '' : 'checked'}><span>${C.escapeHtml(it.desc)} — <strong>${C.escapeHtml(formatBRLNumber(it.val))}</strong> ${it.match.type === 'exact' ? '(já existe)' : ''}</span></label>`).join('')}
+            ${ui.pendingCsvItems.map((it, i) => `<label class="check-row" style="padding:3px 0;"><input type="checkbox" data-csv-idx="${i}" ${it.match.type === 'exact' ? '' : 'checked'}><span>${C.escapeHtml(it.desc)} — <strong>${C.escapeHtml(formatBRLNumber(it.val))}</strong> ${it.match.type === 'exact' ? '· já existe' : ''}</span></label>`).join('')}
           </div>
           <button type="button" class="btn" id="btnConfirmCsvImport" style="width:100%;margin-top:8px;">Adicionar marcados na fatura</button>
         `;
@@ -3455,21 +4491,60 @@
 
       document.getElementById('btnCloseFaturaCat').addEventListener('click', () => document.getElementById('faturaCatModal').classList.add('hidden'));
       document.getElementById('btnCloseFaturaNewCat').addEventListener('click', () => document.getElementById('faturaNewCatModal').classList.add('hidden'));
-      document.getElementById('btnFaturaNewCat').addEventListener('click', () => document.getElementById('faturaNewCatModal').classList.remove('hidden'));
+
+      function openFaturaNewCatModal(editId) {
+        const f = F.ensureFaturasState(state);
+        const emojiEl = document.getElementById('newCatEmoji');
+        const colorEl = document.getElementById('newCatColor');
+        const labelEl = document.getElementById('newCatLabel');
+        const customs = f.userCategories || [];
+        const editing = editId ? customs.find((c) => c.id === editId) : null;
+        document.getElementById('faturaNewCatForm').reset();
+        document.getElementById('faturaNewCatEditId').value = editing ? editing.id : '';
+        document.getElementById('faturaNewCatTitle').textContent = editing ? 'Editar categoria de gastos' : 'Nova categoria de gastos';
+        document.getElementById('btnSaveFaturaCat').textContent = editing ? 'Salvar alterações' : 'Criar categoria';
+        emojiEl.value = editing ? (editing.emoji || '🏷️') : '🏷️';
+        colorEl.value = editing ? (editing.color || '#B5542E') : '#B5542E';
+        labelEl.value = editing ? (editing.label || editing.name || '') : '';
+        const existing = document.getElementById('faturaNewCatExisting');
+        existing.innerHTML = customs.length
+          ? customs.map((c) => `<button type="button" class="btn-sm" data-edit-fatura-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label || c.name || 'Categoria')}</button>`).join('')
+          : '<span class="page-sub" style="margin:0;">Nenhuma categoria personalizada ainda.</span>';
+        document.getElementById('faturaNewCatModal').classList.remove('hidden');
+        labelEl.focus();
+      }
+
+      document.getElementById('btnFaturaNewCat').addEventListener('click', () => openFaturaNewCatModal(''));
+      document.getElementById('faturaNewCatExisting').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-edit-fatura-cat]');
+        if (btn) openFaturaNewCatModal(btn.dataset.editFaturaCat);
+      });
       document.getElementById('faturaNewCatForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const f = F.ensureFaturasState(state);
         const label = document.getElementById('newCatLabel').value.trim().slice(0, 36);
         if (!label) return;
-        const id = 'uc_' + Date.now().toString(36);
-        f.userCategories.push({
-          id,
-          label,
-          emoji: document.getElementById('newCatEmoji').value.trim() || '🏷️',
-          color: document.getElementById('newCatColor').value || '#B5542E'
-        });
+        const emoji = document.getElementById('newCatEmoji').value.trim() || '🏷️';
+        const color = document.getElementById('newCatColor').value || '#B5542E';
+        const editId = document.getElementById('faturaNewCatEditId').value;
+        if (editId) {
+          const target = (f.userCategories || []).find((c) => c.id === editId);
+          if (target) {
+            target.label = label;
+            target.name = label;
+            target.emoji = emoji;
+            target.color = color;
+          }
+        } else {
+          f.userCategories.push({
+            id: 'uc_' + Date.now().toString(36),
+            label,
+            name: label,
+            emoji,
+            color
+          });
+        }
         saveState();
-        document.getElementById('faturaNewCatForm').reset();
         document.getElementById('faturaNewCatModal').classList.add('hidden');
         renderGastosCategorization(f);
       });
@@ -3480,6 +4555,7 @@
         document.getElementById('newRuleCat').innerHTML = F.getAllCategories(f).map((c) =>
           `<option value="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</option>`
         ).join('');
+        rebuildChipSelect(document.getElementById('newRuleCat'));
         document.getElementById('faturaRuleModal').classList.remove('hidden');
       });
       document.getElementById('faturaRuleForm').addEventListener('submit', (e) => {
@@ -3522,59 +4598,25 @@
           renderGastosCategorization(F.ensureFaturasState(state));
         });
       });
-
-      // Importar backup do Faturas (Apps Script v2 GET ?action=restore&token= ou JSON colado)
-      document.getElementById('btnPullFaturasCloud').addEventListener('click', async () => {
-        const url = document.getElementById('faturasUrlInput').value.trim();
-        const token = document.getElementById('faturasTokenInput').value.trim();
-        const status = document.getElementById('faturasImportStatus');
-        if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
-          status.textContent = 'Informe a URL do Apps Script e o Token do Faturas.';
-          status.className = 'status-msg err';
-          return;
+      document.getElementById('btnGastosClearFilters').addEventListener('click', () => {
+        ui.gastosOrigin = 'all';
+        ui.gastosMonth = 'all';
+        ui.gastosCat = 'all';
+        ui.gastosSearch = '';
+        document.getElementById('gastosSearchInput').value = '';
+        const originSel = document.getElementById('gastosOriginSelect');
+        if (originSel) {
+          originSel.value = 'all';
+          syncChipSelect(originSel);
         }
-        status.textContent = 'Buscando histórico e categorias do Faturas...';
-        status.className = 'status-msg ok';
-        try {
-          const res = await fetch(`${url}?action=restore&token=${encodeURIComponent(token)}`);
-          const json = await res.json();
-          if (!res.ok || !json || !json.ok) {
-            status.textContent = (json && json.error) || 'Não foi possível ler o backup do Faturas.';
-            status.className = 'status-msg err';
-            return;
-          }
-          const merged = F.mergeFaturasBackupPayload(state, json);
-          if (!merged.ok) {
-            status.textContent = merged.error;
-            status.className = 'status-msg err';
-            return;
-          }
-          state = merged.state;
-          saveState();
-          render();
-          status.textContent = `Importado do Faturas: ${merged.extraCount} compras extras e ${merged.histCount} simulações no histórico.`;
-          status.className = 'status-msg ok';
-        } catch {
-          status.textContent = 'Erro de conexão ao acessar a planilha do Faturas.';
-          status.className = 'status-msg err';
-        }
+        renderGastosCategorization(F.ensureFaturasState(state));
       });
 
-      document.getElementById('btnImportFaturasText').addEventListener('click', () => {
-        const raw = document.getElementById('faturasPasteArea').value;
-        const status = document.getElementById('faturasImportStatus');
-        const res = F.mergeFaturasBackupPayload(state, raw);
-        if (!res.ok) {
-          status.textContent = res.error;
-          status.className = 'status-msg err';
-          return;
+      document.getElementById('btnPullFaturasCloud').addEventListener('click', async () => {
+        const res = await syncFaturasSource(false);
+        if (res.ok && res.changed && cloudConfigValid(loadCloudConfig())) {
+          scheduleCloudSync(1200);
         }
-        state = res.state;
-        document.getElementById('faturasPasteArea').value = '';
-        saveState();
-        render();
-        status.textContent = `Importado do Faturas: ${res.extraCount} compras extras e ${res.histCount} simulações no histórico.`;
-        status.className = 'status-msg ok';
       });
     }
   }
@@ -3607,40 +4649,18 @@
     });
   }
 
-  async function autoPullCloudOnOpen() {
-    const cfg = loadCloudConfig();
-    if (!cfg.url || !cfg.token) return;
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(cfg.url) || cfg.token.length < 16) return;
-    try {
-      const res = await fetch(cfg.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'restore', token: cfg.token })
-      });
-      const data = await res.json();
-      if (!res.ok || !data || !data.ok || !data.payload) return;
-      const check = C.validateBackupPayload(JSON.stringify(data.payload));
-      if (!check.ok) return;
-      // Preserva scarletFisio local se a nuvem ainda não tiver
-      if (!check.state.scarletFisio && state.scarletFisio) {
-        check.state.scarletFisio = state.scarletFisio;
-      }
-      state = check.state;
-      saveState();
-      render();
-    } catch {
-      // Silencioso na abertura para não bloquear uso offline
-    }
-  }
-
   bindEvents();
+  enhanceAllSelects();
+  initModalBackGuard();
+  applyPrivacyFlags();
   render();
   registerSW();
-  autoPullCloudOnOpen();
-  {
-    const initCloud = loadCloudConfig();
-    if (initCloud.fisioUrl && initCloud.fisioToken && initCloud.fisioAutoSync !== false && !initCloud.fisioAuthBlocked) {
-      syncScarletFisio(true);
-    }
-  }
+  updatePrivacyButtons();
+  autoSyncOnOpen();
+  window.addEventListener('online', () => {
+    if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(500);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && cloudConfigValid(loadCloudConfig())) scheduleCloudSync(800);
+  });
 })();

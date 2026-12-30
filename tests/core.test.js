@@ -468,3 +468,74 @@ test('formas de recebimento/pagamento: receita aceita PIX/transferência e despe
   const sum = C.calcMonthSummary(res.state, 2027, 0, 'todos', new Date(2027, 0, 25));
   assert.equal(sum.entrouCents, 250000);
 });
+
+test('categorias personalizadas de receita e gasto sobrevivem ao backup e aos orçamentos', () => {
+  const state = C.createEmptyState();
+  state.customCategories = [
+    { id: 'uc_freela', label: 'Freela', type: 'income', color: '#2E6F40' },
+    { id: 'uc_academia', label: 'Academia', type: 'expense', color: '#A63A3A' }
+  ];
+  state.transactions.push(
+    { id: 'tx_freela', type: 'income', amountCents: 120000, category: 'uc_freela', owner: 'matheus', description: 'Freela', date: '2026-12-15', createdAt: 1 },
+    { id: 'tx_acad', type: 'expense', amountCents: 15000, category: 'uc_academia', owner: 'matheus', description: 'Academia', date: '2026-12-16', createdAt: 2 }
+  );
+  state.bills = [{ id: 'bill_acad', name: 'Academia', amountCents: 15000, dueDay: 5, category: 'uc_academia', owner: 'matheus', variableAmount: false, startMonth: '2026-12', active: true, createdAt: 3 }];
+  state.budgets = C.setCategoryBudgetCents(state.budgets, 'uc_academia', 2026, 11, 20000);
+
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.customCategories.length, 2);
+  assert.equal(res.state.transactions[0].category, 'uc_freela');
+  assert.equal(res.state.transactions[1].category, 'uc_academia');
+  assert.equal(res.state.bills[0].category, 'uc_academia');
+  assert.equal(C.getEffectiveBudgetCents(res.state.budgets, 'uc_academia', 2027, 0), 20000);
+  const list = C.calcBudgetStatusList(res.state, 2026, 11, 'todos');
+  const acad = list.find((c) => c.id === 'uc_academia');
+  assert.ok(acad);
+  assert.equal(acad.label, 'Academia');
+  assert.equal(acad.spentCents, 15000);
+  const info = C.getCategoryInfo('income', 'uc_freela', res.state);
+  assert.equal(info.label, 'Freela');
+});
+
+test('categorias padrão podem ser renomeadas e trocar de cor mantendo o mesmo id', () => {
+  const state = C.createEmptyState();
+  state.categoryEdits = { casa: { label: 'Lar', color: '#123456' } };
+  state.transactions.push({ id: 'tx_casa', type: 'expense', amountCents: 10000, category: 'casa', owner: 'casal', description: 'Aluguel', date: '2026-12-05', createdAt: 1 });
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.categoryEdits.casa.label, 'Lar');
+  const info = C.getCategoryInfo('expense', 'casa', res.state);
+  assert.equal(info.label, 'Lar');
+  assert.equal(info.color, '#123456');
+  const budgetList = C.calcBudgetStatusList(res.state, 2026, 11, 'todos');
+  assert.equal(budgetList.find((c) => c.id === 'casa').label, 'Lar');
+});
+
+test('feriados nacionais, estaduais e municipais aparecem por mês', () => {
+  const jan = B.getHolidaysForMonth(2026, 0);
+  assert.ok(jan.some((h) => h.date === '2026-01-01' && h.scope === 'Nacional'));
+  assert.ok(jan.some((h) => h.date === '2026-01-20' && /Ribeirão Preto/.test(h.scope)));
+  const jun = B.getHolidaysForMonth(2026, 5);
+  assert.ok(jun.some((h) => h.date === '2026-06-19' && /Ribeirão Preto/.test(h.scope)));
+  const jul = B.getHolidaysForMonth(2026, 6);
+  assert.ok(jul.some((h) => h.date === '2026-07-09' && h.scope === 'São Paulo'));
+  const ago = B.getHolidaysForMonth(2026, 7);
+  assert.ok(ago.some((h) => h.date === '2026-08-15' && /São Carlos/.test(h.scope)));
+  const nov = B.getHolidaysForMonth(2026, 10);
+  assert.ok(nov.some((h) => h.date === '2026-11-04' && /São Carlos/.test(h.scope)));
+  assert.ok(nov.some((h) => h.date === '2026-11-20' && h.scope === 'Nacional'));
+  const corpus = B.getHolidaysForMonth(2026, 5).find((h) => h.name === 'Corpus Christi');
+  assert.ok(corpus && /Ribeirão Preto/.test(corpus.scope) && /São Carlos/.test(corpus.scope));
+});
+
+test('modo ocultar valores mascara reais sem alterar cálculos', () => {
+  const cents = 123456;
+  C.setHideValues(true);
+  assert.equal(C.formatBRL(cents), 'R$ ••••');
+  B.setHideValues(true);
+  assert.equal(B.formatCurrencyBRL(1234.56), 'R$ ••••');
+  C.setHideValues(false);
+  B.setHideValues(false);
+  assert.equal(C.formatBRL(cents), 'R$ 1.234,56');
+});

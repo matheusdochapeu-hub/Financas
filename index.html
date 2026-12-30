@@ -9,8 +9,8 @@
   <meta name="theme-color" content="#B5542E">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Finanças">
-  <title>Finanças · Scarlet &amp; Matheus</title>
+  <meta name="apple-mobile-web-app-title" content="S & M Finanças">
+  <title>S &amp; M Finanças</title>
   <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg">
   <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <link rel="manifest" href="./manifest.json">
@@ -231,6 +231,25 @@
       flex-direction: column;
       gap: 8px;
     }
+    .period-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .period-caption { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+    .period-current { font-size: 20px; font-weight: 700; margin-top: 2px; }
+    .period-years { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px 0; }
+    .period-years::-webkit-scrollbar { display: none; }
+    .year-chip {
+      flex: 0 0 auto;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 6px 12px;
+      min-height: 38px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .year-chip.active { background: var(--accent); border-color: var(--accent); color: #FFF; }
     .year-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .year-select {
       font-family: inherit;
@@ -493,6 +512,7 @@
       padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
       max-height: 92vh;
       overflow-y: auto;
+      overscroll-behavior: contain;
     }
     @media (min-width: 640px) { .modal-box { border-radius: 18px; padding: 20px; } }
     .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
@@ -679,6 +699,13 @@
       gap: 10px;
       margin-bottom: 14px;
     }
+    .kpi { border-radius: 12px; padding: 12px; border: 1px solid rgba(0, 0, 0, 0.06); background: var(--surface); }
+    .kpi.k-in { background: var(--green-bg); color: var(--green-fg); }
+    .kpi.k-out { background: var(--red-bg); color: var(--red-fg); }
+    .kpi.k-pay { background: var(--orange-bg); color: var(--orange-fg); }
+    .kpi.k-save { background: var(--yellow-bg); color: var(--yellow-fg); }
+    .kpi .kpi-lbl { opacity: 0.9; }
+    .kpi .kpi-val { font-size: 18px; line-height: 1.25; }
     @media (min-width: 640px) {
       .fatura-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
@@ -733,14 +760,126 @@
     .svg-bars-wrap { width: 100%; overflow-x: auto; padding-top: 6px; }
 
     .empty-txt { font-size: 13px; color: var(--muted); padding: 12px 0; }
+
+    /* Ajustes de UX mobile e componentes novos */
+    .fab-privacy {
+      right: 18px;
+      bottom: calc(var(--nav-h) + 80px + env(safe-area-inset-bottom));
+      width: 44px;
+      height: 44px;
+      font-size: 20px;
+      background: var(--surface);
+      color: var(--accent);
+      border: 1px solid var(--line);
+      box-shadow: 0 2px 8px rgba(45, 32, 26, 0.14);
+    }
+    .fab-privacy:hover { background: var(--accent-soft); }
+    @media (min-width: 768px) {
+      .fab-privacy { bottom: 90px; right: 28px; }
+    }
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .input-with-action { display: flex; gap: 8px; align-items: stretch; }
+    .input-with-action .select { flex: 1; min-width: 0; }
+    .input-with-action .chip-select { flex: 1; min-width: 0; }
+    .native-select-hidden { display: none !important; }
+    .chip-select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 7px;
+    }
+    .chip-select-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip-select.chip-select-many .chip-select-row { max-height: 176px; overflow-y: auto; padding-right: 2px; }
+    .chip-btn {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 10px;
+      min-height: 36px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .chip-btn.active { background: var(--accent); border-color: var(--accent); color: #FFF; }
+    .chip-btn:active { transform: scale(0.98); }
+    .chip-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .category-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .category-manage-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+    .category-manage-row:first-child { border-top: 0; }
+    .category-manage-row .cat-tag { overflow-wrap: anywhere; }
+    .fatura-cat-existing { display: flex; flex-wrap: wrap; gap: 6px; }
+    .fatura-cat-existing .btn-sm { min-height: 36px; }
+    .input-with-action .btn-sm { flex: 0 0 auto; white-space: nowrap; }
+    .month-nav { display: flex; gap: 6px; align-items: center; }
+    .month-nav .btn-sm { min-width: 40px; min-height: 38px; font-size: 15px; }
+    .cal-cell { min-height: 68px; position: relative; }
+    .cal-cell.weekend { background: #F7F1EC; }
+    .cal-cell.holiday { background: #FFF3E6; border-color: #E7C2A7; }
+    .cal-cell.today { border-width: 2px; box-shadow: 0 0 0 2px var(--accent-soft); }
+    .cal-top { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+    .cal-holiday { font-size: 8.5px; line-height: 1.15; font-weight: 700; color: var(--orange-fg); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .cal-today-badge { font-size: 8px; font-weight: 800; color: var(--accent); text-transform: uppercase; }
+    .cal-legend { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 12px; font-size: 11px; color: var(--muted); }
+    .cal-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .cal-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+    .holiday-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line-soft); font-size: 13px; }
+    .holiday-row:first-child { border-top: 0; padding-top: 2px; }
+    .holiday-date { font-weight: 800; color: var(--accent-hover); min-width: 42px; }
+    .holiday-scope { font-size: 11px; color: var(--muted); }
+    .qr-actions, .qr-manual-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .qr-manual-actions .btn, .qr-manual-actions .btn-ghost { flex: 1 1 130px; }
+    .nfe-link-box { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--bg); }
+    .consolidado-row { display: grid; grid-template-columns: 76px repeat(3, minmax(0, 1fr)); gap: 8px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
+    .consolidado-row:first-child { border-top: 0; }
+    .consolidado-row span { color: var(--muted); }
+    .consolidado-row .neg { color: var(--red-fg); font-weight: 700; }
+    .consolidado-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+    @media (max-width: 480px) {
+      .consolidado-row { grid-template-columns: 1fr 1fr; gap: 3px 8px; }
+      .consolidado-row strong { grid-column: 1 / -1; }
+    }
+    .tx-actions { flex-wrap: wrap; justify-content: flex-end; }
+    .tx-right { min-width: 0; }
+    .privacy-inline { white-space: nowrap; }
+    .seg-btn, .btn, .btn-ghost { touch-action: manipulation; }
+    .filter-card .seg-row { align-items: end; }
+    @media (max-width: 767px) {
+      .input, .select, .textarea { font-size: 16px; }
+      .btn-sm { min-height: 38px; padding: 7px 10px; font-size: 12.5px; }
+      .btn, .btn-ghost { min-height: 46px; }
+      .main-area { padding-left: 12px; padding-right: 12px; }
+      .page-title { font-size: 22px; }
+      .card { padding: 14px; }
+      .modal-head .btn-sm { min-height: 36px; }
+      .top-row { align-items: flex-start; }
+      .owner-pills { max-width: 100%; overflow-x: auto; }
+    }
+    @media (max-width: 520px) {
+      .filter-card .seg-row { grid-template-columns: 1fr; gap: 0; }
+      .filter-card .seg-row .field:last-child { margin-bottom: 0; }
+      .seg-row-3 .seg-btn { padding-left: 6px; padding-right: 6px; font-size: 13px; }
+      .months-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+      .hero-value { font-size: 29px; }
+      .fatura-month-head { align-items: flex-start; }
+      .fatura-kpi-grid { grid-template-columns: 1fr 1fr; }
+      .calc-table { font-size: 11.5px; }
+    }
+    @media (max-width: 380px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .owner-pills .pill-btn { padding: 6px 9px; font-size: 11px; }
+    }
   </style>
 </head>
 <body>
   <div class="app-shell">
     <nav class="side-nav" aria-label="Navegação principal">
       <div class="brand-block">
-        <div class="brand-title serif">Finanças</div>
-        <div class="brand-sub">Scarlet &amp; Matheus</div>
+        <div class="brand-title serif">S &amp; M</div>
+        <div class="brand-sub">Finanças</div>
       </div>
       <button type="button" class="nav-btn active" data-tab="inicio">
         <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -791,6 +930,11 @@
           <button type="button" class="btn-sm" id="btnApplyUpdate">Atualizar</button>
         </div>
 
+        <div id="syncBanner" class="update-banner hidden" role="status">
+          <span id="syncBannerText"></span>
+          <button type="button" class="btn-sm" id="btnSyncBanner">Abrir backup</button>
+        </div>
+
         <!-- Tela: Início -->
         <section id="view-inicio" class="tab-view">
           <div class="top-row">
@@ -803,6 +947,7 @@
               <button type="button" class="pill-btn" data-owner-filter="matheus">Matheus</button>
               <button type="button" class="pill-btn" data-owner-filter="scarlet">Scarlet</button>
             </div>
+            <button type="button" class="btn-sm privacy-inline" data-toggle-values aria-label="Ocultar valores">🙈 Ocultar</button>
           </div>
 
           <div id="periodContainer"></div>
@@ -841,6 +986,13 @@
             </div>
           </div>
 
+          <div id="consolidadoCard" class="card hidden">
+            <div class="card-head">
+              <h2 class="card-title serif">Consolidado por pessoa</h2>
+            </div>
+            <div id="consolidadoBox"></div>
+          </div>
+
           <div class="grid-2">
             <div class="card">
               <div class="card-head">
@@ -860,7 +1012,7 @@
 
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title serif">VA &amp; VR (Benefícios)</h2>
+              <h2 class="card-title serif">VA &amp; VR</h2>
               <button type="button" class="btn-sm" id="btnGoBeneficios">Abrir VA &amp; VR</button>
             </div>
             <div id="homeBenefitsBox"></div>
@@ -869,8 +1021,8 @@
           <div class="card forecast-card" id="scarletFisioCard">
             <div class="card-head">
               <div>
-                <h2 class="card-title serif">Atendimentos Fisio (Scarlet)</h2>
-                <div id="scarletFisioSub" class="page-sub" style="margin:2px 0 0;">Previsão vinda do mês anterior (valor real lançado manualmente)</div>
+                <h2 class="card-title serif">Atendimentos Fisio da Scarlet</h2>
+                <div id="scarletFisioSub" class="page-sub" style="margin:2px 0 0;">Previsão vinda do mês anterior · valor real lançado manualmente</div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="btn-sm" id="btnSyncFisioHome">↻ Atualizar</button>
@@ -896,10 +1048,17 @@
               <h1 class="page-title serif">Extrato</h1>
               <div id="extratoPeriodLabel" class="page-sub"></div>
             </div>
-            <div class="owner-pills" role="group" aria-label="Filtrar tipo">
-              <button type="button" class="pill-btn active" data-type-filter="all">Todos</button>
-              <button type="button" class="pill-btn" data-type-filter="income">Receitas</button>
-              <button type="button" class="pill-btn" data-type-filter="expense">Despesas</button>
+            <div class="header-actions">
+              <div class="month-nav" role="group" aria-label="Navegar meses">
+                <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior">‹</button>
+                <button type="button" class="btn-sm" data-period-today>Hoje</button>
+                <button type="button" class="btn-sm" data-period-step="1" aria-label="Próximo mês">›</button>
+              </div>
+              <div class="owner-pills" role="group" aria-label="Filtrar tipo">
+                <button type="button" class="pill-btn active" data-type-filter="all">Todos</button>
+                <button type="button" class="pill-btn" data-type-filter="income">Receitas</button>
+                <button type="button" class="pill-btn" data-type-filter="expense">Despesas</button>
+              </div>
             </div>
           </div>
 
@@ -916,6 +1075,11 @@
             <div>
               <h1 class="page-title serif">Orçamento</h1>
               <div id="budgetPeriodLabel" class="page-sub"></div>
+            </div>
+            <div class="month-nav" role="group" aria-label="Navegar meses">
+              <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior">‹</button>
+              <button type="button" class="btn-sm" data-period-today>Hoje</button>
+              <button type="button" class="btn-sm" data-period-step="1" aria-label="Próximo mês">›</button>
             </div>
           </div>
           <p class="page-sub" style="margin-top:0;margin-bottom:14px;">
@@ -945,17 +1109,33 @@
               <h1 class="page-title serif">Contas</h1>
               <div id="billsPeriodLabel" class="page-sub"></div>
             </div>
-            <button type="button" class="btn" id="btnOpenNewBill">Nova conta</button>
+            <div class="header-actions">
+              <button type="button" class="btn-ghost" id="btnNewCategoryContas">Categorias</button>
+              <button type="button" class="btn" id="btnOpenNewBill">Nova conta</button>
+            </div>
           </div>
           <div id="billsSummaryStrip" class="page-sub" style="margin-bottom:12px;"></div>
           <div class="card">
             <div class="card-head">
               <h2 class="card-title serif">Calendário do mês</h2>
+              <div class="month-nav" role="group" aria-label="Navegar meses">
+                <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior">‹</button>
+                <button type="button" class="btn-sm" data-period-today>Hoje</button>
+                <button type="button" class="btn-sm" data-period-step="1" aria-label="Próximo mês">›</button>
+              </div>
             </div>
             <div class="cal-weekdays">
               <span>Dom</span><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span>
             </div>
             <div id="billsCalendar" class="cal-grid"></div>
+            <div id="calendarLegend" class="cal-legend"></div>
+          </div>
+          <div class="card" id="holidaysCard">
+            <div class="card-head">
+              <h2 class="card-title serif">Feriados do mês</h2>
+              <span class="page-sub" style="margin:0;">Nacionais, Ribeirão Preto e São Carlos</span>
+            </div>
+            <div id="holidaysList"></div>
           </div>
           <div class="card">
             <div class="card-head">
@@ -985,7 +1165,7 @@
             <div class="grid-2" style="gap:10px;">
               <div class="kpi-card green" style="padding:14px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span class="kpi-lbl">Vale Alimentação (VA)</span>
+                  <span class="kpi-lbl">Vale Alimentação</span>
                   <span id="vaTagInfo" class="kpi-sub" style="margin:0;"></span>
                 </div>
                 <div id="vaBalanceVal" class="kpi-val serif" style="font-size:24px;margin:4px 0;">R$ 0,00</div>
@@ -994,7 +1174,7 @@
               </div>
               <div class="kpi-card orange" style="padding:14px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span class="kpi-lbl">Vale Refeição (VR)</span>
+                  <span class="kpi-lbl">Vale Refeição</span>
                   <span id="vrTagInfo" class="kpi-sub" style="margin:0;"></span>
                 </div>
                 <div id="vrBalanceVal" class="kpi-val serif" style="font-size:24px;margin:4px 0;">R$ 0,00</div>
@@ -1077,17 +1257,17 @@
                 </div>
                 <div class="seg-row">
                   <div class="field">
-                    <label for="calcCashPrice">Preço à vista (R$)</label>
+                    <label for="calcCashPrice">Preço à vista</label>
                     <input id="calcCashPrice" class="input" type="text" inputmode="decimal" placeholder="1.800,00" value="1.800,00">
                   </div>
                   <div class="field">
-                    <label for="calcDiscountPct">Ou desconto à vista (%)</label>
+                    <label for="calcDiscountPct">Desconto à vista</label>
                     <input id="calcDiscountPct" class="input" type="text" inputmode="decimal" placeholder="0">
                   </div>
                 </div>
                 <div class="seg-row">
                   <div class="field">
-                    <label for="calcInstTotal">Total parcelado (R$)</label>
+                    <label for="calcInstTotal">Total parcelado</label>
                     <input id="calcInstTotal" class="input" type="text" inputmode="decimal" placeholder="2.000,00" value="2.000,00">
                   </div>
                   <div class="field">
@@ -1099,23 +1279,23 @@
                   <div class="field">
                     <label for="calcPayType">Forma do à vista</label>
                     <select id="calcPayType" class="select">
-                      <option value="card1x">Cartão 1x (gera milhas)</option>
+                      <option value="card1x">Cartão 1x com milhas</option>
                       <option value="pix">PIX / Dinheiro</option>
                       <option value="boletos">Entrada + boletos</option>
                     </select>
                   </div>
                   <div class="field">
-                    <label for="calcInvestRate">Rendimento líquido (% a.a.)</label>
+                    <label for="calcInvestRate">Rendimento líquido ao ano</label>
                     <input id="calcInvestRate" class="input" type="text" inputmode="decimal" value="12,11">
                   </div>
                 </div>
                 <div id="calcBoletosRow" class="seg-row hidden">
                   <div class="field">
-                    <label for="calcBoletoEntry">Entrada hoje (R$)</label>
+                    <label for="calcBoletoEntry">Entrada hoje</label>
                     <input id="calcBoletoEntry" class="input" type="text" inputmode="decimal" value="0,00">
                   </div>
                   <div class="field">
-                    <label for="calcBoletoInterval">Intervalo boletos (dias)</label>
+                    <label for="calcBoletoInterval">Intervalo entre boletos</label>
                     <input id="calcBoletoInterval" class="input" type="number" min="1" max="90" value="30">
                   </div>
                 </div>
@@ -1136,11 +1316,11 @@
             <div class="card">
               <div class="card-head">
                 <h2 class="card-title serif">Histórico de simulações</h2>
-                <button type="button" class="btn-sm" id="btnOpenComboModal">Compra combinada (<span id="comboSelCount">0</span>)</button>
+                <button type="button" class="btn-sm" id="btnOpenComboModal">Compra combinada · <span id="comboSelCount">0</span></button>
               </div>
               <div id="faturaHistList"></div>
               <details id="faturaArchivedWrap" class="hidden" style="margin-top:12px;">
-                <summary class="page-sub" style="cursor:pointer;font-weight:600;">Simulações arquivadas (<span id="faturaArchivedCount">0</span>)</summary>
+                <summary class="page-sub" style="cursor:pointer;font-weight:600;">Simulações arquivadas · <span id="faturaArchivedCount">0</span></summary>
                 <div id="faturaArchivedList" style="margin-top:8px;"></div>
               </details>
             </div>
@@ -1148,7 +1328,7 @@
 
           <!-- Sub-aba 3: Categorização Geral (Cartão + Débito + PIX + Dinheiro + VA/VR) -->
           <div id="faturaSub-gastos" class="hidden">
-            <div class="card">
+            <div class="card filter-card">
               <div class="card-head">
                 <h2 class="card-title serif">Análise &amp; Categorização Geral</h2>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -1160,8 +1340,8 @@
                 <div class="field">
                   <label for="gastosOriginSelect">Meio / Origem</label>
                   <select id="gastosOriginSelect" class="select">
-                    <option value="all">Todos (Cartão, Débito, PIX, Dinheiro, VA/VR)</option>
-                    <option value="faturas">Cartão de Crédito (Faturas)</option>
+                    <option value="all">Todos os meios</option>
+                    <option value="faturas">Cartão de crédito</option>
                     <option value="extrato">Débito / PIX / Dinheiro / Outros</option>
                     <option value="beneficios">VA &amp; VR / Mercado</option>
                   </select>
@@ -1177,16 +1357,17 @@
                   <select id="gastosCatSelect" class="select"></select>
                 </div>
                 <div class="field">
-                  <label for="gastosSearchInput">Buscar estabelecimento / item</label>
+                  <label for="gastosSearchInput">Buscar estabelecimento ou item</label>
                   <input id="gastosSearchInput" class="input" type="search" placeholder="Ex.: Uber, mercado, farmácia...">
                 </div>
               </div>
+              <button type="button" class="btn-sm" id="btnGastosClearFilters" style="margin-bottom:10px;">Limpar filtros</button>
               <div id="gastosChartsBox"></div>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <h2 class="card-title serif">Itens categorizados (<span id="gastosCountLabel">0</span>)</h2>
+                <h2 class="card-title serif">Itens categorizados · <span id="gastosCountLabel">0</span></h2>
                 <span id="gastosTotalLabel" class="page-sub" style="margin:0;font-weight:700;"></span>
               </div>
               <div id="gastosItemsList"></div>
@@ -1206,69 +1387,52 @@
 
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title serif">Exportar em texto</h2>
+              <h2 class="card-title serif">Cópia de segurança</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Copia todos os seus lançamentos, orçamentos e metas em JSON. Tokens de nuvem nunca entram neste texto.
+              Copia lançamentos, orçamentos e metas para a área de transferência. Tokens de nuvem nunca entram nesta cópia.
             </p>
-            <button type="button" class="btn" id="btnCopyBackup">Copiar todos os dados</button>
+            <button type="button" class="btn" id="btnCopyBackup">Copiar dados para a área de transferência</button>
             <div id="copyStatus" class="status-msg ok hidden"></div>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title serif">Restaurar de texto</h2>
-            </div>
-            <div class="field">
-              <label for="backupPasteArea">Cole o texto do backup abaixo</label>
-              <textarea id="backupPasteArea" class="textarea" placeholder='{"version":1,"transactions":[...]}'></textarea>
-            </div>
-            <button type="button" class="btn-ghost" id="btnValidateRestore">Validar e restaurar</button>
-            <div id="restoreError" class="status-msg err hidden"></div>
-            <div id="restoreConfirmBox" class="confirm-box hidden">
-              <div id="restoreConfirmText"></div>
-              <div class="confirm-actions">
-                <button type="button" class="btn" id="btnConfirmRestore">Confirmar restauração</button>
-                <button type="button" class="btn-ghost" id="btnCancelRestore">Cancelar</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2 class="card-title serif">Nuvem (Google Sheets / Apps Script)</h2>
+              <h2 class="card-title serif">Sincronizar com a planilha</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Opcional: conecte sua planilha com <code>apps_script.gs</code> para sincronizar entre celular e notebook.
+              O app confere primeiro a planilha e só envia quando não há uma atualização mais recente em outro aparelho.
             </p>
             <div class="field">
-              <label for="cloudUrlInput">URL do Apps Script (https://script.google.com/...)</label>
+              <label for="cloudUrlInput">URL do Apps Script</label>
               <input id="cloudUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
             </div>
             <div class="field">
-              <label for="cloudTokenInput">Token de segurança (SHEETS_SECRET_TOKEN)</label>
+              <label for="cloudTokenInput">Token de segurança</label>
               <input id="cloudTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole seu token secreto">
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn" id="btnCloudPush">Enviar para planilha</button>
-              <button type="button" class="btn-ghost" id="btnCloudPull">Puxar da planilha</button>
-            </div>
+            <button type="button" class="btn" id="btnCloudSync" style="width:100%;">Sincronizar com a planilha</button>
+            <div id="cloudSyncInfo" class="page-sub" style="margin-top:8px;"></div>
             <div id="cloudStatus" class="status-msg hidden"></div>
             <div id="cloudConfirmBox" class="confirm-box hidden">
               <div id="cloudConfirmText"></div>
               <div class="confirm-actions">
-                <button type="button" class="btn" id="btnConfirmCloudPull">Substituir dados locais</button>
+                <button type="button" class="btn" id="btnConfirmCloudPull">Trazer da planilha</button>
+                <button type="button" class="btn-ghost" id="btnConfirmCloudPush">Enviar deste aparelho</button>
                 <button type="button" class="btn-ghost" id="btnCancelCloudPull">Cancelar</button>
               </div>
             </div>
+            <p class="page-sub" style="margin-bottom:0;">
+              Para backups mais rápidos, publique a versão atual de <code>apps_script.gs</code>.
+            </p>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title serif">Importar do Maracaju (VA/VR &amp; Notas)</h2>
+              <h2 class="card-title serif">Importar do Maracaju</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Puxe direto da planilha antiga do Maracaju ou cole o JSON exportado para trazer todas as notas fiscais e saldos de VA/VR sem apagar seus lançamentos do Finanças.
+              Traz as notas fiscais e os saldos de VA/VR da planilha do Maracaju sem apagar seus lançamentos do Finanças.
             </p>
             <div class="seg-row">
               <div class="field">
@@ -1280,21 +1444,16 @@
                 <input id="maracajuTokenInput" class="input" type="password" autocomplete="off" placeholder="MARACAJU88_TOKEN">
               </div>
             </div>
-            <button type="button" class="btn" id="btnPullMaracajuCloud" style="margin-bottom:12px;">Puxar da planilha do Maracaju</button>
-            <div class="field">
-              <label for="maracajuPasteArea">Ou cole o JSON do backup do Maracaju</label>
-              <textarea id="maracajuPasteArea" class="textarea" placeholder='{"comprasRegistros":[...],"settings":{"benefits":{...}}}'></textarea>
-            </div>
-            <button type="button" class="btn-ghost" id="btnImportMaracajuText">Importar notas e VA/VR do texto</button>
+            <button type="button" class="btn" id="btnPullMaracajuCloud" style="margin-bottom:4px;">Sincronizar Maracaju</button>
             <div id="maracajuImportStatus" class="status-msg hidden"></div>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title serif">Importar do Faturas (Cartões)</h2>
+              <h2 class="card-title serif">Importar do Faturas</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Puxe direto da planilha antiga do Faturas ou cole o JSON exportado para trazer compras extras, simulações, histórico e regras de categorização.
+              Traz compras extras, simulações, histórico e regras de categorização da planilha do Faturas.
             </p>
             <div class="seg-row">
               <div class="field">
@@ -1306,25 +1465,20 @@
                 <input id="faturasTokenInput" class="input" type="password" autocomplete="off" placeholder="SHEETS_SECRET_TOKEN">
               </div>
             </div>
-            <button type="button" class="btn" id="btnPullFaturasCloud" style="margin-bottom:12px;">Puxar da planilha do Faturas</button>
-            <div class="field">
-              <label for="faturasPasteArea">Ou cole o JSON do backup do Faturas</label>
-              <textarea id="faturasPasteArea" class="textarea" placeholder='{"extraItems":[...],"purchHist":[...]}'></textarea>
-            </div>
-            <button type="button" class="btn-ghost" id="btnImportFaturasText">Importar histórico e categorias do texto</button>
+            <button type="button" class="btn" id="btnPullFaturasCloud" style="margin-bottom:4px;">Sincronizar Faturas</button>
             <div id="faturasImportStatus" class="status-msg hidden"></div>
           </div>
 
           <div class="card" id="fisioSyncConfigCard">
             <div class="card-head">
-              <h2 class="card-title serif">App Fisio da Scarlet (somente leitura)</h2>
+              <h2 class="card-title serif">App Fisio da Scarlet · somente leitura</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Consulta a agenda e atendimentos da Scarlet (competência M−1 aparece como previsão no mês M, ex.: Dezembro em Janeiro). O app da Scarlet não é alterado e o valor real continua sendo lançado manualmente.
+              Consulta a agenda e os atendimentos da Scarlet. A competência M−1 aparece como previsão no mês M, por exemplo Dezembro em Janeiro. O app da Scarlet não é alterado e o valor real continua sendo lançado manualmente.
             </p>
             <div class="seg-row">
               <div class="field">
-                <label for="fisioUrlInput">URL do Apps Script do Fisio (Scarlet)</label>
+                <label for="fisioUrlInput">URL do Apps Script do Fisio</label>
                 <input id="fisioUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
               </div>
               <div class="field">
@@ -1336,12 +1490,7 @@
               <input id="fisioAutoSyncCheck" type="checkbox" checked>
               <span>Atualizar previsão do Fisio automaticamente ao abrir o app</span>
             </label>
-            <button type="button" class="btn" id="btnSyncFisioBackup" style="margin-bottom:12px;">Sincronizar agora (App Fisio)</button>
-            <div class="field">
-              <label for="fisioPasteArea">Ou cole o JSON <code>get_data</code> exportado do App Fisio</label>
-              <textarea id="fisioPasteArea" class="textarea" placeholder='{"atendimentos":[...],"pacientes":[...],"agendamentos":[...]}'></textarea>
-            </div>
-            <button type="button" class="btn-ghost" id="btnImportFisioText">Calcular previsão pelo texto</button>
+            <button type="button" class="btn" id="btnSyncFisioBackup" style="margin-bottom:4px;">Sincronizar Fisio Scarlet</button>
             <div id="fisioImportStatus" class="status-msg hidden"></div>
           </div>
         </section>
@@ -1351,6 +1500,7 @@
 
   <!-- Botão + sempre visível -->
   <button type="button" class="fab" id="btnOpenNewTx" aria-label="Novo lançamento">+</button>
+  <button type="button" class="fab fab-privacy" id="btnPrivacyToggle" data-toggle-values aria-label="Ocultar valores" title="Ocultar valores">🙈</button>
 
   <!-- Modal: Lançamento -->
   <div id="txModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
@@ -1369,12 +1519,16 @@
           </div>
         </div>
         <div class="field">
-          <label for="txAmount">Valor (R$)</label>
+          <label for="txAmount">Valor</label>
           <input id="txAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
           <label for="txCategory">Categoria</label>
           <select id="txCategory" class="select"></select>
+          <div class="category-actions">
+            <button type="button" class="btn-sm" id="btnTxNewCategory">+ Nova categoria</button>
+            <button type="button" class="btn-sm" id="btnTxManageCategories">Editar categorias</button>
+          </div>
           <div id="txCatAutoHint" class="page-sub hidden" style="margin-top:3px;color:var(--accent);"></div>
         </div>
         <div class="field" id="txPaymentMethodWrap">
@@ -1416,7 +1570,7 @@
         <input type="hidden" id="budgetCatId">
         <p id="budgetModalDesc" class="page-sub" style="margin-top:0;"></p>
         <div class="field">
-          <label for="budgetLimitInput">Limite mensal (R$)</label>
+          <label for="budgetLimitInput">Limite mensal</label>
           <input id="budgetLimitInput" class="input" type="text" inputmode="decimal" placeholder="Ex.: 2.500,00" autocomplete="off">
         </div>
         <div id="budgetFormError" class="status-msg err hidden"></div>
@@ -1442,11 +1596,11 @@
           <input id="goalName" class="input" type="text" maxlength="80" placeholder="Ex.: Reserva de emergência, Viagem" required>
         </div>
         <div class="field">
-          <label for="goalTarget">Valor total desejado (R$)</label>
+          <label for="goalTarget">Valor total desejado</label>
           <input id="goalTarget" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
-          <label for="goalInitial">Quanto já tenho guardado antes desta meta (R$)</label>
+          <label for="goalInitial">Valor já guardado antes desta meta</label>
           <input id="goalInitial" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
         </div>
         <div class="field">
@@ -1485,7 +1639,7 @@
           </div>
         </div>
         <div class="field">
-          <label for="goalMoveAmount">Valor (R$)</label>
+          <label for="goalMoveAmount">Valor</label>
           <input id="goalMoveAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
@@ -1516,16 +1670,20 @@
           <input id="billName" class="input" type="text" maxlength="80" placeholder="Ex.: Aluguel, Energia, Internet" required>
         </div>
         <div class="field">
-          <label for="billAmount">Valor (R$)</label>
+          <label for="billAmount">Valor</label>
           <input id="billAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
-          <label for="billDueDay">Dia do vencimento (1 a 31)</label>
+          <label for="billDueDay">Dia do vencimento</label>
           <input id="billDueDay" class="input" type="number" min="1" max="31" required>
         </div>
         <div class="field">
           <label for="billCategory">Categoria do gasto</label>
           <select id="billCategory" class="select"></select>
+          <div class="category-actions">
+            <button type="button" class="btn-sm" id="btnBillNewCategory">+ Nova categoria</button>
+            <button type="button" class="btn-sm" id="btnBillManageCategories">Editar categorias</button>
+          </div>
         </div>
         <div class="field">
           <label>Titular</label>
@@ -1538,7 +1696,7 @@
         <div class="field">
           <label class="check-row">
             <input id="billVariable" type="checkbox">
-            <span>Valor muda todo mês (perguntar quanto veio ao pagar)</span>
+            <span>Valor muda todo mês · perguntar valor real ao pagar</span>
           </label>
         </div>
         <div id="billFormError" class="status-msg err hidden"></div>
@@ -1558,7 +1716,7 @@
         <input type="hidden" id="billPayId">
         <p id="billPayDesc" class="page-sub" style="margin-top:0;"></p>
         <div class="field">
-          <label for="billPayAmount">Quanto veio este mês? (R$)</label>
+          <label for="billPayAmount">Quanto veio este mês</label>
           <input id="billPayAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
@@ -1568,6 +1726,46 @@
         <div id="billPayError" class="status-msg err hidden"></div>
         <button type="submit" class="btn" style="width:100%;margin-top:8px;">Marcar como paga</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Nova Categoria -->
+  <div id="categoryModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="categoryModalTitle" class="card-title serif">Nova categoria</h2>
+        <button type="button" class="btn-sm" id="btnCloseCategoryModal">Fechar</button>
+      </div>
+      <form id="categoryForm" novalidate>
+        <input type="hidden" id="categoryModalEditId">
+        <div class="field">
+          <label for="categoryModalName">Nome da categoria</label>
+          <input id="categoryModalName" class="input" type="text" maxlength="40" placeholder="Ex.: Viagens, Freela, Academia" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="categoryModalColor">Cor</label>
+          <input id="categoryModalColor" class="input" type="color" style="min-height:44px;padding:4px;">
+        </div>
+        <div id="categoryModalError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar categoria</button>
+        <button type="button" class="btn-ghost hidden" id="btnResetCategory" style="width:100%;margin-top:8px;">Restaurar padrão</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Gerenciar Categorias -->
+  <div id="categoryManagerModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="categoryManagerTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="categoryManagerTitle" class="card-title serif">Categorias</h2>
+        <button type="button" class="btn-sm" id="btnCloseCategoryManager">Fechar</button>
+      </div>
+      <div class="seg-row" style="margin-bottom:12px;">
+        <button type="button" class="seg-btn active" data-category-manager-type="expense">Gastos</button>
+        <button type="button" class="seg-btn" data-category-manager-type="income">Receitas</button>
+      </div>
+      <div id="categoryManagerList"></div>
+      <button type="button" class="btn" id="btnManagerNewCategory" style="width:100%;margin-top:10px;">+ Nova categoria</button>
     </div>
   </div>
 
@@ -1582,19 +1780,23 @@
         <video id="qrVideo" playsinline muted></video>
         <div class="qr-guide" aria-hidden="true"></div>
       </div>
-      <div id="qrStatusMsg" class="page-sub" style="margin-bottom:10px;">Aponte a câmera para o QR Code da nota ou envie uma foto.</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      <div id="qrStatusMsg" class="page-sub" style="margin-bottom:10px;">Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link da SEFAZ.</div>
+      <div class="qr-actions">
         <button type="button" class="btn-sm" id="btnStartQrCam">Ligar câmera</button>
         <label class="btn-sm" style="cursor:pointer;">
           Foto do cupom
           <input id="qrPhotoInput" type="file" accept="image/*" style="display:none;">
         </label>
+        <button type="button" class="btn-sm" id="btnQrPasteSefaz">Colar da SEFAZ</button>
       </div>
       <div class="field">
-        <label for="qrManualInput">Ou cole a URL da SEFAZ, chave de 44 dígitos ou HTML da nota</label>
+        <label for="qrManualInput">URL da SEFAZ, chave de 44 dígitos ou HTML da nota</label>
         <textarea id="qrManualInput" class="textarea" style="min-height:74px;" placeholder="https://www.nfce.fazenda.sp.gov.br/... ou HTML"></textarea>
       </div>
-      <button type="button" class="btn" id="btnParseQrManual" style="width:100%;">Ler dados da nota</button>
+      <div class="qr-manual-actions">
+        <button type="button" class="btn" id="btnParseQrManual">Ler dados da nota</button>
+        <button type="button" class="btn-ghost" id="btnQrOpenSefaz">Abrir na SEFAZ</button>
+      </div>
     </div>
   </div>
 
@@ -1609,13 +1811,17 @@
         <input type="hidden" id="purchaseEditId">
         <input type="hidden" id="purchaseNfeKey">
         <input type="hidden" id="purchaseNfeUrl">
+        <div id="purchaseNfeBox" class="nfe-link-box hidden">
+          <button type="button" class="btn-sm" id="btnCopySefazLink">Copiar link da SEFAZ</button>
+          <a id="purchaseSefazLink" class="btn-sm" href="#" target="_blank" rel="noopener noreferrer">Abrir na SEFAZ</a>
+        </div>
         <div class="field">
           <label for="purchaseMarket">Mercado / Local</label>
           <input id="purchaseMarket" class="input" type="text" maxlength="100" placeholder="Ex.: Carrefour, Savegnago" required>
         </div>
         <div class="seg-row">
           <div class="field">
-            <label for="purchaseTotal">Total (R$)</label>
+            <label for="purchaseTotal">Total</label>
             <input id="purchaseTotal" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
           </div>
           <div class="field">
@@ -1626,8 +1832,8 @@
         <div class="field">
           <label for="purchaseMethod">Forma de pagamento</label>
           <select id="purchaseMethod" class="select">
-            <option value="va">VA (Vale Alimentação)</option>
-            <option value="vr">VR (Vale Refeição)</option>
+            <option value="va">VA</option>
+            <option value="vr">VR</option>
             <option value="pix">PIX</option>
             <option value="credito">Crédito</option>
             <option value="debito">Débito</option>
@@ -1638,13 +1844,13 @@
         <div class="field">
           <label class="check-row">
             <input id="purchaseSplitToggle" type="checkbox">
-            <span>Dividir em 2 formas (ex.: VA + Cartão/PIX)</span>
+            <span>Dividir em 2 formas · ex. VA + Cartão ou PIX</span>
           </label>
         </div>
         <div id="purchaseSplitBox" class="hidden" style="background:var(--bg);padding:10px;border-radius:10px;border:1px solid var(--line-soft);margin-bottom:12px;">
           <div class="seg-row">
             <div class="field" style="margin:0;">
-              <label for="purchaseSplitAmt1">Valor na 1ª forma (R$)</label>
+              <label for="purchaseSplitAmt1">Valor na 1ª forma</label>
               <input id="purchaseSplitAmt1" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
             </div>
             <div class="field" style="margin:0;">
@@ -1681,16 +1887,16 @@
       </div>
       <form id="benefitsAdjustForm" novalidate>
         <div class="field">
-          <label for="benCycleInput">Ciclo (AAAA-MM)</label>
+          <label for="benCycleInput">Mês do ciclo</label>
           <input id="benCycleInput" class="input" type="month" required>
         </div>
         <div class="seg-row">
           <div class="field">
-            <label for="benVaFixed">VA fixo mensal (R$)</label>
+            <label for="benVaFixed">VA fixo mensal</label>
             <input id="benVaFixed" class="input" type="text" inputmode="decimal">
           </div>
           <div class="field">
-            <label for="benVrDaily">VR por dia útil (R$)</label>
+            <label for="benVrDaily">VR por dia útil</label>
             <input id="benVrDaily" class="input" type="text" inputmode="decimal">
           </div>
         </div>
@@ -1744,11 +1950,11 @@
         <input type="hidden" id="faturaEditExtraIdx">
         <div class="field">
           <label for="faturaItemDesc">Descrição</label>
-          <input id="faturaItemDesc" class="input" type="text" maxlength="120" required placeholder="Ex.: Mercado Livre (01/03)">
+          <input id="faturaItemDesc" class="input" type="text" maxlength="120" required placeholder="Ex.: Mercado Livre 01/03">
         </div>
         <div class="seg-row">
           <div class="field">
-            <label for="faturaItemVal">Valor mensal (R$)</label>
+            <label for="faturaItemVal">Valor mensal</label>
             <input id="faturaItemVal" class="input" type="text" inputmode="decimal" required placeholder="0,00">
           </div>
           <div class="field">
@@ -1757,7 +1963,7 @@
           </div>
         </div>
         <div class="field" id="faturaItemParcWrap">
-          <label for="faturaItemParc">Quantidade de parcelas (meses)</label>
+          <label for="faturaItemParc">Quantidade de parcelas</label>
           <input id="faturaItemParc" class="input" type="number" min="1" max="48" value="1">
         </div>
         <label class="check-row" id="faturaEditAllWrap" style="margin-bottom:10px;">
@@ -1780,17 +1986,17 @@
       <form id="faturaProfileForm" novalidate>
         <div class="seg-row">
           <div class="field">
-            <label for="profMeta">Meta mensal da fatura (R$)</label>
+            <label for="profMeta">Meta mensal da fatura</label>
             <input id="profMeta" class="input" type="text" inputmode="decimal">
           </div>
           <div class="field">
-            <label for="profSelic">Selic anual (%)</label>
+            <label for="profSelic">Selic anual</label>
             <input id="profSelic" class="input" type="text" inputmode="decimal">
           </div>
         </div>
         <div class="seg-row">
           <div class="field">
-            <label for="profCambio">Câmbio USD (R$)</label>
+            <label for="profCambio">Câmbio do dólar</label>
             <input id="profCambio" class="input" type="text" inputmode="decimal">
           </div>
           <div class="field">
@@ -1799,7 +2005,7 @@
           </div>
         </div>
         <div class="field">
-          <label for="profMilhaVal">Valor por milha (R$, ex.: 0,03)</label>
+          <label for="profMilhaVal">Valor por milha em reais</label>
           <input id="profMilhaVal" class="input" type="text" inputmode="decimal">
         </div>
         <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar perfil</button>
@@ -1811,7 +2017,7 @@
   <div id="faturaImportModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="faturaImportTitle">
     <div class="modal-box">
       <div class="modal-head">
-        <h2 id="faturaImportTitle" class="card-title serif">Importar Fatura (CSV / OFX)</h2>
+        <h2 id="faturaImportTitle" class="card-title serif">Importar fatura CSV ou OFX</h2>
         <button type="button" class="btn-sm" id="btnCloseFaturaImport">Fechar</button>
       </div>
       <div class="field">
@@ -1874,6 +2080,7 @@
         <button type="button" class="btn-sm" id="btnCloseFaturaNewCat">Fechar</button>
       </div>
       <form id="faturaNewCatForm" novalidate>
+        <input type="hidden" id="faturaNewCatEditId">
         <div class="seg-row">
           <div class="field">
             <label for="newCatEmoji">Ícone / Emoji</label>
@@ -1888,7 +2095,11 @@
           <label for="newCatLabel">Nome da categoria</label>
           <input id="newCatLabel" class="input" type="text" maxlength="36" required placeholder="Ex.: Viagens, Obra, Faculdade">
         </div>
-        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Criar categoria</button>
+        <div class="field" id="faturaNewCatExistingWrap">
+          <label>Categorias personalizadas</label>
+          <div id="faturaNewCatExisting" class="fatura-cat-existing"></div>
+        </div>
+        <button type="submit" class="btn" id="btnSaveFaturaCat" style="width:100%;margin-top:8px;">Criar categoria</button>
       </form>
     </div>
   </div>
@@ -1962,12 +2173,12 @@
       </div>
       <p class="page-sub" style="margin-top:0;">Adicione o Finanças na tela inicial para abrir como aplicativo, sem barra do navegador:</p>
       <div class="items-mini" style="margin-bottom:10px;">
-        <strong>Android (Chrome / Edge):</strong><br>
-        Toque no menu <strong>⋮</strong> (canto superior direito) e escolha <strong>Instalar app</strong> ou <strong>Adicionar à tela inicial</strong>.
+        <strong>Android no Chrome ou Edge:</strong><br>
+        Toque no menu <strong>⋮</strong> no canto superior direito e escolha <strong>Instalar app</strong> ou <strong>Adicionar à tela inicial</strong>.
       </div>
       <div class="items-mini">
-        <strong>iPhone / iPad (Safari):</strong><br>
-        Toque no botão <strong>Compartilhar</strong> (quadrado com seta) e escolha <strong>Adicionar à Tela de Início</strong>.
+        <strong>iPhone e iPad no Safari:</strong><br>
+        Toque no botão <strong>Compartilhar</strong> e escolha <strong>Adicionar à Tela de Início</strong>.
       </div>
     </div>
   </div>

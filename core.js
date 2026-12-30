@@ -27,8 +27,8 @@
   ];
 
   const INCOME_CATEGORIES = [
-    { id: 'salario_matheus', label: 'Salário (Matheus)', color: '#2E6F40' },
-    { id: 'fisio_scarlet', label: 'Atendimentos Fisio (Scarlet)', color: '#4B7F52' },
+    { id: 'salario_matheus', label: 'Salário de Matheus', color: '#2E6F40' },
+    { id: 'fisio_scarlet', label: 'Atendimentos Fisio da Scarlet', color: '#4B7F52' },
     { id: 'outras_rendas', label: 'Outras Rendas', color: '#789262' }
   ];
 
@@ -64,6 +64,16 @@
   const MAX_AMOUNT_CENTS = 100000000000; // R$ 1 bilhão
   const MS_PER_DAY = 86400000;
 
+  let hideValues = false;
+
+  function setHideValues(hidden) {
+    hideValues = Boolean(hidden);
+  }
+
+  function isHidingValues() {
+    return hideValues;
+  }
+
   function createEmptyState() {
     return {
       version: 1,
@@ -76,8 +86,68 @@
       benefits: null,
       deletedPurchaseIds: {},
       faturas: null,
-      scarletFisio: null
+      scarletFisio: null,
+      customCategories: [],
+      categoryEdits: {},
+      updatedAt: 0
     };
+  }
+
+  function sanitizeCategoryEdits(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    const validIds = new Set(EXPENSE_CATEGORIES.concat(INCOME_CATEGORIES).map((c) => c.id));
+    for (const id of Object.keys(raw)) {
+      if (!validIds.has(id)) continue;
+      const entry = raw[id];
+      if (!entry || typeof entry !== 'object') continue;
+      const label = String(entry.label || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const color = /^#[0-9a-fA-F]{3,8}$/.test(String(entry.color || '')) ? String(entry.color) : '';
+      if (!label && !color) continue;
+      out[id] = {};
+      if (label) out[id].label = label;
+      if (color) out[id].color = color;
+    }
+    return out;
+  }
+
+  function sanitizeCustomCategories(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const c of raw.slice(0, 120)) {
+      if (!c || typeof c !== 'object') continue;
+      if (c.type !== 'income' && c.type !== 'expense') continue;
+      const label = String(c.label || c.name || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (!label) continue;
+      let id = String(c.id || '');
+      if (!/^uc_[a-zA-Z0-9_-]{2,40}$/.test(id)) id = 'uc_' + Math.random().toString(36).slice(2, 10);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        label,
+        type: c.type,
+        color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || '')) ? String(c.color) : '#B5542E'
+      });
+    }
+    return out;
+  }
+
+  function getCategories(state, type) {
+    const base = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    const edits = state && state.categoryEdits && typeof state.categoryEdits === 'object' && !Array.isArray(state.categoryEdits)
+      ? state.categoryEdits
+      : {};
+    const baseWithEdits = base.map((c) => {
+      const e = edits[c.id];
+      if (!e) return { ...c };
+      return { ...c, label: e.label || c.label, color: e.color || c.color, edited: true };
+    });
+    const custom = (state && Array.isArray(state.customCategories) ? state.customCategories : [])
+      .filter((c) => c && c.type === type)
+      .map((c) => ({ id: c.id, label: c.label, color: c.color, custom: true }));
+    return baseWithEdits.concat(custom);
   }
 
   function stripProto(obj) {
@@ -127,6 +197,7 @@
   }
 
   function formatBRL(cents) {
+    if (hideValues) return 'R$ ••••';
     const safe = Number.isFinite(cents) ? Math.round(cents) : 0;
     const sign = safe < 0 ? '-' : '';
     const abs = Math.abs(safe) / 100;
@@ -173,8 +244,8 @@
     return dateISO.split('-').reverse().join('/');
   }
 
-  function getCategoryInfo(type, categoryId) {
-    const list = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  function getCategoryInfo(type, categoryId, state) {
+    const list = getCategories(state, type);
     return list.find((c) => c.id === categoryId) || list[0];
   }
 
@@ -261,7 +332,7 @@
     };
   }
 
-  function calcCategoryBreakdown(transactions) {
+  function calcCategoryBreakdown(transactions, state) {
     const totals = new Map();
     let grandTotal = 0;
     for (const tx of transactions || []) {
@@ -271,7 +342,7 @@
     }
 
     const items = [];
-    for (const cat of EXPENSE_CATEGORIES) {
+    for (const cat of getCategories(state, 'expense')) {
       const amountCents = totals.get(cat.id) || 0;
       if (amountCents > 0) {
         items.push({
@@ -322,7 +393,7 @@
       }
     }
 
-    return EXPENSE_CATEGORIES.map((cat) => {
+    return getCategories(state, 'expense').map((cat) => {
       const spentCents = spentByCat.get(cat.id) || 0;
       const limitCents = getEffectiveBudgetCents(state.budgets, cat.id, year, month);
       if (limitCents <= 0) {
@@ -465,9 +536,12 @@
     return list;
   }
 
-  function sanitizeBills(rawBills) {
+  function sanitizeBills(rawBills, customCategories) {
     if (!Array.isArray(rawBills)) return [];
-    const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id));
+    const customExpense = (Array.isArray(customCategories) ? customCategories : [])
+      .filter((c) => c && c.type === 'expense')
+      .map((c) => c.id);
+    const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id).concat(customExpense));
     const validOwners = new Set(OWNERS.map((o) => o.id));
     const safe = [];
     for (const b of rawBills) {
@@ -518,10 +592,13 @@
     return out;
   }
 
-  function sanitizeBudgets(rawBudgets) {
+  function sanitizeBudgets(rawBudgets, customCategories) {
     const out = {};
     if (!rawBudgets || typeof rawBudgets !== 'object' || Array.isArray(rawBudgets)) return out;
-    const validCatIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id));
+    const customExpense = (Array.isArray(customCategories) ? customCategories : [])
+      .filter((c) => c && c.type === 'expense')
+      .map((c) => c.id);
+    const validCatIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id).concat(customExpense));
     for (const catId of Object.keys(rawBudgets)) {
       if (!validCatIds.has(catId)) continue;
       const val = rawBudgets[catId];
@@ -844,8 +921,11 @@
       return { ok: false, error: 'Backup inválido: lista de lançamentos ausente.' };
     }
 
-    const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id));
-    const validIncomeIds = new Set(INCOME_CATEGORIES.map((c) => c.id));
+    const customCategories = sanitizeCustomCategories(clean.customCategories);
+    const customExpenseIds = customCategories.filter((c) => c.type === 'expense').map((c) => c.id);
+    const customIncomeIds = customCategories.filter((c) => c.type === 'income').map((c) => c.id);
+    const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id).concat(customExpenseIds));
+    const validIncomeIds = new Set(INCOME_CATEGORIES.map((c) => c.id).concat(customIncomeIds));
     const validOwners = new Set(OWNERS.map((o) => o.id));
     const validMethods = new Set(PAYMENT_METHODS_TX.map((m) => m.id));
     const safeTransactions = [];
@@ -897,14 +977,17 @@
 
     const state = createEmptyState();
     state.transactions = safeTransactions;
-    state.budgets = sanitizeBudgets(clean.budgets);
+    state.budgets = sanitizeBudgets(clean.budgets, customCategories);
     state.goals = sanitizeGoals(clean.goals);
-    state.bills = sanitizeBills(clean.bills);
+    state.bills = sanitizeBills(clean.bills, customCategories);
     state.billPayments = sanitizeBillPayments(clean.billPayments);
     state.purchases = sanitizePurchases(clean.purchases);
     state.benefits = sanitizeBenefits(clean.benefits);
     state.faturas = sanitizeFaturas(clean.faturas);
     state.scarletFisio = sanitizeScarletFisio(clean.scarletFisio);
+    state.customCategories = customCategories;
+    state.categoryEdits = sanitizeCategoryEdits(clean.categoryEdits);
+    state.updatedAt = Number.isFinite(clean.updatedAt) && clean.updatedAt > 0 ? clean.updatedAt : 0;
     if (clean.deletedPurchaseIds && typeof clean.deletedPurchaseIds === 'object' && !Array.isArray(clean.deletedPurchaseIds)) {
       state.deletedPurchaseIds = clean.deletedPurchaseIds;
     }
@@ -991,6 +1074,11 @@
     PAYMENT_METHODS_TX,
     BILL_PRESETS,
     createEmptyState,
+    sanitizeCustomCategories,
+    sanitizeCategoryEdits,
+    getCategories,
+    setHideValues,
+    isHidingValues,
     stripProto,
     escapeHtml,
     parseBRL,
