@@ -96,7 +96,10 @@
     goalOwner: 'casal',
     investmentOwner: 'casal',
     billOwner: 'casal',
+    billType: 'expense',
+    billDueRule: 'fixed',
     billRecurring: true,
+    txDateMode: 'fixed',
     moveType: 'deposit',
     benefitsCycle: null,
     benefitsMethodFilter: 'all',
@@ -1704,30 +1707,68 @@
     }).join('');
   }
 
+  function formatWeekdayShort(iso) {
+    if (!C.isValidDateISO(iso)) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    const names = ['dom.', 'seg.', 'ter.', 'qua.', 'qui.', 'sex.', 'sáb.'];
+    return names[new Date(y, m - 1, d).getDay()] || '';
+  }
+
+  function formatBillScheduleMeta(b) {
+    if (!b) return '';
+    if (b.dueRule === 'business_day') {
+      return `${b.dueDay}º dia útil · ${formatWeekdayShort(b.dueDateISO)} ${C.formatDateBR(b.dueDateISO)}`;
+    }
+    if (b.anticipatedFromWeekend) {
+      const origW = b.originalWeekday === 0 ? 'dom.' : 'sáb.';
+      return `Dia ${b.effectiveDay} (${C.formatDateBR(b.dueDateISO)} · antecipado de ${origW} dia ${b.originalDay})`;
+    }
+    return `Dia ${b.effectiveDay}`;
+  }
+
   function renderBillsAndCalendar() {
     document.getElementById('billsPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
     const bills = C.getMonthBillsStatus(state, ui.year, ui.month, ui.ownerFilter);
 
-    // Resumo de status
+    // Resumo de status (separa despesas de receitas recorrentes como Salário)
     let paidTotal = 0;
     let pendingTotal = 0;
     let overdueTotal = 0;
+    let incomeExpected = 0;
+    let incomeReceived = 0;
     for (const b of bills) {
-      if (b.status === 'paid') paidTotal += b.effectiveAmountCents;
+      if (b.type === 'income') {
+        incomeExpected += b.effectiveAmountCents;
+        if (b.status === 'paid') incomeReceived += b.effectiveAmountCents;
+      } else if (b.status === 'paid') paidTotal += b.effectiveAmountCents;
       else if (b.status === 'overdue') overdueTotal += b.effectiveAmountCents;
       else pendingTotal += b.effectiveAmountCents;
     }
+    const incomeSummary = incomeExpected > 0
+      ? ` · Receitas: ${C.formatBRL(incomeExpected)} (recebido: ${C.formatBRL(incomeReceived)})`
+      : '';
     document.getElementById('billsSummaryStrip').textContent =
-      `Pago: ${C.formatBRL(paidTotal)} · A pagar: ${C.formatBRL(pendingTotal)} · Atrasado: ${C.formatBRL(overdueTotal)}`;
+      `Pago: ${C.formatBRL(paidTotal)} · A pagar: ${C.formatBRL(pendingTotal)} · Atrasado: ${C.formatBRL(overdueTotal)}${incomeSummary}`;
 
-    // Calendário mensal
+    // Calendário mensal (inclui também contas do próximo mês antecipadas para o final deste mês)
     const firstDayWeekday = new Date(ui.year, ui.month, 1).getDay();
     const daysInMonth = new Date(ui.year, ui.month + 1, 0).getDate();
     const todayISO = C.localDateISO(new Date());
     const monthKey = C.getMonthKey(ui.year, ui.month);
 
+    const nextIdx = ymIndex(ui.year, ui.month) + 1;
+    const nextY = Math.floor(nextIdx / 12);
+    const nextM = ((nextIdx % 12) + 12) % 12;
+    const nextMonthBills = C.getMonthBillsStatus(state, nextY, nextM, ui.ownerFilter)
+      .filter((b) => b.effectiveMonthKey === monthKey);
+
     const byDay = new Map();
     for (const b of bills) {
+      if (b.effectiveMonthKey !== monthKey) continue;
+      if (!byDay.has(b.effectiveDay)) byDay.set(b.effectiveDay, []);
+      byDay.get(b.effectiveDay).push(b);
+    }
+    for (const b of nextMonthBills) {
       if (!byDay.has(b.effectiveDay)) byDay.set(b.effectiveDay, []);
       byDay.get(b.effectiveDay).push(b);
     }
@@ -1746,9 +1787,11 @@
       const dayHolidays = holidaysByDate[iso] || [];
       const holiday = dayHolidays[0];
       const dayBills = byDay.get(day) || [];
-      const pills = dayBills.map((b) =>
-        `<button type="button" class="cal-pill ${b.status}" data-toggle-bill="${C.escapeHtml(b.id)}" title="${C.escapeHtml(b.name)} · ${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))} · ${C.escapeHtml(b.statusLabel)}">${C.escapeHtml(b.name)}</button>`
-      ).join('');
+      const pills = dayBills.map((b) => {
+        const cls = b.type === 'income' ? `cal-pill income ${b.status}` : `cal-pill ${b.status}`;
+        const label = b.type === 'income' ? `+ ${b.name}` : b.name;
+        return `<button type="button" class="${cls}" data-toggle-bill="${C.escapeHtml(b.id)}" title="${C.escapeHtml(b.name)} · ${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))} · ${C.escapeHtml(b.statusLabel)} · ${C.escapeHtml(formatBillScheduleMeta(b))}">${C.escapeHtml(label)}</button>`;
+      }).join('');
       const classes = ['cal-cell'];
       if (isToday) classes.push('today');
       if (weekday === 0 || weekday === 6) classes.push('weekend');
@@ -1763,9 +1806,10 @@
     const legend = document.getElementById('calendarLegend');
     if (legend) {
       legend.innerHTML = `
-        <span><i style="background:var(--green-bg)"></i>Pago</span>
+        <span><i style="background:var(--green-bg)"></i>Pago / Recebido</span>
         <span><i style="background:var(--orange-bg)"></i>A pagar</span>
         <span><i style="background:var(--red-bg)"></i>Atrasado</span>
+        <span><i style="background:#E6F4EA;border:1px solid rgba(30,107,56,0.3)"></i>Receita</span>
         <span><i style="background:var(--orange-bg);border:1px solid var(--line)"></i>Feriado</span>
         <span><i style="border:2px solid var(--accent);background:transparent"></i>Hoje</span>`;
     }
@@ -1791,16 +1835,19 @@
       listBox.innerHTML = '<div class="empty-txt">Nenhuma conta fixa cadastrada. Toque em "Nova conta" para adicionar.</div>';
     } else {
       listBox.innerHTML = '<div class="tx-list">' + bills.map((b) => {
-        const cat = C.getCategoryInfo('expense', b.category, state);
+        const isInc = b.type === 'income';
+        const cat = C.getCategoryInfo(isInc ? 'income' : 'expense', b.category, state);
         const ownerLabel = (C.OWNERS.find((o) => o.id === (b.owner || 'casal')) || C.OWNERS[0]).label;
         const linkedTx = b.payment && b.payment.txId
           ? (state.transactions || []).find((t) => t.id === b.payment.txId)
           : null;
         const autoLinked = linkedTx && isBillGeneratedTransaction(linkedTx);
-        const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
-        const toggleLabel = b.status === 'paid' ? (linkedTx && !autoLinked ? 'Desvincular' : 'Desmarcar') : 'Marcar paga';
+        const badgeCls = b.status === 'paid' ? 'ok' : (isInc ? 'warn' : (b.status === 'overdue' ? 'over' : 'warn'));
+        const toggleLabel = b.status === 'paid'
+          ? (linkedTx && !autoLinked ? 'Desvincular' : 'Desmarcar')
+          : (isInc ? 'Marcar recebido' : 'Marcar paga');
         const paidInfo = b.payment && b.payment.date
-          ? `<span class="owner-tag bill-tag">${C.escapeHtml('Pago em ' + C.formatDateBR(b.payment.date))}</span>`
+          ? `<span class="owner-tag bill-tag">${C.escapeHtml((isInc ? 'Recebido em ' : 'Pago em ') + C.formatDateBR(b.payment.date))}</span>`
           : '';
         const confirmHtml = ui.confirmDeleteBillId === b.id ? `
           <div class="confirm-box" style="width:100%;margin-top:8px;">
@@ -1815,19 +1862,20 @@
         const recMeta = b.recurring === false
           ? ' · somente este mês'
           : (b.endMonth ? ` · até ${b.endMonth.split('-').reverse().join('/')}` : '');
+        const schedMeta = formatBillScheduleMeta(b);
         return `
           <div class="tx-row" style="flex-wrap:wrap;">
             <div class="tx-main">
-              <div class="tx-desc">${C.escapeHtml(b.name)} <span class="status-badge ${badgeCls}">${C.escapeHtml(b.statusLabel)}</span></div>
+              <div class="tx-desc">${isInc ? '+ ' : ''}${C.escapeHtml(b.name)} <span class="status-badge ${badgeCls}">${C.escapeHtml(b.statusLabel)}</span></div>
               <div class="tx-meta">
                 <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
                 <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
                 ${paidInfo}
-                <span>Dia ${b.effectiveDay}${b.variableAmount ? ' · valor variável' : ''}${C.escapeHtml(recMeta)}</span>
+                <span>${C.escapeHtml(schedMeta)}${b.variableAmount ? ' · valor variável' : ''}${C.escapeHtml(recMeta)}</span>
               </div>
             </div>
             <div class="tx-right">
-              <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
+              <div class="tx-amt${isInc ? ' income' : ''}">${isInc ? '+ ' : ''}${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
               <div class="tx-actions">
                 <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${toggleLabel}</button>
                 <button type="button" class="btn-sm" data-edit-bill="${C.escapeHtml(b.id)}">Editar</button>
@@ -1843,8 +1891,8 @@
     // Card "Próximas contas" no Início
     const upcomingBox = document.getElementById('upcomingBillsBox');
     const prioritized = [
-      ...bills.filter((b) => b.status === 'overdue'),
-      ...bills.filter((b) => b.status === 'pending'),
+      ...bills.filter((b) => b.type !== 'income' && b.status === 'overdue'),
+      ...bills.filter((b) => b.status === 'pending' || (b.type === 'income' && b.status !== 'paid')),
       ...bills.filter((b) => b.status === 'paid')
     ].slice(0, 5);
 
@@ -1852,20 +1900,21 @@
       upcomingBox.innerHTML = '<div class="empty-txt">Nenhuma conta fixa cadastrada para este mês.</div>';
     } else {
       upcomingBox.innerHTML = '<div class="tx-list">' + prioritized.map((b) => {
-        const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
+        const isInc = b.type === 'income';
+        const badgeCls = b.status === 'paid' ? 'ok' : (isInc ? 'warn' : (b.status === 'overdue' ? 'over' : 'warn'));
         return `
           <div class="tx-row">
             <button type="button" class="tx-main-btn" data-edit-bill="${C.escapeHtml(b.id)}">
-              <div class="tx-desc">${C.escapeHtml(b.name)}</div>
+              <div class="tx-desc">${isInc ? '+ ' : ''}${C.escapeHtml(b.name)}</div>
               <div class="tx-meta">
-                <span>Dia ${b.effectiveDay}</span>
+                <span>${C.escapeHtml(formatBillScheduleMeta(b))}</span>
                 <span class="status-badge ${badgeCls}">${C.escapeHtml(b.statusLabel)}</span>
               </div>
             </button>
             <div class="tx-right">
-              <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
+              <div class="tx-amt${isInc ? ' income' : ''}">${isInc ? '+ ' : ''}${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
               <div class="tx-actions">
-                <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${b.status === 'paid' ? 'Desmarcar' : 'Pagar'}</button>
+                <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${b.status === 'paid' ? 'Desmarcar' : (isInc ? 'Receber' : 'Pagar')}</button>
                 <button type="button" class="btn-sm" data-edit-bill="${C.escapeHtml(b.id)}">Editar</button>
               </div>
             </div>
@@ -4346,13 +4395,17 @@
     rebuildChipSelect(sel);
   }
 
-  function populateBillCategories(selectedId) {
-    const list = C.getCategories(state, 'expense');
+  function populateBillCategories(selectedId, typeOverride) {
+    const billType = typeOverride || ui.billType || 'expense';
+    const list = C.getCategories(state, billType);
     const sel = document.getElementById('billCategory');
+    const lbl = document.getElementById('billCategoryLabel');
+    if (lbl) lbl.textContent = billType === 'income' ? 'Categoria da receita' : 'Categoria do gasto';
     sel.innerHTML = list
       .map((c) => `<option value="${c.id}">${C.escapeHtml(c.label)}</option>`)
       .join('');
     if (selectedId && list.some((c) => c.id === selectedId)) sel.value = selectedId;
+    else if (list.length) sel.value = list[0].id;
     rebuildChipSelect(sel);
   }
 
@@ -4642,15 +4695,17 @@
   function updateTxBillField() {
     const section = document.getElementById('txBillSection');
     const toggle = document.getElementById('txBillToggle');
+    const toggleLbl = document.getElementById('txBillToggleLabel');
     const linkWrap = document.getElementById('txBillLinkWrap');
     const hint = document.getElementById('txBillHint');
     const select = document.getElementById('txBillSelect');
     if (!section || !toggle || !linkWrap || !hint || !select) return;
-    const isExpense = ui.modalType === 'expense';
-    section.classList.toggle('hidden', !isExpense);
-    linkWrap.classList.toggle('hidden', !isExpense || !toggle.checked);
+    const isIncome = ui.modalType === 'income';
+    section.classList.remove('hidden');
+    if (toggleLbl) toggleLbl.textContent = isIncome ? 'É receita fixa (ex.: Salário)' : 'É conta fixa';
+    linkWrap.classList.toggle('hidden', !toggle.checked);
     hint.classList.remove('bill-hint-warn');
-    if (!isExpense || !toggle.checked) {
+    if (!toggle.checked) {
       hint.textContent = '';
       return;
     }
@@ -4660,9 +4715,12 @@
     const monthLabel = monthLabelFromKey(billMonth);
     const billId = select.value;
     if (!billId || billId === '__new__') {
+      const ruleTxt = ui.txDateMode === 'business_day'
+        ? `no ${Math.max(1, Math.min(23, Number(document.getElementById('txBusinessDay')?.value) || 1))}º dia útil de cada mês`
+        : 'com a data escolhida (antecipando fim de semana para sexta)';
       hint.textContent = monthLabel
-        ? `Será criada uma conta fixa com os dados do lançamento e o pagamento será marcado em ${monthLabel}.`
-        : 'Será criada uma conta fixa com os dados do lançamento.';
+        ? `Será criada uma ${isIncome ? 'receita fixa' : 'conta fixa'} ${ruleTxt} e marcada em ${monthLabel}.`
+        : `Será criada uma ${isIncome ? 'receita fixa' : 'conta fixa'} ${ruleTxt}.`;
       return;
     }
     const bill = (state.bills || []).find((b) => b.id === billId);
@@ -4674,24 +4732,25 @@
     const existing = state.billPayments && state.billPayments[billMonth] && state.billPayments[billMonth][billId];
     if (existing && existing.txId && existing.txId !== editId) {
       hint.textContent = monthLabel
-        ? `Esta conta fixa já está marcada como paga em ${monthLabel} por outro lançamento.`
-        : 'Esta conta fixa já está marcada como paga por outro lançamento.';
+        ? `Esta conta fixa já está marcada em ${monthLabel} por outro lançamento.`
+        : 'Esta conta fixa já está marcada por outro lançamento.';
       hint.classList.add('bill-hint-warn');
       return;
     }
     hint.textContent = monthLabel
-      ? `O lançamento será marcado como pago em "${bill.name}" no mês de ${monthLabel}.`
-      : `O lançamento será marcado como pago em "${bill.name}".`;
+      ? `O lançamento será marcado como ${isIncome ? 'recebido' : 'pago'} em "${bill.name}" no mês de ${monthLabel}.`
+      : `O lançamento será vinculado a "${bill.name}".`;
   }
 
   function populateTxBillSelect(selectedId, fallbackName) {
     const select = document.getElementById('txBillSelect');
     if (!select) return;
+    const wantType = ui.modalType === 'income' ? 'income' : 'expense';
     const bills = (state.bills || [])
-      .filter((b) => b && (b.active !== false || b.id === selectedId))
+      .filter((b) => b && (b.active !== false || b.id === selectedId) && (b.type || 'expense') === wantType)
       .slice()
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
-    select.innerHTML = '<option value="__new__">Nova conta fixa</option>' +
+    select.innerHTML = `<option value="__new__">${wantType === 'income' ? 'Nova receita fixa' : 'Nova conta fixa'}</option>` +
       bills.map((b) => `<option value="${C.escapeHtml(b.id)}">${C.escapeHtml(b.name || 'Conta fixa')}</option>`).join('');
     let value = '__new__';
     if (selectedId && bills.some((b) => b.id === selectedId)) {
@@ -4722,9 +4781,58 @@
     }
   }
 
+  function syncTxDateModeUi() {
+    const mode = ui.txDateMode === 'business_day' ? 'business_day' : 'fixed';
+    document.querySelectorAll('[data-tx-date-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.txDateMode === mode);
+    });
+    const fixedWrap = document.getElementById('txFixedDateWrap');
+    const bizWrap = document.getElementById('txBizDateWrap');
+    if (fixedWrap) fixedWrap.classList.toggle('hidden', mode !== 'fixed');
+    if (bizWrap) bizWrap.classList.toggle('hidden', mode !== 'business_day');
+
+    if (mode === 'business_day') {
+      const mEl = document.getElementById('txBusinessMonth');
+      const dEl = document.getElementById('txBusinessDay');
+      const prevEl = document.getElementById('txBizDatePreview');
+      const mk = mEl && /^\d{4}-\d{2}$/.test(mEl.value) ? mEl.value : C.getMonthKey(ui.year, ui.month);
+      if (mEl && mEl.value !== mk) mEl.value = mk;
+      const n = Math.max(1, Math.min(23, Math.trunc(Number(dEl && dEl.value) || 4)));
+      const [y, m] = mk.split('-').map(Number);
+      const res = C.getNthBusinessDayOfMonth(y, m - 1, n);
+      document.getElementById('txDate').value = res.dateISO;
+      if (prevEl) {
+        const mShort = C.MONTHS[m - 1] ? C.MONTHS[m - 1].short : String(m).padStart(2, '0');
+        prevEl.textContent = `${res.businessDayNumber}º dia útil de ${mShort}/${y}: ${formatWeekdayShort(res.dateISO)} ${C.formatDateBR(res.dateISO)}`;
+      }
+    } else {
+      const wkHint = document.getElementById('txWeekendHint');
+      const iso = document.getElementById('txDate').value;
+      if (wkHint) {
+        if (C.isValidDateISO(iso)) {
+          const [y, m, d] = iso.split('-').map(Number);
+          const resolved = C.resolveFixedDateAnticipateWeekend(y, m - 1, d);
+          if (resolved.anticipatedFromWeekend) {
+            const origW = resolved.originalWeekday === 0 ? 'domingo' : 'sábado';
+            wkHint.innerHTML = `${C.escapeHtml(C.formatDateBR(iso))} cai em ${origW}. <button type="button" class="btn-sm" data-tx-anticipate-friday="${C.escapeHtml(resolved.dateISO)}" style="margin-left:6px;">Antecipar para sex. ${C.escapeHtml(C.formatDateBR(resolved.dateISO))}</button>`;
+            wkHint.classList.remove('hidden');
+          } else {
+            wkHint.innerHTML = '';
+            wkHint.classList.add('hidden');
+          }
+        } else {
+          wkHint.innerHTML = '';
+          wkHint.classList.add('hidden');
+        }
+      }
+    }
+    updateTxBillField();
+  }
+
   function openTxModal(tx) {
     document.getElementById('txFormError').classList.add('hidden');
     ui.txCategoryManual = Boolean(tx);
+    ui.txDateMode = 'fixed';
     if (tx) {
       document.getElementById('txModalTitle').textContent = 'Editar lançamento';
       document.getElementById('txEditId').value = tx.id;
@@ -4733,6 +4841,8 @@
       document.getElementById('txAmount').value = (tx.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       document.getElementById('txDescription').value = tx.description || '';
       document.getElementById('txDate').value = tx.date;
+      const bmEl = document.getElementById('txBusinessMonth');
+      if (bmEl) bmEl.value = String(tx.date || '').slice(0, 7) || C.getMonthKey(ui.year, ui.month);
       populatePaymentMethods(tx.type, tx.paymentMethod);
       populateModalCategories(tx.category);
     } else {
@@ -4742,7 +4852,12 @@
       ui.modalOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
       document.getElementById('txAmount').value = '';
       document.getElementById('txDescription').value = '';
-      document.getElementById('txDate').value = defaultDateForPeriod();
+      const defDate = defaultDateForPeriod();
+      document.getElementById('txDate').value = defDate;
+      const bmEl = document.getElementById('txBusinessMonth');
+      if (bmEl) bmEl.value = defDate.slice(0, 7);
+      const bdEl = document.getElementById('txBusinessDay');
+      if (bdEl) bdEl.value = '4';
       populatePaymentMethods('expense', 'debito');
       populateModalCategories();
     }
@@ -4752,7 +4867,7 @@
     updateTxDescriptionLabel(ui.modalType);
     refreshTxDescriptionSuggestions();
     updateTxCategoryAutoHint();
-    updateTxBillField();
+    syncTxDateModeUi();
     document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === ui.modalType));
     document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === ui.modalOwner));
     document.getElementById('txModal').classList.remove('hidden');
@@ -4875,12 +4990,79 @@
     }
   }
 
+  function updateBillDuePreview() {
+    const prevEl = document.getElementById('billDuePreview');
+    if (!prevEl) return;
+    const rule = ui.billDueRule === 'business_day' ? 'business_day' : 'fixed';
+    const maxDay = rule === 'business_day' ? 23 : 31;
+    const rawVal = Math.trunc(Number(document.getElementById('billDueDay').value) || 1);
+    const dayNum = Math.max(1, Math.min(maxDay, rawVal));
+    const startVal = document.getElementById('billStartMonth')?.value || '';
+    let baseY = ui.year;
+    let baseM = ui.month;
+    if (/^\d{4}-\d{2}$/.test(startVal)) {
+      const [sy, sm] = startVal.split('-').map(Number);
+      if (sy && sm) { baseY = sy; baseM = sm - 1; }
+    }
+    const samples = [];
+    const count = ui.billRecurring ? 3 : 1;
+    for (let i = 0; i < count; i++) {
+      const idx = ymIndex(baseY, baseM) + i;
+      const y = Math.floor(idx / 12);
+      const m = ((idx % 12) + 12) % 12;
+      const res = C.resolveBillDueDate({ dueRule: rule, dueDay: dayNum }, y, m);
+      const mShort = C.MONTHS[m] ? C.MONTHS[m].short : String(m + 1).padStart(2, '0');
+      const note = res.anticipatedFromWeekend
+        ? ` (antecipado de ${res.originalWeekday === 0 ? 'dom.' : 'sáb.'} ${String(res.originalDay).padStart(2, '0')})`
+        : '';
+      samples.push(`${mShort}/${y}: ${formatWeekdayShort(res.dueDateISO)} ${C.formatDateBR(res.dueDateISO)}${note}`);
+    }
+    prevEl.textContent = samples.join(' · ');
+  }
+
+  function syncBillDueRuleUi() {
+    const rule = ui.billDueRule === 'business_day' ? 'business_day' : 'fixed';
+    document.querySelectorAll('[data-bill-due-rule]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.billDueRule === rule);
+    });
+    const inp = document.getElementById('billDueDay');
+    const lbl = document.getElementById('billDueDayLabel');
+    const hint = document.getElementById('billDueRuleHint');
+    const shortcuts = document.getElementById('billBizDayShortcuts');
+    if (rule === 'business_day') {
+      if (lbl) lbl.textContent = 'Qual dia útil do mês (1 a 23)';
+      if (inp) {
+        inp.max = '23';
+        if (Number(inp.value) > 23 || Number(inp.value) < 1) inp.value = '4';
+      }
+      if (shortcuts) shortcuts.classList.remove('hidden');
+      if (hint) hint.textContent = 'Considera segunda a sexta-feira úteis (pulando feriados nacionais bancários).';
+    } else {
+      if (lbl) lbl.textContent = ui.billType === 'income' ? 'Dia do recebimento (1 a 31)' : 'Dia do vencimento (1 a 31)';
+      if (inp) {
+        inp.max = '31';
+        if (Number(inp.value) < 1 || Number(inp.value) > 31) inp.value = '10';
+      }
+      if (shortcuts) shortcuts.classList.add('hidden');
+      if (hint) hint.textContent = 'Se cair no sábado ou domingo, antecipa automaticamente para a sexta-feira anterior.';
+    }
+    updateBillDuePreview();
+  }
+
+  function syncBillTypeUi(selectedCatId) {
+    const type = ui.billType === 'income' ? 'income' : 'expense';
+    document.querySelectorAll('[data-bill-type]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.billType === type);
+    });
+    populateBillCategories(selectedCatId, type);
+    syncBillDueRuleUi();
+  }
+
   function openBillModal(bill) {
     document.getElementById('billFormError').classList.add('hidden');
     const curKey = C.getMonthKey(ui.year, ui.month);
     const viewBill = bill ? C.resolveBillForMonth(bill, curKey) : null;
     const catSel = document.getElementById('billCategory');
-    populateBillCategories(viewBill && viewBill.category ? viewBill.category : 'casa');
 
     document.getElementById('billPresetGrid').innerHTML = C.BILL_PRESETS.map((p) =>
       `<button type="button" class="preset-btn" data-bill-preset="${C.escapeHtml(p.id)}">${C.escapeHtml(p.name)}</button>`
@@ -4895,8 +5077,9 @@
       document.getElementById('billEditId').value = bill.id;
       document.getElementById('billName').value = viewBill.name;
       document.getElementById('billAmount').value = (viewBill.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      ui.billType = viewBill.type === 'income' ? 'income' : 'expense';
+      ui.billDueRule = viewBill.dueRule === 'business_day' ? 'business_day' : 'fixed';
       document.getElementById('billDueDay').value = viewBill.dueDay;
-      catSel.value = viewBill.category || 'casa';
       document.getElementById('billVariable').checked = Boolean(viewBill.variableAmount);
       ui.billOwner = viewBill.owner || 'casal';
       ui.billRecurring = bill.recurring !== false;
@@ -4917,22 +5100,26 @@
         scopeSel.value = isPaidCur ? 'from_next' : 'from_current';
         rebuildChipSelect(scopeSel);
       }
+      syncBillTypeUi(viewBill.category || (ui.billType === 'income' ? 'salario' : 'casa'));
     } else {
       document.getElementById('billModalTitle').textContent = 'Nova conta';
       document.getElementById('billEditId').value = '';
       document.getElementById('billName').value = '';
       document.getElementById('billAmount').value = '';
+      ui.billType = 'expense';
+      ui.billDueRule = 'fixed';
       document.getElementById('billDueDay').value = '10';
-      catSel.value = 'casa';
       document.getElementById('billVariable').checked = false;
       ui.billOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
       ui.billRecurring = true;
       if (startEl) startEl.value = curKey;
       if (endEl) endEl.value = '';
+      syncBillTypeUi('casa');
     }
     document.querySelectorAll('[data-bill-owner]').forEach((b) => b.classList.toggle('active', b.dataset.billOwner === ui.billOwner));
     syncBillRecurrenceUi(Boolean(bill));
     syncChipSelect(catSel);
+    updateBillDuePreview();
     document.getElementById('billModal').classList.remove('hidden');
     document.getElementById('billName').focus();
   }
@@ -4940,12 +5127,14 @@
   function markBillPaid(bill, amountCents, payDateISO) {
     const monthKey = C.getMonthKey(ui.year, ui.month);
     const txId = 'tx_bill_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+    const txType = bill.type === 'income' ? 'income' : 'expense';
+    const fallbackCat = txType === 'income' ? 'salario' : 'casa';
 
     state.transactions.push({
       id: txId,
-      type: 'expense',
+      type: txType,
       amountCents,
-      category: bill.category || 'casa',
+      category: bill.category || fallbackCat,
       owner: bill.owner || 'casal',
       description: bill.name,
       date: payDateISO,
@@ -4956,7 +5145,7 @@
     state.billPayments = state.billPayments || {};
     state.billPayments[monthKey] = state.billPayments[monthKey] || {};
     state.billPayments[monthKey][bill.id] = { txId, amountCents, date: payDateISO };
-    rememberDescription('expense', bill.name);
+    rememberDescription(txType, bill.name);
     saveState();
     render();
   }
@@ -5011,13 +5200,15 @@
     }
 
     const today = new Date();
-    const defaultPayDate = (today.getFullYear() === ui.year && today.getMonth() === ui.month)
-      ? C.localDateISO(today)
-      : bill.dueDateISO;
+    const defaultPayDate = (bill.dueRule === 'business_day' || bill.anticipatedFromWeekend)
+      ? bill.dueDateISO
+      : ((today.getFullYear() === ui.year && today.getMonth() === ui.month) ? C.localDateISO(today) : bill.dueDateISO);
 
     if (bill.variableAmount) {
       document.getElementById('billPayError').classList.add('hidden');
       document.getElementById('billPayId').value = bill.id;
+      const payTitle = document.getElementById('billPayTitle');
+      if (payTitle) payTitle.textContent = bill.type === 'income' ? 'Receber lançamento' : 'Pagar conta';
       document.getElementById('billPayTitle').textContent = `Pagar · ${bill.name}`;
       document.getElementById('billPayDesc').textContent = `${C.MONTHS[ui.month].name}/${ui.year} · valor estimado ${C.formatBRL(bill.amountCents)}`;
       document.getElementById('billPayAmount').value = (bill.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -6243,11 +6434,31 @@
           const p = C.BILL_PRESETS.find((x) => x.id === pid);
           if (p) {
             document.getElementById('billName').value = p.name;
-            document.getElementById('billCategory').value = p.category;
-            syncChipSelect(document.getElementById('billCategory'));
-            document.getElementById('billVariable').checked = p.variableAmount;
+            ui.billType = p.type === 'income' ? 'income' : 'expense';
+            ui.billDueRule = p.dueRule === 'business_day' ? 'business_day' : 'fixed';
+            if (p.dueDay) document.getElementById('billDueDay').value = String(p.dueDay);
+            document.getElementById('billVariable').checked = Boolean(p.variableAmount);
+            syncBillTypeUi(p.category);
           }
         }
+        return;
+      }
+      const billBizQuick = e.target.closest('[data-bill-biz-quick]');
+      if (billBizQuick) {
+        document.getElementById('billDueDay').value = billBizQuick.dataset.billBizQuick;
+        updateBillDuePreview();
+        return;
+      }
+      const txBizQuick = e.target.closest('[data-tx-biz-quick]');
+      if (txBizQuick) {
+        document.getElementById('txBusinessDay').value = txBizQuick.dataset.txBizQuick;
+        syncTxDateModeUi();
+        return;
+      }
+      const txAntFri = e.target.closest('[data-tx-anticipate-friday]');
+      if (txAntFri) {
+        document.getElementById('txDate').value = txAntFri.dataset.txAnticipateFriday;
+        syncTxDateModeUi();
         return;
       }
       const benCycle = e.target.closest('[data-ben-cycle]');
@@ -6586,16 +6797,25 @@
         refreshTxDescriptionSuggestions();
         populatePaymentMethods(ui.modalType);
         populateModalCategories();
+        populateTxBillSelect('', document.getElementById('txDescription').value);
         updateTxCategoryAutoHint();
         updateTxBillField();
       });
     });
+    document.querySelectorAll('[data-tx-date-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.txDateMode = btn.dataset.txDateMode === 'business_day' ? 'business_day' : 'fixed';
+        syncTxDateModeUi();
+      });
+    });
+    document.getElementById('txBusinessMonth').addEventListener('change', syncTxDateModeUi);
+    document.getElementById('txBusinessDay').addEventListener('input', syncTxDateModeUi);
     document.getElementById('txBillToggle').addEventListener('change', () => {
       if (document.getElementById('txBillToggle').checked) maybeAutoSelectTxBill();
       updateTxBillField();
     });
     document.getElementById('txBillSelect').addEventListener('change', updateTxBillField);
-    document.getElementById('txDate').addEventListener('change', updateTxBillField);
+    document.getElementById('txDate').addEventListener('change', syncTxDateModeUi);
     document.getElementById('txDescription').addEventListener('input', () => {
       updateTxCategoryAutoHint();
       if (document.getElementById('txBillToggle').checked) {
@@ -6653,7 +6873,7 @@
         return;
       }
       const txId = editId || ('tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
-      const wantsBill = ui.modalType === 'expense' && document.getElementById('txBillToggle').checked;
+      const wantsBill = document.getElementById('txBillToggle').checked;
       const billChoice = document.getElementById('txBillSelect').value || '__new__';
       const billMonth = getTxBillMonthForForm(originalTx, date);
       let targetBillId = '';
@@ -6667,7 +6887,7 @@
         }
         if (billChoice === '__new__') {
           if (!description) {
-            errEl.textContent = 'Informe o nome da despesa para criar a conta fixa.';
+            errEl.textContent = ui.modalType === 'income' ? 'Informe o nome da receita para criar a receita fixa.' : 'Informe o nome da despesa para criar a conta fixa.';
             errEl.classList.remove('hidden');
             return;
           }
@@ -6682,7 +6902,7 @@
           }
           const existingPayment = state.billPayments && state.billPayments[billMonth] && state.billPayments[billMonth][bill.id];
           if (existingPayment && existingPayment.txId && existingPayment.txId !== txId) {
-            errEl.textContent = 'Esta conta fixa já está marcada como paga neste mês por outro lançamento.';
+            errEl.textContent = 'Esta conta fixa já está marcada neste mês por outro lançamento.';
             errEl.classList.remove('hidden');
             return;
           }
@@ -6692,16 +6912,22 @@
 
       if (wantsBill && createNewBill) {
         state.bills = state.bills || [];
-        const dueDay = Math.min(31, Math.max(1, Number(date.slice(8, 10)) || 1));
+        const isBiz = ui.txDateMode === 'business_day';
+        const dueDay = isBiz
+          ? Math.min(23, Math.max(1, Math.trunc(Number(document.getElementById('txBusinessDay')?.value) || 1)))
+          : Math.min(31, Math.max(1, Number(date.slice(8, 10)) || 1));
         state.bills.push({
           id: targetBillId,
+          type: ui.modalType === 'income' ? 'income' : 'expense',
           name: description.slice(0, 80),
           amountCents,
+          dueRule: isBiz ? 'business_day' : 'fixed',
           dueDay,
           category,
           owner: ui.modalOwner,
           variableAmount: false,
           startMonth: billMonth,
+          recurring: true,
           active: true,
           createdAt: Date.now()
         });
@@ -7147,6 +7373,20 @@
     document.getElementById('billModal').addEventListener('click', (e) => {
       if (e.target.id === 'billModal') document.getElementById('billModal').classList.add('hidden');
     });
+    document.querySelectorAll('[data-bill-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billType = btn.dataset.billType === 'income' ? 'income' : 'expense';
+        syncBillTypeUi();
+      });
+    });
+    document.querySelectorAll('[data-bill-due-rule]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billDueRule = btn.dataset.billDueRule === 'business_day' ? 'business_day' : 'fixed';
+        syncBillDueRuleUi();
+      });
+    });
+    document.getElementById('billDueDay').addEventListener('input', updateBillDuePreview);
+    document.getElementById('billStartMonth').addEventListener('change', updateBillDuePreview);
     document.querySelectorAll('[data-bill-owner]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.billOwner = btn.dataset.billOwner;
@@ -7157,6 +7397,7 @@
       btn.addEventListener('click', () => {
         ui.billRecurring = btn.dataset.billRecurring === 'true';
         syncBillRecurrenceUi();
+        updateBillDuePreview();
       });
     });
     document.getElementById('billForm').addEventListener('submit', (e) => {
@@ -7164,6 +7405,9 @@
       const errEl = document.getElementById('billFormError');
       const name = document.getElementById('billName').value.trim().slice(0, 80);
       const amountCents = C.parseBRL(document.getElementById('billAmount').value);
+      const billType = ui.billType === 'income' ? 'income' : 'expense';
+      const dueRule = ui.billDueRule === 'business_day' ? 'business_day' : 'fixed';
+      const maxDueDay = dueRule === 'business_day' ? 23 : 31;
       const dueDay = Number(document.getElementById('billDueDay').value);
       const category = document.getElementById('billCategory').value;
       const variableAmount = document.getElementById('billVariable').checked;
@@ -7184,8 +7428,10 @@
         errEl.classList.remove('hidden');
         return;
       }
-      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
-        errEl.textContent = 'Informe um dia de vencimento entre 1 e 31.';
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > maxDueDay) {
+        errEl.textContent = dueRule === 'business_day'
+          ? 'Informe um dia útil entre 1 e 23.'
+          : 'Informe um dia de vencimento entre 1 e 31.';
         errEl.classList.remove('hidden');
         return;
       }
@@ -7205,7 +7451,7 @@
         const idx = (state.bills || []).findIndex((b) => b.id === editId);
         if (idx !== -1) {
           const existing = state.bills[idx];
-          const patch = { name, amountCents, dueDay, category, owner: ui.billOwner, variableAmount };
+          const patch = { type: billType, name, amountCents, dueRule, dueDay, category, owner: ui.billOwner, variableAmount };
           const scopeSel = document.getElementById('billEditScope');
           const scope = ui.billRecurring ? (scopeSel ? scopeSel.value : 'from_current') : 'all';
           if (scope === 'all') {
@@ -7261,8 +7507,10 @@
         state.bills = state.bills || [];
         const newBill = {
           id: 'bill_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+          type: billType,
           name,
           amountCents,
+          dueRule,
           dueDay,
           category,
           owner: ui.billOwner,

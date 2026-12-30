@@ -772,6 +772,17 @@
     .cal-pill.paid { background: var(--green-bg); color: var(--green-fg); }
     .cal-pill.pending { background: var(--orange-bg); color: var(--orange-fg); }
     .cal-pill.overdue { background: var(--red-bg); color: var(--red-fg); }
+    .cal-pill.income { background: #E6F4EA; color: #1E6B38; border: 1px solid rgba(30, 107, 56, 0.22); }
+    .cal-pill.income.paid { background: var(--green-bg); color: var(--green-fg); border-color: transparent; }
+    .date-rule-preview {
+      margin-top: 6px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--surface-2, rgba(181, 84, 46, 0.08));
+      color: var(--ink);
+      font-size: 12px;
+      line-height: 1.4;
+    }
     .preset-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .preset-btn {
       font-family: inherit;
@@ -2180,7 +2191,7 @@
         <div class="field" id="txBillSection">
           <label class="check-row" style="margin:0;">
             <input id="txBillToggle" type="checkbox">
-            <span>É conta fixa</span>
+            <span id="txBillToggleLabel">É conta fixa</span>
           </label>
           <div id="txBillLinkWrap" class="hidden" style="margin-top:6px;">
             <label for="txBillSelect">Conta fixa vinculada</label>
@@ -2197,8 +2208,37 @@
           </div>
         </div>
         <div class="field">
+          <label>Tipo de data</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-tx-date-mode="fixed">Data fixa</button>
+            <button type="button" class="seg-btn" data-tx-date-mode="business_day">Dia útil do mês</button>
+          </div>
+        </div>
+        <div class="field" id="txFixedDateWrap">
           <label for="txDate">Data</label>
           <input id="txDate" class="input" type="date" required>
+          <div id="txWeekendHint" class="date-rule-preview hidden"></div>
+        </div>
+        <div class="field hidden" id="txBizDateWrap">
+          <div class="seg-row">
+            <div class="field" style="margin:0;">
+              <label for="txBusinessMonth">Mês de referência</label>
+              <input id="txBusinessMonth" class="input" type="month">
+            </div>
+            <div class="field" style="margin:0;">
+              <label for="txBusinessDay">Dia útil (1 a 23)</label>
+              <input id="txBusinessDay" class="input" type="number" min="1" max="23" value="4">
+            </div>
+          </div>
+          <div class="preset-grid" style="margin-top:6px;margin-bottom:0;">
+            <button type="button" class="preset-btn" data-tx-biz-quick="1">1º útil</button>
+            <button type="button" class="preset-btn" data-tx-biz-quick="4">4º útil</button>
+            <button type="button" class="preset-btn" data-tx-biz-quick="5">5º útil</button>
+            <button type="button" class="preset-btn" data-tx-biz-quick="10">10º útil</button>
+            <button type="button" class="preset-btn" data-tx-biz-quick="15">15º útil</button>
+            <button type="button" class="preset-btn" data-tx-biz-quick="20">20º útil</button>
+          </div>
+          <div id="txBizDatePreview" class="date-rule-preview"></div>
         </div>
         <div id="txFormError" class="status-msg err hidden"></div>
         <div class="modal-foot">
@@ -2363,23 +2403,47 @@
       <form id="billForm" novalidate>
         <input type="hidden" id="billEditId">
         <div class="field">
+          <label>Tipo</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-bill-type="expense">Despesa (a pagar)</button>
+            <button type="button" class="seg-btn" data-bill-type="income">Receita (ex.: Salário)</button>
+          </div>
+        </div>
+        <div class="field">
           <label>Escolha rápida ou digite outra</label>
           <div id="billPresetGrid" class="preset-grid"></div>
         </div>
         <div class="field">
           <label for="billName">Nome da conta</label>
-          <input id="billName" class="input" type="text" maxlength="80" placeholder="Ex.: Aluguel, Energia, Internet" required>
+          <input id="billName" class="input" type="text" maxlength="80" placeholder="Ex.: Salário, Aluguel, Energia, Internet" required>
         </div>
         <div class="field">
           <label for="billAmount">Valor</label>
           <input id="billAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
-          <label for="billDueDay">Dia do vencimento</label>
-          <input id="billDueDay" class="input" type="number" min="1" max="31" required>
+          <label>Regra do dia</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-bill-due-rule="fixed">Dia fixo do mês</button>
+            <button type="button" class="seg-btn" data-bill-due-rule="business_day">Dia útil do mês</button>
+          </div>
         </div>
         <div class="field">
-          <label for="billCategory">Categoria do gasto</label>
+          <label for="billDueDay" id="billDueDayLabel">Dia do vencimento (1 a 31)</label>
+          <input id="billDueDay" class="input" type="number" min="1" max="31" required>
+          <div id="billBizDayShortcuts" class="preset-grid hidden" style="margin-top:6px;margin-bottom:0;">
+            <button type="button" class="preset-btn" data-bill-biz-quick="1">1º útil</button>
+            <button type="button" class="preset-btn" data-bill-biz-quick="4">4º útil</button>
+            <button type="button" class="preset-btn" data-bill-biz-quick="5">5º útil</button>
+            <button type="button" class="preset-btn" data-bill-biz-quick="10">10º útil</button>
+            <button type="button" class="preset-btn" data-bill-biz-quick="15">15º útil</button>
+            <button type="button" class="preset-btn" data-bill-biz-quick="20">20º útil</button>
+          </div>
+          <div id="billDueRuleHint" class="page-sub" style="margin-top:4px;">Se cair no sábado ou domingo, antecipa automaticamente para a sexta-feira anterior.</div>
+          <div id="billDuePreview" class="date-rule-preview"></div>
+        </div>
+        <div class="field">
+          <label for="billCategory" id="billCategoryLabel">Categoria do gasto</label>
           <select id="billCategory" class="select"></select>
           <div class="category-actions">
             <button type="button" class="btn-sm" id="btnBillNewCategory">+ Nova categoria</button>

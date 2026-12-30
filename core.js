@@ -62,15 +62,16 @@
   ];
 
   const BILL_PRESETS = [
-    { id: 'aluguel', name: 'Aluguel', category: 'casa', variableAmount: false },
-    { id: 'energia', name: 'Energia', category: 'casa', variableAmount: true },
-    { id: 'agua', name: 'Água', category: 'casa', variableAmount: true },
-    { id: 'internet', name: 'Internet', category: 'casa', variableAmount: false },
-    { id: 'celular', name: 'Celular', category: 'casa', variableAmount: false },
-    { id: 'mei', name: 'MEI', category: 'casa', variableAmount: false },
-    { id: 'gas', name: 'Gás', category: 'casa', variableAmount: true },
-    { id: 'academia', name: 'Academia', category: 'saude', variableAmount: false },
-    { id: 'streaming', name: 'Streaming', category: 'lazer', variableAmount: false }
+    { id: 'salario', name: 'Salário', type: 'income', category: 'salario', variableAmount: false, dueRule: 'business_day', dueDay: 4 },
+    { id: 'aluguel', name: 'Aluguel', type: 'expense', category: 'casa', variableAmount: false, dueRule: 'fixed', dueDay: 10 },
+    { id: 'energia', name: 'Energia', type: 'expense', category: 'casa', variableAmount: true, dueRule: 'fixed', dueDay: 10 },
+    { id: 'agua', name: 'Água', type: 'expense', category: 'casa', variableAmount: true, dueRule: 'fixed', dueDay: 10 },
+    { id: 'internet', name: 'Internet', type: 'expense', category: 'casa', variableAmount: false, dueRule: 'fixed', dueDay: 10 },
+    { id: 'celular', name: 'Celular', type: 'expense', category: 'casa', variableAmount: false, dueRule: 'fixed', dueDay: 10 },
+    { id: 'mei', name: 'MEI', type: 'expense', category: 'casa', variableAmount: false, dueRule: 'fixed', dueDay: 20 },
+    { id: 'gas', name: 'Gás', type: 'expense', category: 'casa', variableAmount: true, dueRule: 'fixed', dueDay: 10 },
+    { id: 'academia', name: 'Academia', type: 'expense', category: 'saude', variableAmount: false, dueRule: 'fixed', dueDay: 10 },
+    { id: 'streaming', name: 'Streaming', type: 'expense', category: 'lazer', variableAmount: false, dueRule: 'fixed', dueDay: 10 }
   ];
 
   const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
@@ -379,7 +380,7 @@
     const monthBills = getMonthBillsStatus(state, year, month, ownerFilter, refDate);
     let aPagarCents = 0;
     for (const b of monthBills) {
-      if (b.status !== 'paid') aPagarCents += b.effectiveAmountCents;
+      if (b.type !== 'income' && b.status !== 'paid') aPagarCents += b.effectiveAmountCents;
     }
 
     const livreCents = entrouCents - saiuCents - guardadoCents - aPagarCents;
@@ -817,6 +818,131 @@
     return { savedCents, targetCents, remainingCents, pct, plan, pace };
   }
 
+  function getEasterDate(year) {
+    const a = year % 19;
+    const b = Math.floor(year / 100);
+    const c = year % 100;
+    const d = Math.floor(b / 4);
+    const e = b % 4;
+    const f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4);
+    const k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31);
+    const day = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(year, month - 1, day);
+  }
+
+  function getNationalBankingHolidays(year) {
+    const holidays = new Set();
+    const pad = (n) => String(n).padStart(2, '0');
+    const add = (m, d) => holidays.add(`${year}-${pad(m)}-${pad(d)}`);
+    add(1, 1); add(4, 21); add(5, 1); add(9, 7); add(10, 12);
+    add(11, 2); add(11, 15); add(11, 20); add(12, 25);
+    const easter = getEasterDate(year);
+    [-47, -2, 60].forEach((off) => {
+      const dt = new Date(easter.getFullYear(), easter.getMonth(), easter.getDate() + off);
+      holidays.add(localDateISO(dt));
+    });
+    return holidays;
+  }
+
+  function isBusinessDay(date, holidaysSet) {
+    const dow = date.getDay();
+    if (dow === 0 || dow === 6) return false;
+    return !holidaysSet.has(localDateISO(date));
+  }
+
+  // Retorna o N-ésimo dia útil bancário nacional do mês (monthIdx: 0..11, n: 1..23).
+  // Se n exceder os dias úteis do mês, retorna o último dia útil do mês.
+  function getNthBusinessDayOfMonth(year, monthIdx, n) {
+    const targetN = Math.max(1, Math.min(23, Math.trunc(Number(n) || 1)));
+    const holidays = getNationalBankingHolidays(year);
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    let count = 0;
+    let lastBiz = null;
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(year, monthIdx, d);
+      if (isBusinessDay(dt, holidays)) {
+        count++;
+        lastBiz = {
+          date: dt,
+          dateISO: localDateISO(dt),
+          day: d,
+          monthIdx: dt.getMonth(),
+          year: dt.getFullYear(),
+          businessDayNumber: count
+        };
+        if (count === targetN) return lastBiz;
+      }
+    }
+    return lastBiz || {
+      date: new Date(year, monthIdx, 1),
+      dateISO: `${getMonthKey(year, monthIdx)}-01`,
+      day: 1,
+      monthIdx,
+      year,
+      businessDayNumber: 1
+    };
+  }
+
+  // Para datas fixas: se cair em sábado (6) ou domingo (0), antecipa para a sexta-feira anterior.
+  function resolveFixedDateAnticipateWeekend(year, monthIdx, dueDay) {
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    const clampedDay = Math.max(1, Math.min(daysInMonth, Math.trunc(Number(dueDay) || 1)));
+    const origDt = new Date(year, monthIdx, clampedDay);
+    const originalDateISO = localDateISO(origDt);
+    const dow = origDt.getDay();
+    const effDt = new Date(year, monthIdx, clampedDay);
+    if (dow === 6) effDt.setDate(effDt.getDate() - 1);
+    else if (dow === 0) effDt.setDate(effDt.getDate() - 2);
+    return {
+      date: effDt,
+      dateISO: localDateISO(effDt),
+      day: effDt.getDate(),
+      monthIdx: effDt.getMonth(),
+      year: effDt.getFullYear(),
+      originalDateISO,
+      originalDay: clampedDay,
+      anticipatedFromWeekend: dow === 0 || dow === 6,
+      originalWeekday: dow
+    };
+  }
+
+  function resolveBillDueDate(bill, year, monthIdx) {
+    const rule = bill && bill.dueRule === 'business_day' ? 'business_day' : 'fixed';
+    const rawDay = Number(bill && bill.dueDay) || 1;
+    if (rule === 'business_day') {
+      const biz = getNthBusinessDayOfMonth(year, monthIdx, rawDay);
+      return {
+        dueDateISO: biz.dateISO,
+        effectiveDay: biz.day,
+        effectiveMonthKey: biz.dateISO.slice(0, 7),
+        dueRule: 'business_day',
+        businessDay: biz.businessDayNumber,
+        anticipatedFromWeekend: false,
+        originalDay: null,
+        originalDateISO: biz.dateISO,
+        originalWeekday: biz.date.getDay()
+      };
+    }
+    const fixed = resolveFixedDateAnticipateWeekend(year, monthIdx, rawDay);
+    return {
+      dueDateISO: fixed.dateISO,
+      effectiveDay: fixed.day,
+      effectiveMonthKey: fixed.dateISO.slice(0, 7),
+      dueRule: 'fixed',
+      businessDay: null,
+      anticipatedFromWeekend: fixed.anticipatedFromWeekend,
+      originalDay: fixed.originalDay,
+      originalDateISO: fixed.originalDateISO,
+      originalWeekday: fixed.originalWeekday
+    };
+  }
+
   function resolveBillForMonth(bill, monthKey) {
     if (!bill || typeof bill !== 'object') return bill;
     const revMap = bill.revisions;
@@ -831,7 +957,6 @@
 
   function getMonthBillsStatus(state, year, month, ownerFilter, refDate) {
     const monthKey = getMonthKey(year, month);
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
     const todayISO = localDateISO(refDate);
     const owner = ownerFilter || 'todos';
     const paidMap = (state.billPayments && state.billPayments[monthKey]) || {};
@@ -848,28 +973,38 @@
       const resolved = resolveBillForMonth(b, monthKey);
       if (owner !== 'todos' && (resolved.owner || 'casal') !== owner) continue;
 
-      const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(resolved.dueDay) || 1));
-      const dueDateISO = `${monthKey}-${String(effectiveDay).padStart(2, '0')}`;
+      const billType = resolved.type === 'income' ? 'income' : 'expense';
+      const due = resolveBillDueDate(resolved, year, month);
+      const effectiveDay = due.effectiveDay;
+      const dueDateISO = due.dueDateISO;
       const payment = paidMap[b.id] || null;
       let status = 'pending';
-      let statusLabel = 'A pagar';
+      let statusLabel = billType === 'income' ? 'A receber' : 'A pagar';
       if (payment) {
         status = 'paid';
-        statusLabel = 'Pago';
+        statusLabel = billType === 'income' ? 'Recebido' : 'Pago';
       } else if (dueDateISO < todayISO) {
         status = 'overdue';
-        statusLabel = 'Atrasado';
+        statusLabel = billType === 'income' ? 'A receber' : 'Atrasado';
       }
 
       list.push({
         ...resolved,
+        type: billType,
+        dueRule: due.dueRule,
         id: b.id,
         startMonth: b.startMonth,
         recurring: isRecurring,
         endMonth: b.endMonth || '',
         revisions: b.revisions,
         effectiveDay,
+        effectiveMonthKey: due.effectiveMonthKey,
         dueDateISO,
+        businessDay: due.businessDay,
+        anticipatedFromWeekend: due.anticipatedFromWeekend,
+        originalDay: due.originalDay,
+        originalDateISO: due.originalDateISO,
+        originalWeekday: due.originalWeekday,
         payment,
         effectiveAmountCents: payment ? payment.amountCents : (resolved.amountCents || 0),
         status,
@@ -877,7 +1012,7 @@
       });
     }
 
-    list.sort((a, b) => a.effectiveDay - b.effectiveDay || a.name.localeCompare(b.name, 'pt-BR'));
+    list.sort((a, b) => (a.dueDateISO < b.dueDateISO ? -1 : a.dueDateISO > b.dueDateISO ? 1 : 0) || a.name.localeCompare(b.name, 'pt-BR'));
     return list;
   }
 
@@ -974,6 +1109,8 @@
     };
     addMonthFromISO(todayISO);
     addMonthFromISO(targetISO);
+    // Cobre contas do dia 1 ou 2 do mês seguinte antecipadas para sexta-feira no final deste mês
+    addMonthFromISO(addDaysISO(targetISO, 3));
 
     const overdue = [];
     const today = [];
@@ -983,7 +1120,7 @@
     for (const ym of monthsToCheck) {
       const bills = getMonthBillsStatus(state, ym.year, ym.month, ownerFilter, ref);
       for (const b of bills) {
-        if (!b || b.status === 'paid') continue;
+        if (!b || b.status === 'paid' || b.type === 'income') continue;
         const key = `${b.id}|${b.dueDateISO}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
@@ -1015,16 +1152,23 @@
     };
   }
 
-  function sanitizeBillCoreFields(raw, validExpenseIds, validOwners) {
+  function sanitizeBillCoreFields(raw, validExpenseIds, validIncomeIds, validOwners) {
     if (!raw || typeof raw !== 'object') return null;
     if (!Number.isInteger(raw.amountCents) || raw.amountCents <= 0 || raw.amountCents > MAX_AMOUNT_CENTS) return null;
+    const dueRule = raw.dueRule === 'business_day' ? 'business_day' : 'fixed';
+    const maxDay = dueRule === 'business_day' ? 23 : 31;
     const dueDay = Number(raw.dueDay);
-    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) return null;
+    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > maxDay) return null;
+    const type = raw.type === 'income' ? 'income' : 'expense';
+    const validCats = type === 'income' ? validIncomeIds : validExpenseIds;
+    const fallbackCat = type === 'income' ? 'salario' : 'casa';
     return {
+      type,
       name: String(raw.name || 'Conta').trim().slice(0, 80) || 'Conta',
       amountCents: raw.amountCents,
+      dueRule,
       dueDay,
-      category: validExpenseIds.has(raw.category) ? raw.category : 'casa',
+      category: validCats.has(raw.category) ? raw.category : fallbackCat,
       owner: validOwners.has(raw.owner) ? raw.owner : 'casal',
       variableAmount: Boolean(raw.variableAmount)
     };
@@ -1035,11 +1179,15 @@
     const customExpense = (Array.isArray(customCategories) ? customCategories : [])
       .filter((c) => c && c.type === 'expense')
       .map((c) => c.id);
+    const customIncome = (Array.isArray(customCategories) ? customCategories : [])
+      .filter((c) => c && c.type === 'income')
+      .map((c) => c.id);
     const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id).concat(customExpense));
+    const validIncomeIds = new Set(INCOME_CATEGORIES.map((c) => c.id).concat(customIncome));
     const validOwners = new Set(OWNERS.map((o) => o.id));
     const safe = [];
     for (const b of rawBills) {
-      const fields = sanitizeBillCoreFields(b, validExpenseIds, validOwners);
+      const fields = sanitizeBillCoreFields(b, validExpenseIds, validIncomeIds, validOwners);
       if (!fields) continue;
       const startMonth = typeof b.startMonth === 'string' && /^\d{4}-\d{2}$/.test(b.startMonth) ? b.startMonth : '';
       const recurring = startMonth ? b.recurring !== false : true;
@@ -1060,7 +1208,7 @@
         const cleanRev = {};
         for (const mk of Object.keys(b.revisions)) {
           if (!/^\d{4}-\d{2}$/.test(mk)) continue;
-          const revFields = sanitizeBillCoreFields(b.revisions[mk], validExpenseIds, validOwners);
+          const revFields = sanitizeBillCoreFields(b.revisions[mk], validExpenseIds, validIncomeIds, validOwners);
           if (revFields) cleanRev[mk] = revFields;
         }
         if (Object.keys(cleanRev).length) rec.revisions = cleanRev;
@@ -1761,6 +1909,10 @@
     isExpenseItemUncategorized,
     getMonthUncategorizedItems,
     calcGoalMetrics,
+    getNationalBankingHolidays,
+    getNthBusinessDayOfMonth,
+    resolveFixedDateAnticipateWeekend,
+    resolveBillDueDate,
     resolveBillForMonth,
     getMonthBillsStatus,
     sanitizeBillAlerts,

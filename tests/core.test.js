@@ -211,10 +211,12 @@ test('contas fixas recorrem todo mês, ajustam dia 31 em fevereiro e marcam atra
   assert.equal(decSummary.aPagarCents, 180000);
   assert.equal(decSummary.livreCents, 290000);
 
-  // Em Fev/2027 (28 dias): ambas voltam automaticamente e dia 31 ajusta para 28
+  // Em Fev/2027 (28 dias): dia 31 ajusta para 28 (domingo) e antecipa para sexta-feira dia 26
   const febBills = C.getMonthBillsStatus(state, 2027, 1, 'todos', ref);
   assert.equal(febBills.length, 2);
-  assert.equal(febBills[1].effectiveDay, 28);
+  assert.equal(febBills[1].originalDay, 28);
+  assert.equal(febBills[1].effectiveDay, 26);
+  assert.equal(febBills[1].anticipatedFromWeekend, true);
   assert.equal(febBills[1].status, 'pending');
 
   // Backup preserva contas e pagamentos
@@ -919,9 +921,12 @@ test('contas fixas preservam meses anteriores e aplicam novo vencimento/valor no
     }
   }];
 
+  // 05/12/2026 é sábado -> antecipa para sexta-feira 04/12/2026 preservando o dia original 5
   const dec = C.getMonthBillsStatus(state, 2026, 11, 'todos', new Date(2026, 11, 2))[0];
   assert.equal(dec.name, 'Aluguel');
-  assert.equal(dec.effectiveDay, 5);
+  assert.equal(dec.originalDay, 5);
+  assert.equal(dec.effectiveDay, 4);
+  assert.equal(dec.anticipatedFromWeekend, true);
   assert.equal(dec.effectiveAmountCents, 200000);
 
   const jan = C.getMonthBillsStatus(state, 2027, 0, 'todos', new Date(2026, 11, 2))[0];
@@ -1396,4 +1401,83 @@ test('Backup instantâneo silencioso, persistência do e-mail ao atualizar e pro
 
   // syncAllSources em modo silencioso não reimporta Faturas/Maracaju automaticamente
   assert.match(app, /if\s*\(!silent\s*&&\s*cfg\.faturasUrl\s*&&\s*cfg\.faturasToken\)/);
+});
+
+test('Contas e lançamentos: contagem de dias úteis (4º dia útil), receitas e antecipação de sábado/domingo para sexta', () => {
+  const vm = require('node:vm');
+  const root = path.resolve(__dirname, '..');
+  const gas = fs.readFileSync(path.join(root, 'apps_script.gs'), 'utf8');
+
+  // 4º dia útil bancário nacional:
+  // Dez/2026: 01(ter), 02(qua), 03(qui), 04(sex) -> 2026-12-04
+  assert.equal(C.getNthBusinessDayOfMonth(2026, 11, 4).dateISO, '2026-12-04');
+  // Jan/2027: 01/01 feriado, 02 sáb, 03 dom, 04(1º), 05(2º), 06(3º), 07(4º) -> 2027-01-07
+  assert.equal(C.getNthBusinessDayOfMonth(2027, 0, 4).dateISO, '2027-01-07');
+  // Fev/2027: 01(1º), 02(2º), 03(3º), 04(4º) -> 2027-02-04
+  assert.equal(C.getNthBusinessDayOfMonth(2027, 1, 4).dateISO, '2027-02-04');
+
+  // Antecipação de data fixa em fim de semana para sexta-feira anterior:
+  // 14/02/2027 é domingo -> antecipa para sexta 12/02/2027
+  const sunCase = C.resolveFixedDateAnticipateWeekend(2027, 1, 14);
+  assert.equal(sunCase.dateISO, '2027-02-12');
+  assert.equal(sunCase.anticipatedFromWeekend, true);
+  assert.equal(sunCase.originalDay, 14);
+  // 13/02/2027 é sábado -> antecipa para sexta 12/02/2027
+  const satCase = C.resolveFixedDateAnticipateWeekend(2027, 1, 13);
+  assert.equal(satCase.dateISO, '2027-02-12');
+  assert.equal(satCase.anticipatedFromWeekend, true);
+  // 01/05/2027 é sábado -> antecipa para sexta 30/04/2027 (mês anterior!)
+  const crossMonth = C.resolveFixedDateAnticipateWeekend(2027, 4, 1);
+  assert.equal(crossMonth.dateISO, '2027-04-30');
+  assert.equal(crossMonth.anticipatedFromWeekend, true);
+  // 14/01/2027 é quinta -> permanece 14/01/2027
+  const weekdayCase = C.resolveFixedDateAnticipateWeekend(2027, 0, 14);
+  assert.equal(weekdayCase.dateISO, '2027-01-14');
+  assert.equal(weekdayCase.anticipatedFromWeekend, false);
+
+  // Conta Salário (receita no 4º dia útil) + conta dia 14 (domingo em Fev/2027 -> sexta 12/02)
+  const state = C.createEmptyState();
+  state.bills = [
+    { id: 'b_sal', type: 'income', name: 'Salário', amountCents: 600000, dueRule: 'business_day', dueDay: 4, category: 'salario', owner: 'matheus', recurring: true, active: true },
+    { id: 'b_dom', type: 'expense', name: 'Condomínio', amountCents: 80000, dueRule: 'fixed', dueDay: 14, category: 'casa', owner: 'casal', recurring: true, active: true },
+    { id: 'b_maio1', type: 'expense', name: 'Seguro', amountCents: 30000, dueRule: 'fixed', dueDay: 1, category: 'casa', owner: 'casal', startMonth: '2027-05', recurring: true, active: true }
+  ];
+
+  const janBills = C.getMonthBillsStatus(state, 2027, 0, 'todos', new Date(2027, 0, 1));
+  const salJan = janBills.find((b) => b.id === 'b_sal');
+  assert.equal(salJan.dueDateISO, '2027-01-07');
+  assert.equal(salJan.type, 'income');
+  assert.equal(salJan.statusLabel, 'A receber');
+
+  const fevBills = C.getMonthBillsStatus(state, 2027, 1, 'todos', new Date(2027, 1, 1));
+  assert.equal(fevBills.find((b) => b.id === 'b_sal').dueDateISO, '2027-02-04');
+  assert.equal(fevBills.find((b) => b.id === 'b_dom').dueDateISO, '2027-02-12');
+  assert.equal(fevBills.find((b) => b.id === 'b_dom').anticipatedFromWeekend, true);
+
+  // Receita (Salário) NÃO entra em aPagarCents nem nos alertas de vencimento de contas a pagar
+  const summaryFev = C.calcMonthSummary(state, 2027, 1, 'todos', new Date(2027, 1, 1));
+  assert.equal(summaryFev.aPagarCents, 80000);
+
+  // Alerta 1 dia antes de 12/02/2027 (quinta 11/02/2027) detecta Condomínio antecipado e ignora Salário
+  const alertsFev = C.getUpcomingBillAlerts(state, 'todos', new Date(2027, 1, 11));
+  assert.deepEqual(alertsFev.tomorrow.map((b) => b.id), ['b_dom']);
+  assert.equal(alertsFev.all.some((b) => b.id === 'b_sal'), false);
+
+  // Alerta 1 dia antes de 30/04/2027 (quinta 29/04/2027) detecta Seguro de 01/05 antecipado para 30/04
+  const alertsAbr = C.getUpcomingBillAlerts(state, 'todos', new Date(2027, 3, 29));
+  assert.equal(alertsAbr.tomorrow.some((b) => b.id === 'b_maio1' && b.dueDateISO === '2027-04-30'), true);
+
+  // Backup preserva type, dueRule e dueDay
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.bills[0].type, 'income');
+  assert.equal(reloaded.state.bills[0].dueRule, 'business_day');
+  assert.equal(reloaded.state.bills[0].dueDay, 4);
+
+  // Valida também resolveBillDueISO_ no apps_script.gs
+  const ctx = { Logger: { log: () => {} } };
+  vm.runInNewContext(gas, ctx);
+  assert.equal(ctx.resolveBillDueISO_({ dueRule: 'business_day', dueDay: 4 }, 2027, 0), '2027-01-07');
+  assert.equal(ctx.resolveBillDueISO_({ dueRule: 'fixed', dueDay: 14 }, 2027, 1), '2027-02-12');
+  assert.equal(ctx.resolveBillDueISO_({ dueRule: 'fixed', dueDay: 1 }, 2027, 4), '2027-04-30');
 });

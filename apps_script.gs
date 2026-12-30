@@ -153,15 +153,85 @@ function resolveBillForMonth_(bill, monthKey) {
   return merged;
 }
 
+function localDateISO_(dt) {
+  var y = dt.getFullYear();
+  var m = dt.getMonth() + 1;
+  var d = dt.getDate();
+  return y + '-' + (m < 10 ? '0' + m : m) + '-' + (d < 10 ? '0' + d : d);
+}
+
+function getEasterDate_(year) {
+  var a = year % 19;
+  var b = Math.floor(year / 100);
+  var c = year % 100;
+  var d = Math.floor(b / 4);
+  var e = b % 4;
+  var f = Math.floor((b + 8) / 25);
+  var g = Math.floor((b - f + 1) / 3);
+  var h = (19 * a + b - d - g + 15) % 30;
+  var i = Math.floor(c / 4);
+  var k = c % 4;
+  var l = (32 + 2 * e + 2 * i - h - k) % 7;
+  var m = Math.floor((a + 11 * h + 22 * l) / 451);
+  var month = Math.floor((h + l - 7 * m + 114) / 31);
+  var day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+function getNationalBankingHolidays_(year) {
+  var map = {};
+  var pad = function (n) { return n < 10 ? '0' + n : String(n); };
+  var add = function (m, d) { map[year + '-' + pad(m) + '-' + pad(d)] = true; };
+  add(1, 1); add(4, 21); add(5, 1); add(9, 7); add(10, 12);
+  add(11, 2); add(11, 15); add(11, 20); add(12, 25);
+  var easter = getEasterDate_(year);
+  [-47, -2, 60].forEach(function (off) {
+    var dt = new Date(easter.getFullYear(), easter.getMonth(), easter.getDate() + off);
+    map[localDateISO_(dt)] = true;
+  });
+  return map;
+}
+
+function resolveBillDueISO_(bill, year, monthIdx) {
+  var rule = bill && bill.dueRule === 'business_day' ? 'business_day' : 'fixed';
+  var daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  if (rule === 'business_day') {
+    var targetN = Math.max(1, Math.min(23, Math.floor(Number(bill.dueDay) || 1)));
+    var holidays = getNationalBankingHolidays_(year);
+    var count = 0;
+    var lastISO = localDateISO_(new Date(year, monthIdx, 1));
+    for (var d = 1; d <= daysInMonth; d++) {
+      var dt = new Date(year, monthIdx, d);
+      var dow = dt.getDay();
+      var iso = localDateISO_(dt);
+      if (dow !== 0 && dow !== 6 && !holidays[iso]) {
+        count++;
+        lastISO = iso;
+        if (count === targetN) return iso;
+      }
+    }
+    return lastISO;
+  }
+  var clamped = Math.max(1, Math.min(daysInMonth, Math.floor(Number(bill.dueDay) || 1)));
+  var dtFixed = new Date(year, monthIdx, clamped);
+  var dowFixed = dtFixed.getDay();
+  if (dowFixed === 6) dtFixed.setDate(dtFixed.getDate() - 1);
+  else if (dowFixed === 0) dtFixed.setDate(dtFixed.getDate() - 2);
+  return localDateISO_(dtFixed);
+}
+
 function collectDueBillsForEmail_(payload, nowDate) {
   var tz = Session.getScriptTimeZone() || 'America/Sao_Paulo';
   var today = nowDate || new Date();
   var tomorrow = new Date(today.getTime() + 86400000);
+  var lookAhead = new Date(tomorrow.getTime() + 3 * 86400000);
   var todayISO = Utilities.formatDate(today, tz, 'yyyy-MM-dd');
   var tomorrowISO = Utilities.formatDate(tomorrow, tz, 'yyyy-MM-dd');
-  var todayMk = todayISO.slice(0, 7);
-  var tomorrowMk = tomorrowISO.slice(0, 7);
-  var months = todayMk === tomorrowMk ? [todayMk] : [todayMk, tomorrowMk];
+  var months = [];
+  var addMk = function (mk) { if (months.indexOf(mk) === -1) months.push(mk); };
+  addMk(todayISO.slice(0, 7));
+  addMk(tomorrowISO.slice(0, 7));
+  addMk(Utilities.formatDate(lookAhead, tz, 'yyyy-MM-dd').slice(0, 7));
 
   var bills = Array.isArray(payload && payload.bills) ? payload.bills : [];
   var payments = (payload && payload.billPayments) || {};
@@ -174,7 +244,6 @@ function collectDueBillsForEmail_(payload, nowDate) {
     var mk = months[m];
     var y = Number(mk.slice(0, 4));
     var mo = Number(mk.slice(5, 7));
-    var daysInMonth = new Date(y, mo, 0).getDate();
     var paidMap = payments[mk] || {};
 
     for (var i = 0; i < bills.length; i++) {
@@ -187,8 +256,8 @@ function collectDueBillsForEmail_(payload, nowDate) {
       }
       if (isRecurring && b.endMonth && mk > b.endMonth) continue;
       var resolved = resolveBillForMonth_(b, mk);
-      var effDay = Math.max(1, Math.min(daysInMonth, Number(resolved.dueDay) || 1));
-      var dueISO = mk + '-' + (effDay < 10 ? '0' + effDay : String(effDay));
+      if (resolved.type === 'income') continue;
+      var dueISO = resolveBillDueISO_(resolved, y, mo - 1);
       var key = b.id + '|' + dueISO;
       if (seen[key]) continue;
       seen[key] = true;

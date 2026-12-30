@@ -8,6 +8,22 @@
 
 ---
 
+## [2026-12-30 14:10] - Dias úteis (ex.: 4º dia útil), receitas em Contas e antecipação de fim de semana (`financas-pwa-v46`)
+
+### Alterações
+- **Contagem de dias úteis e antecipação de fim de semana (`core.js`, `apps_script.gs`):**
+  - `getNthBusinessDayOfMonth(year, monthIdx, n)` calcula o N-ésimo dia útil bancário nacional do mês (pulando sábados, domingos e feriados nacionais — ex.: 4º dia útil de Jan/2027 = `07/01/2027`, Fev/2027 = `04/02/2027`).
+  - `resolveFixedDateAnticipateWeekend(year, monthIdx, dueDay)` antecipa automaticamente qualquer data fixa que cair em sábado (`-1 dia`) ou domingo (`-2 dias`) para a sexta-feira anterior (inclusive na virada do mês, ex.: `01/05/2027` sáb → `30/04/2027` sex).
+  - `resolveBillDueDate` e `resolveBillDueISO_` (em `apps_script.gs`) aplicam exatamente as mesmas regras nos alertas diários 1 dia antes e no calendário.
+- **Contas com Despesa ou Receita + Dia fixo ou Dia útil (`index.html`, `app.js`, `core.js`):**
+  - Adicionado tipo `Despesa` / `Receita` em `#billModal` e preset **Salário** (receita no 4º dia útil); receitas não entram em `aPagarCents` nem em alertas de vencimento de contas a pagar, aparecem no calendário com pílula verde (`+ Nome`) e lançam `type: 'income'` no Extrato na data exata do mês ao marcar como recebido.
+  - Seletor `Dia fixo do mês` vs `Dia útil do mês` (com atalhos `1º, 4º, 5º, 10º, 15º, 20º`) e prévia dos próximos 3 meses no modal de Contas.
+- **Lançamentos gerais (`#txModal`):**
+  - Adicionado seletor `Data fixa` vs `Dia útil do mês` no modal de Novo/Editar lançamento (calculando automaticamente a data exata do mês e oferecendo botão rápido para antecipar para sexta quando cair em fim de semana), e suporte ao checkbox `É conta fixa` / `É receita fixa` herdando a regra de dia útil ou data fixa.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v46`; **45/45 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 13:30] - Backup instantâneo silencioso, persistência do e-mail ao atualizar e correção de simulados duplicados (`financas-pwa-v45`)
 
 ### Alterações
