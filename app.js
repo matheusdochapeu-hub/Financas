@@ -128,6 +128,7 @@
     gastosMonth: 'all',
     gastosCat: 'all',
     gastosSearch: '',
+    gastosOnlyUncat: false,
     gastosFiltersCollapsed: false,
     reportMonths: 6,
     reportScope: 'all',
@@ -2078,6 +2079,7 @@
     const curM = F.getCurrentMonthIndex();
     const maxM = F.getMaxActiveMonth(f);
     const includeSim = Boolean(opts && opts.includeSim);
+    const validIds = new Set(C.getCategories(state, 'expense').map((c) => c.id));
 
     for (let m = 1; m <= maxM; m++) {
       const mKey = typeof F.invoiceMIdxToSpendMonthKey === 'function' ? F.invoiceMIdxToSpendMonthKey(m) : F.mIdxToMonthKey(m - 1);
@@ -2090,6 +2092,9 @@
         const scopeKey = F.overKey(it.desc, m);
         const catObj = resolveStandardExpenseCat(f, it.desc, scopeKey, 'casa', null);
         const note = F.getItemNote(f, it.desc, m, it.val);
+        const uncategorized = typeof C.isExpenseItemUncategorized === 'function'
+          ? C.isExpenseItemUncategorized(state, F, { sourceType: 'faturas', desc: it.desc, scopeKey }, validIds)
+          : false;
         out.push({
           sourceType: 'faturas',
           sourceId: it.isBase ? it.key : String(it.extraIdx),
@@ -2101,6 +2106,7 @@
           valBRL: it.val,
           methodLabel: it.isSimul ? `Cartão (simulado) · fat. ${F.getMonthName(m)}` : fatLabel,
           isSimul: Boolean(it.isSimul),
+          uncategorized,
           origin: 'faturas',
           catObj,
           note,
@@ -2116,6 +2122,9 @@
       const desc = tx.description || coreLabel;
       const scopeKey = 'tx_' + tx.id;
       const catObj = resolveStandardExpenseCat(f, desc, scopeKey, tx.category, tx.category);
+      const uncategorized = typeof C.isExpenseItemUncategorized === 'function'
+        ? C.isExpenseItemUncategorized(state, F, { sourceType: 'extrato', category: tx.category }, validIds)
+        : false;
       out.push({
         sourceType: 'extrato',
         sourceId: tx.id,
@@ -2127,6 +2136,7 @@
         valBRL: (tx.amountCents || 0) / 100,
         methodLabel: tx.billId ? 'Conta fixa' : (pmInfo ? pmInfo.label : 'Débito/Conta'),
         owner: tx.owner || 'casal',
+        uncategorized,
         origin: 'extrato',
         catObj,
         note: ''
@@ -2139,6 +2149,9 @@
       const scopeKey = 'nfe_' + p.id;
       const pm = B ? B.getPaymentMethodInfo(p.paymentMethod) : { label: p.paymentMethod || 'VA' };
       const catObj = resolveStandardExpenseCat(f, desc, scopeKey, 'alimentacao', p.category);
+      const uncategorized = typeof C.isExpenseItemUncategorized === 'function'
+        ? C.isExpenseItemUncategorized(state, F, { sourceType: 'beneficios', category: p.category, desc, scopeKey }, validIds)
+        : false;
       out.push({
         sourceType: 'beneficios',
         sourceId: p.id,
@@ -2150,6 +2163,7 @@
         valBRL: Number(p.total) || 0,
         methodLabel: pm.label,
         payments: B ? B.getPurchasePayments(p) : [],
+        uncategorized,
         origin: 'beneficios',
         catObj,
         note: p.notes || ''
@@ -3213,6 +3227,29 @@
       btn.classList.toggle('active', btn.dataset.reportScope === ui.reportScope);
     });
     const data = collectReportData();
+    const reportUncatBanner = document.getElementById('reportUncatBanner');
+    if (reportUncatBanner) {
+      const uncatInPeriod = (data.unifiedExpenses || []).filter((it) => it.uncategorized);
+      if (uncatInPeriod.length) {
+        const preview = uncatInPeriod.slice(0, 4).map((it) => `
+          <button type="button" class="budget-uncat-item" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId || '')}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey || '')}">
+            <span><strong>${C.escapeHtml(cleanUiText(it.desc))}</strong> · <span style="color:var(--muted);">${C.escapeHtml(it.methodLabel)}</span></span>
+            <span><strong>${C.escapeHtml(formatBRLNumber(it.valBRL))}</strong> · Escolher ▾</span>
+          </button>
+        `).join('');
+        reportUncatBanner.innerHTML = `
+          <div class="budget-uncat-head">
+            <span>⚠️ ${uncatInPeriod.length} ${uncatInPeriod.length === 1 ? 'lançamento sem categoria neste período' : 'lançamentos sem categoria neste período'}</span>
+            <button type="button" class="btn-sm" data-jump-gastos-uncat="1">Ver todos em Categorização ▾</button>
+          </div>
+          <div class="budget-uncat-list">${preview}</div>
+        `;
+        reportUncatBanner.classList.remove('hidden');
+      } else {
+        reportUncatBanner.innerHTML = '';
+        reportUncatBanner.classList.add('hidden');
+      }
+    }
     renderReportKpis(data);
     renderReportCashflow(data);
     renderReportProjection();
@@ -3234,7 +3271,7 @@
   }
 
   function renderGastosCategorization(f) {
-    const allItems = filterUnifiedByReportScope(getUnifiedExpenses(f), ui.reportScope || 'all');
+    const allItems = filterUnifiedByReportScope(getUnifiedExpenses(f, { includeSim: ui.reportIncludeSim }), ui.reportScope || 'all');
     const monthsMap = new Map();
     allItems.forEach((it) => {
       if (!it.monthKey) return;
@@ -3259,6 +3296,9 @@
     ui.gastosCat = cSel.value || 'all';
     rebuildChipSelect(cSel);
 
+    const onlyUncatChk = document.getElementById('chkGastosOnlyUncat');
+    if (onlyUncatChk) onlyUncatChk.checked = Boolean(ui.gastosOnlyUncat);
+
     const q = ui.gastosSearch.trim().toLowerCase();
     const baseFiltered = allItems.filter((it) => {
       if (ui.gastosOrigin !== 'all' && it.origin !== ui.gastosOrigin) return false;
@@ -3266,8 +3306,47 @@
       if (q && !it.desc.toLowerCase().includes(q) && !it.methodLabel.toLowerCase().includes(q)) return false;
       return true;
     });
-    const filtered = baseFiltered.filter((it) => ui.gastosCat === 'all' || it.catObj.id === ui.gastosCat)
-      .sort((a, b) => b.valBRL - a.valBRL);
+    const uncatBase = baseFiltered.filter((it) => it.uncategorized);
+    const uncatAll = allItems.filter((it) => it.uncategorized);
+    const filtered = baseFiltered.filter((it) => {
+      if (ui.gastosCat !== 'all' && it.catObj.id !== ui.gastosCat) return false;
+      if (ui.gastosOnlyUncat && !it.uncategorized) return false;
+      return true;
+    }).sort((a, b) => b.valBRL - a.valBRL);
+
+    const gastosUncatEl = document.getElementById('gastosUncatBanner');
+    if (gastosUncatEl) {
+      if (uncatBase.length > 0) {
+        const preview = uncatBase.slice(0, 5).map((it) => `
+          <button type="button" class="budget-uncat-item" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId || '')}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey || '')}">
+            <span><strong>${C.escapeHtml(cleanUiText(it.desc))}</strong> · <span style="color:var(--muted);">${C.escapeHtml(it.methodLabel)} (${C.escapeHtml(it.monthKey)})</span></span>
+            <span><strong>${C.escapeHtml(formatBRLNumber(it.valBRL))}</strong> · Escolher ▾</span>
+          </button>
+        `).join('');
+        gastosUncatEl.innerHTML = `
+          <div class="budget-uncat-head">
+            <span>⚠️ ${uncatBase.length} ${uncatBase.length === 1 ? 'item sem categoria definida neste filtro' : 'itens sem categoria definida neste filtro'}</span>
+            <button type="button" class="btn-sm" data-toggle-gastos-uncat="scope">${ui.gastosOnlyUncat ? 'Mostrar todos' : `Filtrar sem categoria (${uncatBase.length})`}</button>
+          </div>
+          <div class="budget-uncat-list">${preview}</div>
+          ${uncatBase.length > 5 ? `<div class="page-sub" style="margin:6px 0 0;color:inherit;">Mostrando 5 de ${uncatBase.length}. Use "Filtrar sem categoria" para listar todos.</div>` : ''}
+        `;
+        gastosUncatEl.style.marginBottom = '12px';
+        gastosUncatEl.classList.remove('hidden');
+      } else if (uncatAll.length > 0) {
+        gastosUncatEl.innerHTML = `
+          <div class="budget-uncat-head" style="margin-bottom:0;">
+            <span>ℹ️ Nenhum item sem categoria neste filtro, mas há <strong>${uncatAll.length}</strong> em outros meses ou meios.</span>
+            <button type="button" class="btn-sm" data-toggle-gastos-uncat="all">Ver todos sem categoria (${uncatAll.length})</button>
+          </div>
+        `;
+        gastosUncatEl.style.marginBottom = '12px';
+        gastosUncatEl.classList.remove('hidden');
+      } else {
+        gastosUncatEl.innerHTML = '';
+        gastosUncatEl.classList.add('hidden');
+      }
+    }
 
     const catTotals = new Map();
     const monthlyTotals = new Map();
@@ -3357,7 +3436,8 @@
           <div class="tx-meta">
             <span class="owner-tag">${C.escapeHtml(it.methodLabel)}</span>
             <span>${C.escapeHtml(it.monthKey)}</span>
-            <button type="button" class="cat-chip" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId)}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey)}" style="${categoryChipStyle(it.catObj.color)}">${C.escapeHtml(it.catObj.emoji)} ${C.escapeHtml(it.catObj.label)} ▾</button>
+            ${it.uncategorized ? '<span class="status-badge warn">Sem categoria</span>' : ''}
+            <button type="button" class="cat-chip" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId)}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey)}" style="${categoryChipStyle(it.catObj.color)}">${C.escapeHtml(it.catObj.emoji)} ${C.escapeHtml(it.catObj.label)}${it.uncategorized ? ' (padrão)' : ''} ▾</button>
           </div>
         </div>
         <div class="tx-right">
@@ -5306,6 +5386,7 @@
       ui.gastosCat = cat || 'all';
       ui.gastosMonth = month || 'all';
       ui.gastosSearch = search || '';
+      ui.gastosOnlyUncat = false;
       const originSel = document.getElementById('gastosOriginSelect');
       if (originSel) {
         originSel.value = ui.gastosOrigin;
@@ -5577,6 +5658,43 @@
       const reportNavBtn = e.target.closest('[data-report-nav], [data-report-expense]');
       if (reportNavBtn) {
         navigateFromReport(reportNavBtn);
+        return;
+      }
+      const jumpUncatBtn = e.target.closest('[data-jump-gastos-uncat]');
+      if (jumpUncatBtn && F) {
+        if (ui.reportScope === 'faturas' || ui.reportScope === 'beneficios' || ui.reportScope === 'va' || ui.reportScope === 'vr') {
+          ui.gastosOrigin = ui.reportScope === 'faturas' ? 'faturas' : 'beneficios';
+        } else {
+          ui.gastosOrigin = 'all';
+        }
+        const originSel = document.getElementById('gastosOriginSelect');
+        if (originSel) { originSel.value = ui.gastosOrigin; syncChipSelect(originSel); }
+        ui.gastosMonth = Number(ui.reportMonths) === 1 ? C.getMonthKey(ui.year, ui.month) : 'all';
+        ui.gastosCat = 'all';
+        ui.gastosOnlyUncat = true;
+        renderGastosCategorization(F.ensureFaturasState(state));
+        requestAnimationFrame(() => {
+          const elTarget = document.getElementById('gastosUncatBanner') || document.getElementById('gastosItemsList');
+          if (elTarget) elTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        return;
+      }
+      const toggleGastosUncat = e.target.closest('[data-toggle-gastos-uncat]');
+      if (toggleGastosUncat && F) {
+        if (toggleGastosUncat.dataset.toggleGastosUncat === 'all') {
+          ui.gastosOrigin = 'all';
+          ui.gastosMonth = 'all';
+          ui.gastosCat = 'all';
+          ui.gastosSearch = '';
+          ui.gastosOnlyUncat = true;
+          const searchEl = document.getElementById('gastosSearchInput');
+          if (searchEl) searchEl.value = '';
+          const originSel = document.getElementById('gastosOriginSelect');
+          if (originSel) { originSel.value = 'all'; syncChipSelect(originSel); }
+        } else {
+          ui.gastosOnlyUncat = !ui.gastosOnlyUncat;
+        }
+        renderGastosCategorization(F.ensureFaturasState(state));
         return;
       }
       if (e.target.closest('#btnGastosFiltersToggle')) {
@@ -7431,13 +7549,17 @@
         renderFaturasMonths(f);
       });
 
-      ['gastosOriginSelect', 'gastosMonthSelect', 'gastosCatSelect', 'gastosSearchInput'].forEach((id) => {
+      ['gastosOriginSelect', 'gastosMonthSelect', 'gastosCatSelect', 'gastosSearchInput', 'chkGastosOnlyUncat'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
         const ev = id === 'gastosSearchInput' ? 'input' : 'change';
-        document.getElementById(id).addEventListener(ev, () => {
+        el.addEventListener(ev, () => {
           ui.gastosOrigin = document.getElementById('gastosOriginSelect').value;
           ui.gastosMonth = document.getElementById('gastosMonthSelect').value;
           ui.gastosCat = document.getElementById('gastosCatSelect').value;
           ui.gastosSearch = document.getElementById('gastosSearchInput').value;
+          const uncatChk = document.getElementById('chkGastosOnlyUncat');
+          ui.gastosOnlyUncat = Boolean(uncatChk && uncatChk.checked);
           renderGastosCategorization(F.ensureFaturasState(state));
         });
       });
@@ -7446,6 +7568,7 @@
         ui.gastosMonth = 'all';
         ui.gastosCat = 'all';
         ui.gastosSearch = '';
+        ui.gastosOnlyUncat = false;
         document.getElementById('gastosSearchInput').value = '';
         const originSel = document.getElementById('gastosOriginSelect');
         if (originSel) {

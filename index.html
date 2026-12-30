@@ -1730,6 +1730,8 @@
             </label>
           </div>
 
+          <div id="reportUncatBanner" class="budget-uncat-banner hidden"></div>
+
           <div id="relatoriosKpis" class="report-kpi-grid"></div>
 
           <div class="grid-2">
@@ -1836,6 +1838,9 @@
                   <label for="gastosSearchInput">Buscar estabelecimento ou item</label>
                   <input id="gastosSearchInput" class="input" type="search" placeholder="Ex.: Uber, mercado, farmácia...">
                 </div>
+                <label class="check-row" style="margin-top:4px;font-size:12.5px;">
+                  <input id="chkGastosOnlyUncat" type="checkbox"> Somente sem categoria
+                </label>
               </div>
             </aside>
             <div class="reports-main">
@@ -1851,6 +1856,7 @@
                   <h2 class="card-title serif">Itens categorizados · <span id="gastosCountLabel">0</span></h2>
                   <span id="gastosTotalLabel" class="page-sub" style="margin:0;font-weight:700;"></span>
                 </div>
+                <div id="gastosUncatBanner" class="budget-uncat-banner hidden"></div>
                 <div id="gastosItemsList"></div>
               </div>
             </div>

@@ -1195,3 +1195,21 @@ test('Faturas: confirmSimItems converte simulados do mês em lançamentos reais 
   const fevItems = F.getMonthItems(f, 5);
   assert.equal(fevItems.filter((x) => x.isSimul).length, 2);
 });
+
+test('Relatórios e Orçamento: isExpenseItemUncategorized identifica itens sem categoria e atualiza após classificar', () => {
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  const scopeKey = F.overKey('Loja Desconhecida', 4);
+
+  // Item desconhecido sem regra -> não categorizado (true)
+  assert.equal(C.isExpenseItemUncategorized(state, F, { sourceType: 'faturas', desc: 'Loja Desconhecida', scopeKey }), true);
+  // Item com regra automática ('Shopee *Samsung' -> compras) -> categorizado (false)
+  assert.equal(C.isExpenseItemUncategorized(state, F, { sourceType: 'faturas', desc: 'Shopee *Samsung - Parcela 3/10', scopeKey: F.overKey('Shopee *Samsung - Parcela 3/10', 5) }), false);
+  // Item VA/VR desconhecido -> true; após classificar explicitamente -> false
+  assert.equal(C.isExpenseItemUncategorized(state, F, { sourceType: 'beneficios', desc: 'Banca Xyz Teste', scopeKey: 'nfe_q1' }), true);
+  assert.equal(C.isExpenseItemUncategorized(state, F, { sourceType: 'beneficios', category: 'alimentacao', desc: 'Banca Xyz Teste', scopeKey: 'nfe_q1' }), false);
+
+  // Após reclassificar o item do cartão -> deixa de ser não categorizado
+  F.reclassifyItem(f, 'Loja Desconhecida', scopeKey, 'casa', false);
+  assert.equal(C.isExpenseItemUncategorized(state, F, { sourceType: 'faturas', desc: 'Loja Desconhecida', scopeKey }), false);
+});

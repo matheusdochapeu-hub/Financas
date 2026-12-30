@@ -626,6 +626,36 @@
     });
   }
 
+  function isExpenseItemUncategorized(state, fatApi, item, validExpenseIds) {
+    if (!item) return false;
+    const validIds = validExpenseIds || new Set(getCategories(state, 'expense').map((c) => c.id));
+    if (item.sourceType === 'extrato') {
+      return !validIds.has(item.category);
+    }
+    if (item.sourceType === 'beneficios' && item.category && validIds.has(item.category)) {
+      return false;
+    }
+    let resolvedFat = fatApi || (root && root.FinancasFaturas) || null;
+    if (!resolvedFat && typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { resolvedFat = require('./faturas.js'); } catch (_) { resolvedFat = null; }
+    }
+    const f = state && state.faturas;
+    const map = (f && f.itemCatMap) || {};
+    const rules = (f && Array.isArray(f.userCatRules)) ? f.userCatRules : [];
+    const sDesc = String(item.desc || '').trim();
+    if (sDesc) {
+      if (item.scopeKey != null && map[`${item.scopeKey}::${sDesc}`]) return false;
+      if (map[sDesc]) return false;
+      const low = sDesc.toLowerCase();
+      if (rules.some((r) => r && r.match && low.includes(String(r.match).toLowerCase().trim()))) return false;
+    }
+    if (resolvedFat && typeof resolvedFat.getItemCategory === 'function') {
+      const autoCat = resolvedFat.getItemCategory(f || {}, sDesc, item.scopeKey);
+      if (autoCat && autoCat.id !== 'outros') return false;
+    }
+    return true;
+  }
+
   function getMonthUncategorizedItems(state, year, month, ownerFilter, faturasApi) {
     const expenseCategories = getCategories(state, 'expense');
     const validIds = new Set(expenseCategories.map((c) => c.id));
@@ -634,7 +664,7 @@
     const list = filterTransactions(state.transactions, year, month, ownerFilter);
     for (const tx of list) {
       if (tx.type !== 'expense') continue;
-      if (!validIds.has(tx.category)) {
+      if (isExpenseItemUncategorized(state, faturasApi, { sourceType: 'extrato', category: tx.category }, validIds)) {
         out.push({
           sourceType: 'extrato',
           sourceId: tx.id,
@@ -652,15 +682,6 @@
       try { fatApi = require('./faturas.js'); } catch (_) { fatApi = null; }
     }
     const f = state && state.faturas;
-    const map = (f && f.itemCatMap) || {};
-    const rules = (f && Array.isArray(f.userCatRules)) ? f.userCatRules : [];
-    const hasManualOrRule = (sDesc, scopeKey) => {
-      if (!sDesc) return false;
-      if (scopeKey && map[`${scopeKey}::${sDesc}`]) return true;
-      if (map[sDesc]) return true;
-      const low = sDesc.toLowerCase();
-      return rules.some((r) => r && r.match && low.includes(String(r.match).toLowerCase().trim()));
-    };
     if (includeShared && f && fatApi && typeof fatApi.getMonthItems === 'function') {
       const mIdx = typeof fatApi.spendMonthKeyToInvoiceMIdx === 'function'
         ? fatApi.spendMonthKeyToInvoiceMIdx(monthKey)
@@ -672,9 +693,7 @@
         if (cents <= 0) continue;
         const sDesc = String(it.desc || '').trim();
         const scopeKey = typeof fatApi.overKey === 'function' ? fatApi.overKey(it.desc, mIdx) : `${it.desc}__${mIdx}`;
-        if (hasManualOrRule(sDesc, scopeKey)) continue;
-        const autoCat = typeof fatApi.getItemCategory === 'function' ? fatApi.getItemCategory(f, sDesc, scopeKey) : null;
-        if (!autoCat || autoCat.id === 'outros') {
+        if (isExpenseItemUncategorized(state, fatApi, { sourceType: 'faturas', desc: sDesc, scopeKey }, validIds)) {
           out.push({
             sourceType: 'faturas',
             sourceId: it.isBase ? it.key : String(it.extraIdx),
@@ -694,14 +713,9 @@
         if (pMk !== monthKey) continue;
         const cents = Math.round((Number(p.total) || 0) * 100);
         if (cents <= 0) continue;
-        if (p.category && validIds.has(p.category)) continue;
         const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
         const scopeKey = `nfe_${p.id}`;
-        if (hasManualOrRule(desc, scopeKey)) continue;
-        const autoCat = fatApi && typeof fatApi.getItemCategory === 'function'
-          ? fatApi.getItemCategory(f || {}, desc, scopeKey)
-          : null;
-        if (!autoCat || autoCat.id === 'outros') {
+        if (isExpenseItemUncategorized(state, fatApi, { sourceType: 'beneficios', category: p.category, desc, scopeKey }, validIds)) {
           out.push({
             sourceType: 'beneficios',
             sourceId: p.id,
@@ -1565,6 +1579,7 @@
     getEffectiveBudgetCents,
     setCategoryBudgetCents,
     calcBudgetStatusList,
+    isExpenseItemUncategorized,
     getMonthUncategorizedItems,
     calcGoalMetrics,
     resolveBillForMonth,
