@@ -1521,3 +1521,85 @@ test('Metas e Investimentos: filtros por instituição/banco, titular (Casal/Mat
   assert.deepEqual(C.filterGoals(goals, { status: 'active', owner: 'casal' }).map((g) => g.id), ['g1']);
   assert.deepEqual(C.filterGoals(goals, { search: 'consul' }).map((g) => g.id), ['g3']);
 });
+
+test('Gráficos de Investimentos, Metas e Evolução Patrimonial: distribuição, histórico e backup', () => {
+  const state = C.createEmptyState();
+  state.investments = [
+    {
+      id: 'inv_xp',
+      name: 'Tesouro Renda+ 2055',
+      type: 'tesouro',
+      institution: 'XP',
+      investedCents: 150000,
+      amountCents: 170000,
+      targetCents: 500000,
+      owner: 'matheus',
+      createdAt: new Date(2026, 9, 10).getTime(),
+      history: [
+        { date: '2026-10-10', investedCents: 100000, amountCents: 100000 },
+        { date: '2026-11-10', investedCents: 120000, amountCents: 130000 },
+        { date: '2026-12-10', investedCents: 150000, amountCents: 170000 }
+      ]
+    },
+    {
+      id: 'inv_inter',
+      name: 'CDB Liquidez',
+      type: 'cdb',
+      institution: 'Inter',
+      investedCents: 50000,
+      amountCents: 55000,
+      targetCents: 0,
+      owner: 'scarlet',
+      createdAt: new Date(2026, 10, 5).getTime()
+    }
+  ];
+  state.goals = [
+    {
+      id: 'g_res',
+      name: 'Reserva',
+      targetCents: 200000,
+      initialCents: 20000,
+      targetDate: '2027-12-31',
+      owner: 'casal',
+      createdAt: new Date(2026, 9, 1).getTime(),
+      history: [
+        { id: 'h1', type: 'deposit', amountCents: 30000, date: '2026-11-15' },
+        { id: 'h2', type: 'deposit', amountCents: 50000, date: '2026-12-20' }
+      ]
+    }
+  ];
+
+  // Distribuição de investimentos soma 100% e ordena pelo maior valor
+  const dist = C.calcInvestmentDistribution(state.investments);
+  assert.equal(dist.totalCurrentCents, 225000);
+  assert.equal(dist.byInstitution[0].label, 'XP');
+  assert.equal(dist.byType[0].id, 'tesouro');
+  assert.equal(dist.byOwner.length, 2);
+
+  // Visão consolidada de metas
+  const ov = C.calcGoalsOverview(state.goals, new Date(2026, 11, 30));
+  assert.equal(ov.totalSavedCents, 100000);
+  assert.equal(ov.totalTargetCents, 200000);
+  assert.equal(ov.overallPct, 50);
+
+  // Evolução patrimonial combina investimentos + metas mês a mês
+  const evo = C.calcPatrimonyEvolution(state.investments, state.goals, new Date(2026, 11, 30));
+  const outM = evo.months.find((m) => m.monthKey === '2026-10');
+  const novM = evo.months.find((m) => m.monthKey === '2026-11');
+  const dezM = evo.months.find((m) => m.monthKey === '2026-12');
+  assert.equal(outM.investCents, 100000);
+  assert.equal(outM.goalsCents, 20000);
+  assert.equal(outM.totalCents, 120000);
+  assert.equal(novM.investCents, 185000); // 130k XP + 55k Inter
+  assert.equal(novM.goalsCents, 50000);   // 20k inicial + 30k aporte
+  assert.equal(dezM.investCents, 225000); // 170k XP + 55k Inter
+  assert.equal(dezM.goalsCents, 100000);  // 50k + 50k aporte
+  assert.equal(dezM.totalCents, 325000);
+  assert.equal(evo.currentTotalCents, 325000);
+
+  // Backup preserva history dos investimentos
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.investments[0].history.length, 3);
+  assert.equal(reloaded.state.investments[0].history[2].amountCents, 170000);
+});

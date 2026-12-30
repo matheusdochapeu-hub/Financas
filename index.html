@@ -784,24 +784,111 @@
       line-height: 1.4;
     }
     .mi-filter-card {
-      padding: 12px 14px;
+      padding: 10px 12px;
       margin-bottom: 14px;
     }
-    .mi-filter-row {
+    .mi-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .mi-owner-seg {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .mi-owner-seg .mi-chip {
+      border: 0;
+      background: transparent;
+      min-height: 28px;
+      padding: 4px 10px;
+      font-size: 12px;
+    }
+    .mi-owner-seg .mi-chip.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .mi-search-input {
+      flex: 1;
+      min-width: 150px;
+      padding: 6px 11px !important;
+      font-size: 13px !important;
+      border-radius: 999px !important;
+    }
+    .mi-filter-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 32px;
+      white-space: nowrap;
+    }
+    .mi-filter-toggle.has-active {
+      border-color: var(--accent);
+      color: var(--accent-text);
+      background: var(--accent-soft, rgba(181, 84, 46, 0.1));
+    }
+    .mi-active-tags {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      margin-bottom: 8px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line-soft);
     }
-    .mi-filter-row:last-child { margin-bottom: 0; }
+    .mi-active-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--accent-soft, rgba(181, 84, 46, 0.12));
+      color: var(--accent-text);
+      border: 1px solid var(--accent);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mi-filter-drawer {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line-soft);
+      display: grid;
+      gap: 10px;
+    }
+    .mi-filter-drawer.hidden { display: none; }
+    .mi-filter-row {
+      display: grid;
+      grid-template-columns: 116px 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+    .mi-filter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
     .mi-filter-lbl {
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: var(--muted);
-      margin-right: 4px;
       white-space: nowrap;
     }
     .mi-chip {
@@ -809,12 +896,12 @@
       background: var(--card);
       color: var(--ink);
       border-radius: 999px;
-      padding: 5px 11px;
+      padding: 4px 11px;
       font-family: inherit;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      min-height: 30px;
+      min-height: 28px;
       transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
     .mi-chip:hover { border-color: var(--accent); }
@@ -823,18 +910,94 @@
       border-color: var(--accent);
       color: #fff;
     }
-    .mi-filter-search-row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      flex-wrap: wrap;
-      margin-top: 8px;
+    .mi-charts-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
     }
-    .mi-filter-search-row .input {
+    .mi-chart-card {
+      padding: 16px;
+      margin-bottom: 0;
+    }
+    .mi-chart-card.full { grid-column: 1 / -1; }
+    .mi-chart-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .mi-chart-tabs {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .mi-chart-tabs .mi-chip {
+      border: 0;
+      background: transparent;
+      min-height: 26px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+    }
+    .mi-chart-tabs .mi-chip.active {
+      background: var(--accent);
+      color: #fff;
+    }
+    .mi-donut-wrap {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .mi-donut-legend {
       flex: 1;
-      min-width: 170px;
-      padding: 7px 11px;
-      font-size: 13px;
+      min-width: 150px;
+      display: grid;
+      gap: 6px;
+    }
+    .mi-legend-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 12.5px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .mi-legend-btn:hover { background: var(--bg); border-color: var(--line-soft); }
+    .mi-legend-btn.active { background: var(--accent-soft, rgba(181, 84, 46, 0.12)); border-color: var(--accent); }
+    .mi-legend-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+    .mi-legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .mi-bar-list { display: grid; gap: 9px; }
+    .mi-bar-item-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; margin-bottom: 4px; }
+    .mi-evol-wrap { width: 100%; overflow-x: auto; }
+    .mi-evol-svg { display: block; width: 100%; min-width: 300px; height: auto; }
+    .mi-evol-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .mi-evol-meta strong { color: var(--ink); }
+    @media (max-width: 720px) {
+      .mi-charts-grid { grid-template-columns: 1fr; }
+      .mi-filter-row { grid-template-columns: 1fr; gap: 5px; }
+      .mi-owner-seg { width: 100%; justify-content: space-between; }
+      .mi-owner-seg .mi-chip { flex: 1; text-align: center; }
     }
     .preset-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .preset-btn {
@@ -1489,25 +1652,34 @@
               <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
             </div>
             <div class="card mi-filter-card" id="goalsFiltersCard">
-              <div class="mi-filter-row" role="group" aria-label="Filtrar metas por titular">
-                <span class="mi-filter-lbl">Titular</span>
-                <button type="button" class="mi-chip active" data-goal-filter-owner="todos">Todos</button>
-                <button type="button" class="mi-chip" data-goal-filter-owner="casal">Casal</button>
-                <button type="button" class="mi-chip" data-goal-filter-owner="matheus">Matheus</button>
-                <button type="button" class="mi-chip" data-goal-filter-owner="scarlet">Scarlet</button>
+              <div class="mi-toolbar">
+                <div class="mi-owner-seg" role="group" aria-label="Filtrar metas por titular">
+                  <button type="button" class="mi-chip active" data-goal-filter-owner="todos">Todos</button>
+                  <button type="button" class="mi-chip" data-goal-filter-owner="casal">Casal</button>
+                  <button type="button" class="mi-chip" data-goal-filter-owner="matheus">Matheus</button>
+                  <button type="button" class="mi-chip" data-goal-filter-owner="scarlet">Scarlet</button>
+                </div>
+                <input id="goalsSearchInput" class="input mi-search-input" type="search" placeholder="Buscar meta…">
+                <button type="button" class="mi-filter-toggle" id="btnToggleGoalsFilters" aria-expanded="false">Filtros ▾</button>
               </div>
-              <div class="mi-filter-row" role="group" aria-label="Filtrar metas por situação">
-                <span class="mi-filter-lbl">Situação</span>
-                <button type="button" class="mi-chip active" data-goal-filter-status="all">Todas</button>
-                <button type="button" class="mi-chip" data-goal-filter-status="active">Em andamento</button>
-                <button type="button" class="mi-chip" data-goal-filter-status="done">Concluídas</button>
+              <div id="goalsActiveTags" class="mi-active-tags hidden"></div>
+              <div id="goalsFiltersDrawer" class="mi-filter-drawer hidden">
+                <div class="mi-filter-row" role="group" aria-label="Filtrar metas por situação">
+                  <span class="mi-filter-lbl">Situação</span>
+                  <div class="mi-filter-chips">
+                    <button type="button" class="mi-chip active" data-goal-filter-status="all">Todas</button>
+                    <button type="button" class="mi-chip" data-goal-filter-status="active">Em andamento</button>
+                    <button type="button" class="mi-chip" data-goal-filter-status="done">Concluídas</button>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div id="goalsFilterInfo" class="page-sub" style="margin:0;"></div>
+                  <button type="button" class="btn-sm hidden" id="btnClearGoalsFilters">Limpar filtros</button>
+                </div>
               </div>
-              <div class="mi-filter-search-row">
-                <input id="goalsSearchInput" class="input" type="search" placeholder="Buscar meta por nome…">
-                <button type="button" class="btn-sm hidden" id="btnClearGoalsFilters">Limpar filtros</button>
-              </div>
-              <div id="goalsFilterInfo" class="page-sub hidden" style="margin:6px 0 0;"></div>
             </div>
+            <div id="goalsSummaryShell" class="summary-shell hidden"></div>
+            <div id="goalsChartsBox" class="mi-charts-grid hidden"></div>
             <div id="goalsList"></div>
           </div>
 
@@ -1518,26 +1690,33 @@
             </div>
 
             <div class="card mi-filter-card" id="investmentsFiltersCard">
-              <div class="mi-filter-row" role="group" aria-label="Filtrar investimentos por titular">
-                <span class="mi-filter-lbl">Titular</span>
-                <button type="button" class="mi-chip active" data-inv-filter-owner="todos">Todos</button>
-                <button type="button" class="mi-chip" data-inv-filter-owner="casal">Casal</button>
-                <button type="button" class="mi-chip" data-inv-filter-owner="matheus">Matheus</button>
-                <button type="button" class="mi-chip" data-inv-filter-owner="scarlet">Scarlet</button>
+              <div class="mi-toolbar">
+                <div class="mi-owner-seg" role="group" aria-label="Filtrar investimentos por titular">
+                  <button type="button" class="mi-chip active" data-inv-filter-owner="todos">Todos</button>
+                  <button type="button" class="mi-chip" data-inv-filter-owner="casal">Casal</button>
+                  <button type="button" class="mi-chip" data-inv-filter-owner="matheus">Matheus</button>
+                  <button type="button" class="mi-chip" data-inv-filter-owner="scarlet">Scarlet</button>
+                </div>
+                <input id="investmentsSearchInput" class="input mi-search-input" type="search" placeholder="Buscar nome, banco ou tipo…">
+                <button type="button" class="mi-filter-toggle" id="btnToggleInvFilters" aria-expanded="false">Filtros ▾</button>
               </div>
-              <div class="mi-filter-row" id="invInstitutionsFilterRow" role="group" aria-label="Filtrar por banco ou instituição"></div>
-              <div class="mi-filter-row" id="invTypesFilterRow" role="group" aria-label="Filtrar por tipo de investimento"></div>
-              <div class="mi-filter-row" role="group" aria-label="Filtrar por meta específica">
-                <span class="mi-filter-lbl">Meta</span>
-                <button type="button" class="mi-chip active" data-inv-filter-meta="all">Todos</button>
-                <button type="button" class="mi-chip" data-inv-filter-meta="with_target">Com meta</button>
-                <button type="button" class="mi-chip" data-inv-filter-meta="without_target">Sem meta</button>
+              <div id="invActiveTags" class="mi-active-tags hidden"></div>
+              <div id="investmentsFiltersDrawer" class="mi-filter-drawer hidden">
+                <div class="mi-filter-row" id="invInstitutionsFilterRow" role="group" aria-label="Filtrar por banco ou instituição"></div>
+                <div class="mi-filter-row" id="invTypesFilterRow" role="group" aria-label="Filtrar por tipo de investimento"></div>
+                <div class="mi-filter-row" role="group" aria-label="Filtrar por meta específica">
+                  <span class="mi-filter-lbl">Meta</span>
+                  <div class="mi-filter-chips">
+                    <button type="button" class="mi-chip active" data-inv-filter-meta="all">Todos</button>
+                    <button type="button" class="mi-chip" data-inv-filter-meta="with_target">Com meta</button>
+                    <button type="button" class="mi-chip" data-inv-filter-meta="without_target">Sem meta</button>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div id="investmentsFilterInfo" class="page-sub" style="margin:0;"></div>
+                  <button type="button" class="btn-sm hidden" id="btnClearInvestmentsFilters">Limpar filtros</button>
+                </div>
               </div>
-              <div class="mi-filter-search-row">
-                <input id="investmentsSearchInput" class="input" type="search" placeholder="Buscar por nome, banco ou tipo…">
-                <button type="button" class="btn-sm hidden" id="btnClearInvestmentsFilters">Limpar filtros</button>
-              </div>
-              <div id="investmentsFilterInfo" class="page-sub hidden" style="margin:6px 0 0;"></div>
             </div>
 
             <div id="investmentsSummaryShell" class="summary-shell hidden">
@@ -1568,6 +1747,7 @@
               </div>
             </div>
 
+            <div id="investmentsChartsBox" class="mi-charts-grid hidden"></div>
             <div id="investmentsList"></div>
           </div>
         </section>

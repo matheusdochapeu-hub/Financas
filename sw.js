@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v47';
+const CACHE_NAME = 'financas-pwa-v48';
 const STATIC_ASSETS = [
   './',
   './index.html',

@@ -8,6 +8,18 @@
 
 ---
 
+## [2026-12-30 14:26] - UX dos filtros e gráficos de Investimentos, Metas e Evolução Patrimonial (`financas-pwa-v48`)
+
+### Alterações
+- **UX compacto dos filtros (`index.html`, `app.js`):** barra de topo em linha única com segmentado de **Titular** (`Todos / Casal / Matheus / Scarlet`), busca em pílula e botão recolhível **Filtros** (fechado por padrão para manter o Valor Atual em destaque; painel interno em grade alinhada `116px 1fr` e pílulas removíveis dos filtros ativos quando recolhido).
+- **Gráficos na aba Metas e Investimentos (`core.js`, `app.js`, `index.html`):**
+  - **Evolução patrimonial** (`C.calcPatrimonyEvolution`): gráfico SVG de área/linha mês a mês consolidando **Investimentos + Metas** (com alternância entre Total e Só investimentos / Só metas, linha tracejada do total aplicado e snapshots automáticos `inv.history` salvos no backup a cada criação/edição de investimento).
+  - **Investimentos** (`C.calcInvestmentDistribution`): gráfico de rosca SVG interativo (**Por Banco**, **Por Tipo** e **Por Titular** — clicar na fatia/legenda filtra na hora) + gráfico de barras horizontais de participação por ativo e progresso da meta.
+  - **Metas** (`C.calcGoalsOverview`): resumo consolidado (`#goalsSummaryShell`), gráfico de **Evolução patrimonial**, barras horizontais de **Progresso por meta** e rosca **Metas por titular** (ativados automaticamente quando houver metas cadastradas).
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v48`; **47/47 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 14:16] - Filtros em Metas e Investimentos (`financas-pwa-v47`)
 
 ### Alterações

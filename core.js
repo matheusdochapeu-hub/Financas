@@ -888,6 +888,232 @@
     });
   }
 
+  const CHART_PALETTE = [
+    '#B5542E', '#2B7FB8', '#2E6F40', '#6A3FA0', '#C28A2E',
+    '#1B8A9E', '#A23D6A', '#6B7B2E', '#7A4E2D', '#3F4B9A'
+  ];
+
+  function calcInvestmentDistribution(investments) {
+    const list = Array.isArray(investments) ? investments.filter(Boolean) : [];
+    const totalCurrent = list.reduce((s, inv) => s + (Number(inv.amountCents) || 0), 0);
+
+    const instMap = new Map();
+    const typeMap = new Map();
+    const ownerMap = new Map();
+
+    for (const inv of list) {
+      const amt = Number(inv.amountCents) || 0;
+      const invd = Number(inv.investedCents) || 0;
+
+      const rawInst = String(inv.institution || '').replace(/\s+/g, ' ').trim() || 'Sem instituição';
+      const instKey = normSearchText(rawInst) || 'sem-instituicao';
+      const iCur = instMap.get(instKey) || { key: instKey, label: rawInst, amountCents: 0, investedCents: 0, count: 0 };
+      iCur.amountCents += amt;
+      iCur.investedCents += invd;
+      iCur.count += 1;
+      instMap.set(instKey, iCur);
+
+      const tInfo = getInvestmentType(inv.type);
+      const tCur = typeMap.get(tInfo.id) || { id: tInfo.id, label: tInfo.label, emoji: tInfo.emoji, amountCents: 0, investedCents: 0, count: 0 };
+      tCur.amountCents += amt;
+      tCur.investedCents += invd;
+      tCur.count += 1;
+      typeMap.set(tInfo.id, tCur);
+
+      const owId = inv.owner || 'casal';
+      const owInfo = OWNERS.find((o) => o.id === owId) || OWNERS[0];
+      const oCur = ownerMap.get(owInfo.id) || { id: owInfo.id, label: owInfo.label, amountCents: 0, investedCents: 0, count: 0 };
+      oCur.amountCents += amt;
+      oCur.investedCents += invd;
+      oCur.count += 1;
+      ownerMap.set(owInfo.id, oCur);
+    }
+
+    const finalize = (arr) => arr
+      .sort((a, b) => b.amountCents - a.amountCents || a.label.localeCompare(b.label, 'pt-BR'))
+      .map((item, idx) => ({
+        ...item,
+        pct: totalCurrent > 0 ? (item.amountCents / totalCurrent) * 100 : 0,
+        color: CHART_PALETTE[idx % CHART_PALETTE.length]
+      }));
+
+    return {
+      totalCurrentCents: totalCurrent,
+      byInstitution: finalize(Array.from(instMap.values())),
+      byType: finalize(Array.from(typeMap.values())),
+      byOwner: finalize(Array.from(ownerMap.values()))
+    };
+  }
+
+  function calcGoalsOverview(goals, refDate) {
+    const list = Array.isArray(goals) ? goals.filter(Boolean) : [];
+    let totalSavedCents = 0;
+    let totalTargetCents = 0;
+    let doneCount = 0;
+    let activeCount = 0;
+    const ownerMap = new Map();
+    const byGoal = [];
+
+    list.forEach((g, idx) => {
+      const m = calcGoalMetrics(g, refDate);
+      totalSavedCents += m.savedCents;
+      totalTargetCents += m.targetCents;
+      if (m.remainingCents === 0) doneCount += 1;
+      else activeCount += 1;
+      const owId = g.owner || 'casal';
+      const owInfo = OWNERS.find((o) => o.id === owId) || OWNERS[0];
+      const oCur = ownerMap.get(owInfo.id) || { id: owInfo.id, label: owInfo.label, savedCents: 0, targetCents: 0, count: 0 };
+      oCur.savedCents += m.savedCents;
+      oCur.targetCents += m.targetCents;
+      oCur.count += 1;
+      ownerMap.set(owInfo.id, oCur);
+      byGoal.push({
+        id: g.id,
+        name: g.name,
+        owner: owInfo.id,
+        ownerLabel: owInfo.label,
+        savedCents: m.savedCents,
+        targetCents: m.targetCents,
+        remainingCents: m.remainingCents,
+        pct: m.pct,
+        color: CHART_PALETTE[idx % CHART_PALETTE.length]
+      });
+    });
+
+    byGoal.sort((a, b) => b.pct - a.pct || b.savedCents - a.savedCents);
+    const byOwner = Array.from(ownerMap.values())
+      .sort((a, b) => b.savedCents - a.savedCents || b.targetCents - a.targetCents)
+      .map((item, idx) => ({
+        ...item,
+        pct: totalSavedCents > 0 ? (item.savedCents / totalSavedCents) * 100 : (totalTargetCents > 0 ? (item.targetCents / totalTargetCents) * 100 : 0),
+        color: CHART_PALETTE[idx % CHART_PALETTE.length]
+      }));
+
+    return {
+      totalSavedCents,
+      totalTargetCents,
+      totalRemainingCents: Math.max(0, totalTargetCents - totalSavedCents),
+      overallPct: totalTargetCents > 0 ? Math.min(100, (totalSavedCents / totalTargetCents) * 100) : 0,
+      doneCount,
+      activeCount,
+      byGoal,
+      byOwner
+    };
+  }
+
+  // Evolução patrimonial mês a mês (investimentos + metas), reconstruída de history e createdAt.
+  function calcPatrimonyEvolution(investments, goals, refDate, maxMonths) {
+    const ref = refDate || new Date();
+    const curY = ref.getFullYear();
+    const curM = ref.getMonth();
+    const curIdx = curY * 12 + curM;
+    const limitMonths = Math.max(3, Math.min(24, Number(maxMonths) || 12));
+
+    const invList = Array.isArray(investments) ? investments.filter(Boolean) : [];
+    const goalList = Array.isArray(goals) ? goals.filter(Boolean) : [];
+
+    let minIdx = curIdx - 5; // mínimo de 6 meses de janela visual
+    const considerISO = (iso) => {
+      if (!isValidDateISO(iso)) return;
+      const y = Number(iso.slice(0, 4));
+      const m = Number(iso.slice(5, 7)) - 1;
+      const idx = y * 12 + m;
+      if (idx < minIdx && idx >= curIdx - (limitMonths - 1)) minIdx = idx;
+    };
+
+    const invSeries = invList.map((inv) => {
+      const createdISO = localDateISO(new Date(Number.isFinite(inv.createdAt) ? inv.createdAt : ref.getTime()));
+      const pts = Array.isArray(inv.history) && inv.history.length
+        ? inv.history
+            .filter((h) => h && isValidDateISO(h.date))
+            .map((h) => ({ date: h.date, amountCents: Number(h.amountCents) || 0, investedCents: Number(h.investedCents) || 0 }))
+            .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+        : [{ date: createdISO, amountCents: Number(inv.amountCents) || 0, investedCents: Number(inv.investedCents) || 0 }];
+      const todayISO = localDateISO(ref);
+      const last = pts[pts.length - 1];
+      if (!last || last.amountCents !== (Number(inv.amountCents) || 0) || last.investedCents !== (Number(inv.investedCents) || 0)) {
+        pts.push({ date: todayISO, amountCents: Number(inv.amountCents) || 0, investedCents: Number(inv.investedCents) || 0 });
+      }
+      pts.forEach((p) => considerISO(p.date));
+      return pts;
+    });
+
+    const goalSeries = goalList.map((g) => {
+      const createdISO = localDateISO(new Date(Number.isFinite(g.createdAt) ? g.createdAt : ref.getTime()));
+      const hist = Array.isArray(g.history)
+        ? g.history.filter((h) => h && isValidDateISO(h.date)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+        : [];
+      const firstDate = hist.length && hist[0].date < createdISO ? hist[0].date : createdISO;
+      considerISO(firstDate);
+      return {
+        initialCents: Number.isInteger(g.initialCents) && g.initialCents > 0 ? g.initialCents : 0,
+        startMonthKey: firstDate.slice(0, 7),
+        history: hist
+      };
+    });
+
+    if (minIdx < curIdx - (limitMonths - 1)) minIdx = curIdx - (limitMonths - 1);
+
+    const months = [];
+    for (let idx = minIdx; idx <= curIdx; idx++) {
+      const y = Math.floor(idx / 12);
+      const m = ((idx % 12) + 12) % 12;
+      const mk = getMonthKey(y, m);
+      const endOfMonthISO = `${mk}-31`;
+
+      let investCents = 0;
+      let investedCents = 0;
+      for (const pts of invSeries) {
+        let latest = null;
+        for (const p of pts) {
+          if (p.date <= endOfMonthISO) latest = p;
+          else break;
+        }
+        if (latest) {
+          investCents += latest.amountCents;
+          investedCents += latest.investedCents;
+        }
+      }
+
+      let goalsCents = 0;
+      for (const gs of goalSeries) {
+        if (mk < gs.startMonthKey) continue;
+        let net = gs.initialCents;
+        for (const h of gs.history) {
+          if (h.date <= endOfMonthISO) {
+            net += h.type === 'withdraw' ? -(Number(h.amountCents) || 0) : (Number(h.amountCents) || 0);
+          }
+        }
+        if (net > 0) goalsCents += net;
+      }
+
+      const mShort = MONTHS[m] ? MONTHS[m].short : String(m + 1).padStart(2, '0');
+      months.push({
+        monthKey: mk,
+        label: `${mShort}/${String(y).slice(2)}`,
+        investCents,
+        investedCents,
+        goalsCents,
+        totalCents: investCents + goalsCents
+      });
+    }
+
+    const firstNonZero = months.find((x) => x.totalCents > 0) || months[0] || { totalCents: 0 };
+    const latest = months[months.length - 1] || { totalCents: 0, investCents: 0, investedCents: 0, goalsCents: 0 };
+    const deltaCents = latest.totalCents - firstNonZero.totalCents;
+    const deltaPct = firstNonZero.totalCents > 0 ? (deltaCents / firstNonZero.totalCents) * 100 : 0;
+
+    return {
+      months,
+      currentTotalCents: latest.totalCents,
+      currentInvestCents: latest.investCents,
+      currentInvestedCents: latest.investedCents,
+      currentGoalsCents: latest.goalsCents,
+      deltaCents,
+      deltaPct
+    };
+  }
+
   function getEasterDate(year) {
     const a = year % 19;
     const b = Math.floor(year / 100);
@@ -1393,7 +1619,21 @@
       const targetCents = Number.isInteger(inv.targetCents) && inv.targetCents > 0 && inv.targetCents <= MAX_AMOUNT_CENTS
         ? inv.targetCents
         : 0;
-      safe.push({
+      const history = [];
+      if (Array.isArray(inv.history)) {
+        const seenDates = new Map();
+        for (const h of inv.history.slice(-120)) {
+          if (!h || typeof h !== 'object' || !isValidDateISO(h.date)) continue;
+          const hAmt = Number.isInteger(h.amountCents) && h.amountCents >= 0 && h.amountCents <= MAX_AMOUNT_CENTS ? h.amountCents : null;
+          const hInv = Number.isInteger(h.investedCents) && h.investedCents >= 0 && h.investedCents <= MAX_AMOUNT_CENTS ? h.investedCents : hAmt;
+          if (hAmt === null) continue;
+          seenDates.set(h.date, { date: h.date, investedCents: hInv, amountCents: hAmt });
+        }
+        Array.from(seenDates.values())
+          .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+          .forEach((p) => history.push(p));
+      }
+      const cleanInv = {
         id: typeof inv.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(inv.id)
           ? inv.id
           : 'inv_' + Math.random().toString(36).slice(2, 10),
@@ -1405,7 +1645,9 @@
         targetCents,
         owner: validOwners.has(inv.owner) ? inv.owner : 'casal',
         createdAt: Number.isFinite(inv.createdAt) ? inv.createdAt : Date.now()
-      });
+      };
+      if (history.length) cleanInv.history = history;
+      safe.push(cleanInv);
     }
     return safe;
   }
@@ -1982,6 +2224,9 @@
     filterGoals,
     getInvestmentInstitutions,
     filterInvestments,
+    calcInvestmentDistribution,
+    calcGoalsOverview,
+    calcPatrimonyEvolution,
     getNationalBankingHolidays,
     getNthBusinessDayOfMonth,
     resolveFixedDateAnticipateWeekend,

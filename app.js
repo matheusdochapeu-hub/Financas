@@ -129,11 +129,15 @@
     goalsOwnerFilter: 'todos',
     goalsStatusFilter: 'all',
     goalsSearch: '',
+    goalsFiltersOpen: false,
     invOwnerFilter: 'todos',
     invInstitutionFilter: 'all',
     invTypeFilter: 'all',
     invMetaFilter: 'all',
     invSearch: '',
+    invFiltersOpen: false,
+    invChartMode: 'institution',
+    patrimonyChartScope: 'all',
     faturaFilter: 'open',
     expandedFaturaMonths: null,
     selectedComboIndices: new Set(),
@@ -1515,8 +1519,123 @@
       || Boolean((ui.invSearch || '').trim());
   }
 
+  function buildInteractiveDonutSvg(items, totalCents, opts) {
+    const options = opts || {};
+    const r = 52;
+    const cx = 68;
+    const cy = 68;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    const slices = items.map((it) => {
+      const ratio = totalCents > 0 ? Math.max(0, it.valueCents / totalCents) : 0;
+      const len = ratio * circ;
+      const isSelected = options.activeKey && options.activeKey === it.key;
+      const opacity = options.activeKey && !isSelected ? '0.45' : '1';
+      const dataAttr = options.dataAttr ? ` ${options.dataAttr}="${C.escapeHtml(it.key)}"` : '';
+      const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${C.escapeHtml(it.color)}" stroke-width="${isSelected ? 22 : 18}" opacity="${opacity}" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" style="cursor:${options.dataAttr ? 'pointer' : 'default'};"${dataAttr}><title>${C.escapeHtml(it.label)}: ${C.escapeHtml(C.formatBRL(it.valueCents))} (${it.pct.toFixed(1)}%)</title></circle>`;
+      offset += len;
+      return seg;
+    }).join('');
+
+    const legend = items.map((it) => {
+      const isSelected = options.activeKey && options.activeKey === it.key;
+      const dataAttr = options.dataAttr ? ` ${options.dataAttr}="${C.escapeHtml(it.key)}"` : '';
+      return `<button type="button" class="mi-legend-btn${isSelected ? ' active' : ''}"${dataAttr}>
+        <span class="mi-legend-left">
+          <span class="mi-legend-dot" style="background:${C.escapeHtml(it.color)};"></span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${C.escapeHtml(it.label)}</span>
+        </span>
+        <span style="white-space:nowrap;"><strong>${C.escapeHtml(C.formatBRL(it.valueCents))}</strong> <span style="color:var(--muted);font-size:11px;">(${it.pct.toFixed(0)}%)</span></span>
+      </button>`;
+    }).join('');
+
+    const centerVal = C.isHidingValues() ? '••••' : C.formatBRL(totalCents);
+    return `
+      <div class="mi-donut-wrap">
+        <svg width="136" height="136" viewBox="0 0 136 136" role="img" aria-label="${C.escapeHtml(options.ariaLabel || 'Distribuição')}">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="var(--line-soft)" stroke-width="18"></circle>
+          ${slices}
+          <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="600">${C.escapeHtml(options.centerLabel || 'Total')}</text>
+          <text x="${cx}" y="${cy + 12}" text-anchor="middle" fill="var(--ink)" font-size="11.5" font-weight="700">${C.escapeHtml(centerVal)}</text>
+        </svg>
+        <div class="mi-donut-legend">${legend}</div>
+      </div>
+    `;
+  }
+
+  function buildPatrimonyLineSvg(evo, mode, gradId) {
+    const months = (evo && Array.isArray(evo.months)) ? evo.months : [];
+    if (!months.length) return '<div class="empty-txt">Sem dados suficientes para exibir a evolução.</div>';
+    const values = months.map((m) => (mode === 'invest' ? m.investCents : (mode === 'goals' ? m.goalsCents : m.totalCents)));
+    const secondary = mode === 'invest' ? months.map((m) => m.investedCents) : null;
+    const maxVal = Math.max(100, ...values, ...(secondary || [0]));
+
+    const W = 540;
+    const H = 178;
+    const padL = 16;
+    const padR = 16;
+    const padT = 24;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const stepX = months.length > 1 ? plotW / (months.length - 1) : 0;
+
+    const ptX = (i) => (months.length === 1 ? padL + plotW / 2 : padL + i * stepX);
+    const ptY = (val) => padT + plotH - (Math.max(0, val) / maxVal) * plotH;
+
+    const mainPts = values.map((v, i) => ({ x: ptX(i), y: ptY(v), v, label: months[i].label }));
+    const lineD = mainPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    const areaD = mainPts.length > 1
+      ? `${lineD} L${mainPts[mainPts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${mainPts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+      : '';
+
+    const secLineD = secondary
+      ? secondary.map((v, i) => `${i === 0 ? 'M' : 'L'}${ptX(i).toFixed(1)},${ptY(v).toFixed(1)}`).join(' ')
+      : '';
+
+    const gridLines = [0, 0.5, 1].map((frac) => {
+      const y = padT + plotH * (1 - frac);
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--line-soft)" stroke-dasharray="3 3" stroke-width="1"></line>`;
+    }).join('');
+
+    const dots = mainPts.map((p, i) => {
+      const showVal = i === mainPts.length - 1 || (i === 0 && mainPts.length <= 6) || (p.v > 0 && i === mainPts.findIndex((x) => x.v > 0));
+      const shortVal = C.isHidingValues() ? '•••' : C.formatBRL(p.v);
+      const anchor = i === 0 ? 'start' : (i === mainPts.length - 1 ? 'end' : 'middle');
+      return `
+        <g>
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.2" fill="var(--accent)" stroke="var(--card)" stroke-width="2">
+            <title>${C.escapeHtml(p.label)}: ${C.escapeHtml(C.formatBRL(p.v))}</title>
+          </circle>
+          ${showVal ? `<text x="${p.x.toFixed(1)}" y="${Math.max(13, p.y - 9).toFixed(1)}" text-anchor="${anchor}" fill="var(--ink)" font-size="10.5" font-weight="700">${C.escapeHtml(shortVal)}</text>` : ''}
+          <text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="var(--muted)" font-size="10.5">${C.escapeHtml(p.label)}</text>
+        </g>
+      `;
+    }).join('');
+
+    return `
+      <div class="mi-evol-wrap">
+        <svg class="mi-evol-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de evolução patrimonial">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.26"></stop>
+              <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02"></stop>
+            </linearGradient>
+          </defs>
+          ${gridLines}
+          ${areaD ? `<path d="${areaD}" fill="url(#${gradId})"></path>` : ''}
+          ${secLineD ? `<path d="${secLineD}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4 4"></path>` : ''}
+          <path d="${lineD}" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"></path>
+          ${dots}
+        </svg>
+      </div>
+    `;
+  }
+
   function renderGoals() {
     const box = document.getElementById('goalsList');
+    const summaryShell = document.getElementById('goalsSummaryShell');
+    const chartsBox = document.getElementById('goalsChartsBox');
     const allGoals = state.goals || [];
     const filterCard = document.getElementById('goalsFiltersCard');
     if (filterCard) filterCard.classList.toggle('hidden', !allGoals.length);
@@ -1529,6 +1648,32 @@
     });
     const searchEl = document.getElementById('goalsSearchInput');
     if (searchEl && document.activeElement !== searchEl) searchEl.value = ui.goalsSearch || '';
+
+    const drawer = document.getElementById('goalsFiltersDrawer');
+    if (drawer) drawer.classList.toggle('hidden', !ui.goalsFiltersOpen);
+    const toggleBtn = document.getElementById('btnToggleGoalsFilters');
+    const extraCount = ui.goalsStatusFilter !== 'all' ? 1 : 0;
+    if (toggleBtn) {
+      toggleBtn.textContent = `Filtros${extraCount ? ` (${extraCount})` : ''} ${ui.goalsFiltersOpen ? '▴' : '▾'}`;
+      toggleBtn.classList.toggle('has-active', extraCount > 0);
+      toggleBtn.setAttribute('aria-expanded', String(Boolean(ui.goalsFiltersOpen)));
+    }
+    const activeTagsEl = document.getElementById('goalsActiveTags');
+    if (activeTagsEl) {
+      const tags = [];
+      if (!ui.goalsFiltersOpen && ui.goalsStatusFilter !== 'all') {
+        const lbl = ui.goalsStatusFilter === 'done' ? 'Concluídas' : 'Em andamento';
+        tags.push(`<button type="button" class="mi-active-tag" data-goal-filter-status="all">Situação: ${lbl} ×</button>`);
+      }
+      if (tags.length) {
+        activeTagsEl.innerHTML = tags.join('') + '<button type="button" class="btn-sm" data-clear-goals-filters="1">Limpar</button>';
+        activeTagsEl.classList.remove('hidden');
+      } else {
+        activeTagsEl.innerHTML = '';
+        activeTagsEl.classList.add('hidden');
+      }
+    }
+
     const activeFilters = hasActiveGoalsFilters();
     const clearBtn = document.getElementById('btnClearGoalsFilters');
     if (clearBtn) clearBtn.classList.toggle('hidden', !activeFilters);
@@ -1541,22 +1686,102 @@
 
     const infoEl = document.getElementById('goalsFilterInfo');
     if (infoEl) {
-      if (activeFilters && allGoals.length) {
-        infoEl.textContent = `Mostrando ${goals.length} de ${allGoals.length} meta${allGoals.length === 1 ? '' : 's'}.`;
-        infoEl.classList.remove('hidden');
-      } else {
-        infoEl.textContent = '';
-        infoEl.classList.add('hidden');
-      }
+      infoEl.textContent = activeFilters && allGoals.length
+        ? `Mostrando ${goals.length} de ${allGoals.length} meta${allGoals.length === 1 ? '' : 's'}.`
+        : `${allGoals.length} meta${allGoals.length === 1 ? '' : 's'} cadastrada${allGoals.length === 1 ? '' : 's'}.`;
     }
 
     if (!allGoals.length) {
-      box.innerHTML = '<div class="card"><div class="empty-txt">Nenhuma meta criada ainda. Toque em "Nova meta" para começar.</div></div>';
+      if (summaryShell) summaryShell.classList.add('hidden');
+      if (chartsBox) chartsBox.classList.add('hidden');
+      box.innerHTML = '<div class="card"><div class="empty-txt">Nenhuma meta criada ainda. Toque em "Nova meta" para começar. Quando você cadastrar metas, os gráficos de progresso e evolução patrimonial aparecerão automaticamente aqui.</div></div>';
       return;
     }
     if (!goals.length) {
+      if (summaryShell) summaryShell.classList.add('hidden');
+      if (chartsBox) chartsBox.classList.add('hidden');
       box.innerHTML = '<div class="card"><div class="empty-txt">Nenhuma meta encontrada com os filtros atuais. <button type="button" class="btn-sm" data-clear-goals-filters="1" style="margin-left:6px;">Limpar filtros</button></div></div>';
       return;
+    }
+
+    // Resumo + Gráficos de Metas e Evolução Patrimonial
+    const ov = C.calcGoalsOverview(goals);
+    const matchingInvestments = C.filterInvestments(state.investments || [], { owner: ui.goalsOwnerFilter });
+    const evo = C.calcPatrimonyEvolution(matchingInvestments, goals);
+    if (summaryShell) {
+      summaryShell.classList.remove('hidden');
+      summaryShell.innerHTML = `
+        <div class="hero-free">
+          <div class="hero-label">Total guardado em metas</div>
+          <div class="hero-value serif">${C.escapeHtml(C.formatBRL(ov.totalSavedCents))}</div>
+          <div class="hero-daily">${ov.overallPct.toFixed(0)}% de ${C.escapeHtml(C.formatBRL(ov.totalTargetCents))} · ${ov.activeCount} ativa${ov.activeCount === 1 ? '' : 's'}, ${ov.doneCount} concluída${ov.doneCount === 1 ? '' : 's'}</div>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card orange">
+            <div class="kpi-lbl">Falta guardar</div>
+            <div class="kpi-val serif">${C.escapeHtml(C.formatBRL(ov.totalRemainingCents))}</div>
+          </div>
+          <div class="kpi-card green">
+            <div class="kpi-lbl">Patrimônio total</div>
+            <div class="kpi-val serif">${C.escapeHtml(C.formatBRL(evo.currentTotalCents))}</div>
+            <div class="kpi-sub">Metas + investimentos</div>
+          </div>
+        </div>
+      `;
+    }
+    if (chartsBox) {
+      chartsBox.classList.remove('hidden');
+      const goalMode = ui.patrimonyChartScope === 'goals' ? 'goals' : 'all';
+      const barsHtml = ov.byGoal.slice(0, 6).map((g) => `
+        <div>
+          <div class="mi-bar-item-head">
+            <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${C.escapeHtml(g.name)}</span>
+            <span style="white-space:nowrap;"><strong>${g.pct.toFixed(0)}%</strong> · ${C.escapeHtml(C.formatBRL(g.savedCents))}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${g.pct.toFixed(1)}%;background:${C.escapeHtml(g.color)};"></div></div>
+        </div>
+      `).join('');
+      const donutItems = ov.byOwner.map((o) => ({
+        key: o.id,
+        label: o.label,
+        valueCents: o.savedCents > 0 ? o.savedCents : o.targetCents,
+        pct: o.pct,
+        color: o.color
+      }));
+      const donutTotal = donutItems.reduce((s, x) => s + x.valueCents, 0);
+      chartsBox.innerHTML = `
+        <div class="card mi-chart-card full">
+          <div class="mi-chart-head">
+            <div>
+              <h3 class="card-title serif" style="margin:0;font-size:16px;">Evolução patrimonial</h3>
+              <div class="page-sub" style="margin:2px 0 0;">Crescimento mensal consolidado</div>
+            </div>
+            <div class="mi-chart-tabs" role="group" aria-label="Escopo da evolução">
+              <button type="button" class="mi-chip${goalMode === 'all' ? ' active' : ''}" data-patrimony-scope="all">Total (Metas + Invest.)</button>
+              <button type="button" class="mi-chip${goalMode === 'goals' ? ' active' : ''}" data-patrimony-scope="goals">Só metas</button>
+            </div>
+          </div>
+          ${buildPatrimonyLineSvg(evo, goalMode, 'patGradGoals')}
+          <div class="mi-evol-meta">
+            <span>Patrimônio atual: <strong>${C.escapeHtml(C.formatBRL(evo.currentTotalCents))}</strong></span>
+            <span>Em metas: <strong>${C.escapeHtml(C.formatBRL(evo.currentGoalsCents))}</strong></span>
+            <span>Em investimentos: <strong>${C.escapeHtml(C.formatBRL(evo.currentInvestCents))}</strong></span>
+          </div>
+        </div>
+        <div class="card mi-chart-card">
+          <div class="mi-chart-head"><h3 class="card-title serif" style="margin:0;font-size:16px;">Progresso por meta</h3></div>
+          <div class="mi-bar-list">${barsHtml}</div>
+        </div>
+        <div class="card mi-chart-card">
+          <div class="mi-chart-head"><h3 class="card-title serif" style="margin:0;font-size:16px;">Metas por titular</h3></div>
+          ${buildInteractiveDonutSvg(donutItems, donutTotal, {
+            centerLabel: ov.totalSavedCents > 0 ? 'Guardado' : 'Objetivo',
+            ariaLabel: 'Distribuição das metas por titular',
+            dataAttr: 'data-goal-filter-owner',
+            activeKey: ui.goalsOwnerFilter !== 'todos' ? ui.goalsOwnerFilter : ''
+          })}
+        </div>
+      `;
     }
 
     box.innerHTML = goals.map((goal) => {
@@ -1653,6 +1878,7 @@
 
   function renderInvestments() {
     const summaryShell = document.getElementById('investmentsSummaryShell');
+    const chartsBox = document.getElementById('investmentsChartsBox');
     const list = document.getElementById('investmentsList');
     const allInvestments = (state.investments || []).slice();
     const filterCard = document.getElementById('investmentsFiltersCard');
@@ -1667,11 +1893,11 @@
     if (instRow) {
       if (instList.length) {
         instRow.classList.remove('hidden');
-        instRow.innerHTML = '<span class="mi-filter-lbl">Banco / Instituição</span>'
-          + `<button type="button" class="mi-chip${ui.invInstitutionFilter === 'all' ? ' active' : ''}" data-inv-filter-inst="all">Todas</button>`
+        instRow.innerHTML = '<span class="mi-filter-lbl">Banco</span><div class="mi-filter-chips">'
+          + `<button type="button" class="mi-chip${ui.invInstitutionFilter === 'all' ? ' active' : ''}" data-inv-filter-inst="all">Todos</button>`
           + instList.map((inst) =>
             `<button type="button" class="mi-chip${ui.invInstitutionFilter === inst.key ? ' active' : ''}" data-inv-filter-inst="${C.escapeHtml(inst.key)}">${C.escapeHtml(inst.label)} (${inst.count})</button>`
-          ).join('');
+          ).join('') + '</div>';
       } else {
         instRow.classList.add('hidden');
         instRow.innerHTML = '';
@@ -1693,11 +1919,11 @@
     if (typesRow) {
       if (presentTypes.length) {
         typesRow.classList.remove('hidden');
-        typesRow.innerHTML = '<span class="mi-filter-lbl">Tipo</span>'
+        typesRow.innerHTML = '<span class="mi-filter-lbl">Tipo</span><div class="mi-filter-chips">'
           + `<button type="button" class="mi-chip${ui.invTypeFilter === 'all' ? ' active' : ''}" data-inv-filter-type="all">Todos</button>`
           + presentTypes.map((tp) =>
             `<button type="button" class="mi-chip${ui.invTypeFilter === tp.id ? ' active' : ''}" data-inv-filter-type="${C.escapeHtml(tp.id)}">${C.escapeHtml(tp.emoji)} ${C.escapeHtml(tp.label)} (${tp.count})</button>`
-          ).join('');
+          ).join('') + '</div>';
       } else {
         typesRow.classList.add('hidden');
         typesRow.innerHTML = '';
@@ -1712,6 +1938,44 @@
     });
     const searchEl = document.getElementById('investmentsSearchInput');
     if (searchEl && document.activeElement !== searchEl) searchEl.value = ui.invSearch || '';
+
+    const drawer = document.getElementById('investmentsFiltersDrawer');
+    if (drawer) drawer.classList.toggle('hidden', !ui.invFiltersOpen);
+    const extraCount = (ui.invInstitutionFilter !== 'all' ? 1 : 0)
+      + (ui.invTypeFilter !== 'all' ? 1 : 0)
+      + (ui.invMetaFilter !== 'all' ? 1 : 0);
+    const toggleBtn = document.getElementById('btnToggleInvFilters');
+    if (toggleBtn) {
+      toggleBtn.textContent = `Filtros${extraCount ? ` (${extraCount})` : ''} ${ui.invFiltersOpen ? '▴' : '▾'}`;
+      toggleBtn.classList.toggle('has-active', extraCount > 0);
+      toggleBtn.setAttribute('aria-expanded', String(Boolean(ui.invFiltersOpen)));
+    }
+
+    const activeTagsEl = document.getElementById('invActiveTags');
+    if (activeTagsEl) {
+      const tags = [];
+      if (!ui.invFiltersOpen) {
+        if (ui.invInstitutionFilter !== 'all') {
+          const found = instList.find((x) => x.key === ui.invInstitutionFilter);
+          tags.push(`<button type="button" class="mi-active-tag" data-inv-filter-inst="all">Banco: ${C.escapeHtml(found ? found.label : ui.invInstitutionFilter)} ×</button>`);
+        }
+        if (ui.invTypeFilter !== 'all') {
+          const tp = C.getInvestmentType(ui.invTypeFilter);
+          tags.push(`<button type="button" class="mi-active-tag" data-inv-filter-type="all">Tipo: ${C.escapeHtml(tp.label)} ×</button>`);
+        }
+        if (ui.invMetaFilter !== 'all') {
+          tags.push(`<button type="button" class="mi-active-tag" data-inv-filter-meta="all">${ui.invMetaFilter === 'with_target' ? 'Com meta' : 'Sem meta'} ×</button>`);
+        }
+      }
+      if (tags.length) {
+        activeTagsEl.innerHTML = tags.join('') + '<button type="button" class="btn-sm" data-clear-inv-filters="1">Limpar</button>';
+        activeTagsEl.classList.remove('hidden');
+      } else {
+        activeTagsEl.innerHTML = '';
+        activeTagsEl.classList.add('hidden');
+      }
+    }
+
     const activeFilters = hasActiveInvestmentFilters();
     const clearBtn = document.getElementById('btnClearInvestmentsFilters');
     if (clearBtn) clearBtn.classList.toggle('hidden', !activeFilters);
@@ -1726,25 +1990,114 @@
 
     const infoEl = document.getElementById('investmentsFilterInfo');
     if (infoEl) {
-      if (activeFilters && allInvestments.length) {
-        infoEl.textContent = `Mostrando ${investments.length} de ${allInvestments.length} investimento${allInvestments.length === 1 ? '' : 's'} (totais abaixo refletem o filtro).`;
-        infoEl.classList.remove('hidden');
-      } else {
-        infoEl.textContent = '';
-        infoEl.classList.add('hidden');
-      }
+      infoEl.textContent = activeFilters && allInvestments.length
+        ? `Mostrando ${investments.length} de ${allInvestments.length} investimento${allInvestments.length === 1 ? '' : 's'} (totais e gráficos refletem o filtro).`
+        : `${allInvestments.length} investimento${allInvestments.length === 1 ? '' : 's'} em ${instList.length} instituiç${instList.length === 1 ? 'ão' : 'ões'}.`;
     }
 
     if (!allInvestments.length) {
       if (summaryShell) summaryShell.classList.add('hidden');
+      if (chartsBox) chartsBox.classList.add('hidden');
       list.innerHTML = '<div class="card"><div class="empty-txt">Nenhum investimento cadastrado ainda. Toque em "Novo investimento" para começar.</div></div>';
       return;
     }
 
     if (!investments.length) {
       if (summaryShell) summaryShell.classList.add('hidden');
+      if (chartsBox) chartsBox.classList.add('hidden');
       list.innerHTML = '<div class="card"><div class="empty-txt">Nenhum investimento encontrado com os filtros atuais. <button type="button" class="btn-sm" data-clear-inv-filters="1" style="margin-left:6px;">Limpar filtros</button></div></div>';
       return;
+    }
+
+    // Gráficos de Evolução Patrimonial e Distribuição dos Investimentos
+    if (chartsBox) {
+      const dist = C.calcInvestmentDistribution(investments);
+      const matchingGoals = C.filterGoals(state.goals || [], { owner: ui.invOwnerFilter });
+      const hasGoals = matchingGoals.length > 0;
+      const scopeMode = (!hasGoals || ui.patrimonyChartScope === 'invest') ? 'invest' : 'all';
+      const evo = C.calcPatrimonyEvolution(investments, matchingGoals);
+
+      const chartMode = ['institution', 'type', 'owner'].includes(ui.invChartMode) ? ui.invChartMode : 'institution';
+      let donutItems = [];
+      let donutDataAttr = '';
+      let donutActiveKey = '';
+      if (chartMode === 'institution') {
+        donutItems = dist.byInstitution.map((x) => ({ key: x.key, label: x.label, valueCents: x.amountCents, pct: x.pct, color: x.color }));
+        donutDataAttr = 'data-inv-filter-inst';
+        donutActiveKey = ui.invInstitutionFilter !== 'all' ? ui.invInstitutionFilter : '';
+      } else if (chartMode === 'type') {
+        donutItems = dist.byType.map((x) => ({ key: x.id, label: `${x.emoji} ${x.label}`, valueCents: x.amountCents, pct: x.pct, color: x.color }));
+        donutDataAttr = 'data-inv-filter-type';
+        donutActiveKey = ui.invTypeFilter !== 'all' ? ui.invTypeFilter : '';
+      } else {
+        donutItems = dist.byOwner.map((x) => ({ key: x.id, label: x.label, valueCents: x.amountCents, pct: x.pct, color: x.color }));
+        donutDataAttr = 'data-inv-filter-owner';
+        donutActiveKey = ui.invOwnerFilter !== 'todos' ? ui.invOwnerFilter : '';
+      }
+
+      const topBars = investments.slice(0, 6).map((inv, idx) => {
+        const cur = inv.amountCents || 0;
+        const share = dist.totalCurrentCents > 0 ? (cur / dist.totalCurrentCents) * 100 : 0;
+        const barColor = ['#B5542E', '#2B7FB8', '#2E6F40', '#6A3FA0', '#C28A2E', '#1B8A9E'][idx % 6];
+        const targetSub = inv.targetCents > 0
+          ? ` · meta ${Math.min(100, (cur / inv.targetCents) * 100).toFixed(0)}%`
+          : '';
+        return `
+          <div>
+            <div class="mi-bar-item-head">
+              <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${C.escapeHtml(inv.name)}${inv.institution ? ` <span style="color:var(--muted);font-weight:500;">· ${C.escapeHtml(inv.institution)}</span>` : ''}</span>
+              <span style="white-space:nowrap;"><strong>${C.escapeHtml(C.formatBRL(cur))}</strong> <span style="color:var(--muted);font-size:11px;">(${share.toFixed(0)}%${targetSub})</span></span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" style="width:${share.toFixed(1)}%;background:${barColor};"></div></div>
+          </div>
+        `;
+      }).join('');
+
+      chartsBox.classList.remove('hidden');
+      chartsBox.innerHTML = `
+        <div class="card mi-chart-card full">
+          <div class="mi-chart-head">
+            <div>
+              <h3 class="card-title serif" style="margin:0;font-size:16px;">Evolução patrimonial</h3>
+              <div class="page-sub" style="margin:2px 0 0;">${hasGoals ? 'Histórico mensal de investimentos e metas' : 'Histórico mensal da carteira · metas cadastradas também entram aqui'}</div>
+            </div>
+            ${hasGoals ? `
+              <div class="mi-chart-tabs" role="group" aria-label="Escopo da evolução patrimonial">
+                <button type="button" class="mi-chip${scopeMode === 'all' ? ' active' : ''}" data-patrimony-scope="all">Total (Invest. + Metas)</button>
+                <button type="button" class="mi-chip${scopeMode === 'invest' ? ' active' : ''}" data-patrimony-scope="invest">Só investimentos</button>
+              </div>
+            ` : ''}
+          </div>
+          ${buildPatrimonyLineSvg(evo, scopeMode, 'patGradInv')}
+          <div class="mi-evol-meta">
+            <span>Patrimônio atual: <strong>${C.escapeHtml(C.formatBRL(scopeMode === 'invest' ? evo.currentInvestCents : evo.currentTotalCents))}</strong></span>
+            <span>Investido: <strong>${C.escapeHtml(C.formatBRL(evo.currentInvestedCents))}</strong></span>
+            ${hasGoals ? `<span>Metas: <strong>${C.escapeHtml(C.formatBRL(evo.currentGoalsCents))}</strong></span>` : ''}
+            <span style="color:var(--muted);">Linha tracejada = total aplicado</span>
+          </div>
+        </div>
+        <div class="card mi-chart-card">
+          <div class="mi-chart-head">
+            <h3 class="card-title serif" style="margin:0;font-size:16px;">Alocação</h3>
+            <div class="mi-chart-tabs" role="group" aria-label="Agrupar gráfico de alocação">
+              <button type="button" class="mi-chip${chartMode === 'institution' ? ' active' : ''}" data-inv-chart-mode="institution">Banco</button>
+              <button type="button" class="mi-chip${chartMode === 'type' ? ' active' : ''}" data-inv-chart-mode="type">Tipo</button>
+              <button type="button" class="mi-chip${chartMode === 'owner' ? ' active' : ''}" data-inv-chart-mode="owner">Titular</button>
+            </div>
+          </div>
+          ${buildInteractiveDonutSvg(donutItems, dist.totalCurrentCents, {
+            centerLabel: 'Carteira',
+            ariaLabel: 'Alocação dos investimentos',
+            dataAttr: donutDataAttr,
+            activeKey: donutActiveKey
+          })}
+          <div class="page-sub" style="margin:8px 0 0;font-size:11.5px;">Toque em uma fatia ou item da legenda para filtrar.</div>
+        </div>
+        <div class="card mi-chart-card">
+          <div class="mi-chart-head"><h3 class="card-title serif" style="margin:0;font-size:16px;">Participação por ativo</h3></div>
+          <div class="mi-bar-list">${topBars}</div>
+        </div>
+      `;
     }
 
     const totalCurrent = investments.reduce((sum, inv) => sum + (inv.amountCents || 0), 0);
@@ -6504,9 +6857,33 @@
         }
         return;
       }
+      if (e.target.id === 'btnToggleGoalsFilters') {
+        ui.goalsFiltersOpen = !ui.goalsFiltersOpen;
+        renderGoals();
+        return;
+      }
+      if (e.target.id === 'btnToggleInvFilters') {
+        ui.invFiltersOpen = !ui.invFiltersOpen;
+        renderInvestments();
+        return;
+      }
+      const invChartModeBtn = e.target.closest('[data-inv-chart-mode]');
+      if (invChartModeBtn) {
+        ui.invChartMode = invChartModeBtn.dataset.invChartMode || 'institution';
+        renderInvestments();
+        return;
+      }
+      const patScopeBtn = e.target.closest('[data-patrimony-scope]');
+      if (patScopeBtn) {
+        ui.patrimonyChartScope = patScopeBtn.dataset.patrimonyScope || 'all';
+        renderGoalsView();
+        return;
+      }
       const goalOwnerChip = e.target.closest('[data-goal-filter-owner]');
       if (goalOwnerChip) {
-        ui.goalsOwnerFilter = goalOwnerChip.dataset.goalFilterOwner || 'todos';
+        const nextVal = goalOwnerChip.dataset.goalFilterOwner || 'todos';
+        const isChartClick = Boolean(goalOwnerChip.closest('.mi-charts-grid'));
+        ui.goalsOwnerFilter = (isChartClick && ui.goalsOwnerFilter === nextVal) ? 'todos' : nextVal;
         renderGoals();
         return;
       }
@@ -6525,19 +6902,25 @@
       }
       const invOwnerChip = e.target.closest('[data-inv-filter-owner]');
       if (invOwnerChip) {
-        ui.invOwnerFilter = invOwnerChip.dataset.invFilterOwner || 'todos';
+        const nextVal = invOwnerChip.dataset.invFilterOwner || 'todos';
+        const isChartClick = Boolean(invOwnerChip.closest('.mi-charts-grid'));
+        ui.invOwnerFilter = (isChartClick && ui.invOwnerFilter === nextVal) ? 'todos' : nextVal;
         renderInvestments();
         return;
       }
       const invInstChip = e.target.closest('[data-inv-filter-inst]');
       if (invInstChip) {
-        ui.invInstitutionFilter = invInstChip.dataset.invFilterInst || 'all';
+        const nextVal = invInstChip.dataset.invFilterInst || 'all';
+        const isChartClick = Boolean(invInstChip.closest('.mi-charts-grid'));
+        ui.invInstitutionFilter = (isChartClick && ui.invInstitutionFilter === nextVal) ? 'all' : nextVal;
         renderInvestments();
         return;
       }
       const invTypeChip = e.target.closest('[data-inv-filter-type]');
       if (invTypeChip) {
-        ui.invTypeFilter = invTypeChip.dataset.invFilterType || 'all';
+        const nextVal = invTypeChip.dataset.invFilterType || 'all';
+        const isChartClick = Boolean(invTypeChip.closest('.mi-charts-grid'));
+        ui.invTypeFilter = (isChartClick && ui.invTypeFilter === nextVal) ? 'all' : nextVal;
         renderInvestments();
         return;
       }
@@ -7470,21 +7853,39 @@
         return;
       }
 
+      const todayISO = C.localDateISO(new Date());
+      const appendInvSnapshot = (prevHistory, prevCreatedAt, prevInvested, prevAmount) => {
+        const list = Array.isArray(prevHistory) ? prevHistory.slice() : [];
+        if (!list.length && Number.isFinite(prevCreatedAt) && prevAmount > 0) {
+          const origISO = C.localDateISO(new Date(prevCreatedAt));
+          if (origISO < todayISO) {
+            list.push({ date: origISO, investedCents: prevInvested || prevAmount, amountCents: prevAmount });
+          }
+        }
+        const existingIdx = list.findIndex((p) => p && p.date === todayISO);
+        const point = { date: todayISO, investedCents, amountCents: currentCents };
+        if (existingIdx !== -1) list[existingIdx] = point;
+        else list.push(point);
+        return list.slice(-120);
+      };
+
       state.investments = state.investments || [];
       const owner = C.OWNERS.some((o) => o.id === ui.investmentOwner) ? ui.investmentOwner : 'casal';
       const editId = document.getElementById('investmentEditId').value;
       if (editId) {
         const idx = state.investments.findIndex((inv) => inv.id === editId);
         if (idx !== -1) {
+          const prev = state.investments[idx];
           state.investments[idx] = {
-            ...state.investments[idx],
+            ...prev,
             name,
             type,
             institution,
             investedCents,
             amountCents: currentCents,
             targetCents,
-            owner
+            owner,
+            history: appendInvSnapshot(prev.history, prev.createdAt, prev.investedCents, prev.amountCents)
           };
         }
       } else {
@@ -7497,6 +7898,7 @@
           amountCents: currentCents,
           targetCents,
           owner,
+          history: [{ date: todayISO, investedCents, amountCents: currentCents }],
           createdAt: Date.now()
         });
       }
