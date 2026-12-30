@@ -562,3 +562,32 @@ test('modo ocultar valores mascara reais sem alterar cálculos', () => {
   B.setHideValues(false);
   assert.equal(C.formatBRL(cents), 'R$ 1.234,56');
 });
+
+test('histórico de descrições é preservado no backup', () => {
+  const state = C.createEmptyState();
+  state.descriptionHistory = {
+    expense: ['Mercado', 'Uber'],
+    income: ['Salário'],
+    fatura: ['Mercado Livre']
+  };
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.state.descriptionHistory.expense, ['Mercado', 'Uber']);
+  assert.deepEqual(res.state.descriptionHistory.income, ['Salário']);
+  assert.deepEqual(res.state.descriptionHistory.fatura, ['Mercado Livre']);
+});
+
+test('backup antigo sem histórico de descrições reaproveita os lançamentos', () => {
+  const state = C.createEmptyState();
+  state.transactions = [
+    { id: 't1', type: 'expense', amountCents: 1000, category: 'alimentacao', owner: 'matheus', description: 'Mercado', date: '2026-10-05', createdAt: 1 },
+    { id: 't2', type: 'income', amountCents: 500000, category: 'salario_matheus', owner: 'matheus', description: 'Salário', date: '2026-10-05', createdAt: 2 },
+    { id: 't3', type: 'expense', amountCents: 2000, category: 'casa', owner: 'casal', description: 'Mercado', date: '2026-10-06', createdAt: 3 }
+  ];
+  delete state.descriptionHistory;
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.descriptionHistory.expense.filter((d) => d === 'Mercado').length, 1);
+  assert.ok(res.state.descriptionHistory.expense.includes('Mercado'));
+  assert.ok(res.state.descriptionHistory.income.includes('Salário'));
+});

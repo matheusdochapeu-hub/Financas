@@ -865,6 +865,10 @@
     .fatura-cat-existing { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; }
     .fatura-cat-existing .btn-sm { min-height: 36px; }
     .fatura-cat-existing .btn-sm.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
+    .desc-suggest-wrap { margin-top: 4px; }
+    .desc-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+    .desc-chip { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 999px; padding: 6px 10px; font: inherit; font-size: 12px; line-height: 1.2; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+    .desc-chip:hover, .desc-chip:focus-visible { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-hover); outline: none; }
     .input-with-action .btn-sm { flex: 0 0 auto; white-space: nowrap; }
     .month-nav { display: flex; gap: 6px; align-items: center; }
     .month-nav .btn-sm { min-width: 40px; min-height: 38px; font-size: 15px; }
@@ -1664,7 +1668,12 @@
         </div>
         <div class="field">
           <label for="txDescription" id="txDescriptionLabel">Nome da despesa</label>
-          <input id="txDescription" class="input" type="text" maxlength="120" placeholder="Ex.: Mercado, Aluguel, Academia">
+          <input id="txDescription" class="input" type="text" maxlength="120" placeholder="Ex.: Mercado, Aluguel, Academia" list="txDescriptionList" autocomplete="off">
+          <datalist id="txDescriptionList"></datalist>
+          <div id="txDescriptionSuggestionWrap" class="desc-suggest-wrap hidden">
+            <div class="page-sub" style="margin:6px 0 4px;">Usados recentemente</div>
+            <div id="txDescriptionSuggestions" class="desc-suggest"></div>
+          </div>
         </div>
         <div class="field">
           <label for="txAmount">Valor</label>
@@ -2107,7 +2116,12 @@
         <input type="hidden" id="faturaEditExtraIdx">
         <div class="field">
           <label for="faturaItemDesc">Descrição</label>
-          <input id="faturaItemDesc" class="input" type="text" maxlength="120" required placeholder="Ex.: Mercado Livre 01/03">
+          <input id="faturaItemDesc" class="input" type="text" maxlength="120" required placeholder="Ex.: Mercado Livre 01/03" list="faturaItemDescList" autocomplete="off">
+          <datalist id="faturaItemDescList"></datalist>
+          <div id="faturaItemDescSuggestionWrap" class="desc-suggest-wrap hidden">
+            <div class="page-sub" style="margin:6px 0 4px;">Usados recentemente</div>
+            <div id="faturaItemDescSuggestions" class="desc-suggest"></div>
+          </div>
         </div>
         <div class="seg-row">
           <div class="field">

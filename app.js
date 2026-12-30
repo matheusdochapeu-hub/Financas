@@ -2409,6 +2409,7 @@
     document.getElementById('faturaEditModal').classList.remove('hidden');
     const deSel = document.getElementById('faturaItemDe');
     if (deSel) rebuildChipSelect(deSel);
+    refreshFaturaDescriptionSuggestions();
     document.getElementById('faturaItemDesc').focus();
   }
 
@@ -2719,6 +2720,47 @@
     hint.classList.remove('hidden');
   }
 
+  function descriptionHistoryList(type) {
+    if (!state.descriptionHistory || typeof state.descriptionHistory !== 'object') {
+      state.descriptionHistory = { expense: [], income: [], fatura: [] };
+    }
+    if (!Array.isArray(state.descriptionHistory[type])) state.descriptionHistory[type] = [];
+    return state.descriptionHistory[type];
+  }
+
+  function rememberDescription(type, text) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    if (!clean) return;
+    const list = descriptionHistoryList(type);
+    const lower = clean.toLowerCase();
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (String(list[i]).toLowerCase() === lower) list.splice(i, 1);
+    }
+    list.unshift(clean);
+    if (list.length > 80) list.length = 80;
+  }
+
+  function renderDescriptionSuggestions(inputId, datalistId, wrapId, chipsId, type) {
+    const input = document.getElementById(inputId);
+    const datalist = document.getElementById(datalistId);
+    const wrap = document.getElementById(wrapId);
+    const chips = document.getElementById(chipsId);
+    if (!input || !datalist || !wrap || !chips) return;
+    const list = descriptionHistoryList(type || 'expense').slice();
+    datalist.innerHTML = list.map((text) => `<option value="${C.escapeHtml(text)}"></option>`).join('');
+    const recent = list.slice(0, 8);
+    chips.innerHTML = recent.map((text) => `<button type="button" class="desc-chip" data-desc-value="${C.escapeHtml(text)}">${C.escapeHtml(text)}</button>`).join('');
+    wrap.classList.toggle('hidden', !recent.length);
+  }
+
+  function refreshTxDescriptionSuggestions() {
+    renderDescriptionSuggestions('txDescription', 'txDescriptionList', 'txDescriptionSuggestionWrap', 'txDescriptionSuggestions', ui.modalType === 'income' ? 'income' : 'expense');
+  }
+
+  function refreshFaturaDescriptionSuggestions() {
+    renderDescriptionSuggestions('faturaItemDesc', 'faturaItemDescList', 'faturaItemDescSuggestionWrap', 'faturaItemDescSuggestions', 'fatura');
+  }
+
   function updateTxDescriptionLabel(type) {
     const isIncome = type === 'income';
     const label = document.getElementById('txDescriptionLabel');
@@ -2753,6 +2795,7 @@
     }
 
     updateTxDescriptionLabel(ui.modalType);
+    refreshTxDescriptionSuggestions();
     updateTxCategoryAutoHint();
     document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === ui.modalType));
     document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === ui.modalOwner));
@@ -2870,6 +2913,7 @@
     state.billPayments = state.billPayments || {};
     state.billPayments[monthKey] = state.billPayments[monthKey] || {};
     state.billPayments[monthKey][bill.id] = { txId, amountCents, date: payDateISO };
+    rememberDescription('expense', bill.name);
     saveState();
     render();
   }
@@ -3543,6 +3587,7 @@
       populatePaymentMethods('income', 'pix');
       populateModalCategories('fisio_scarlet');
       document.getElementById('txDescription').value = `Atendimentos Fisio · comp. ${res.prevLabel || ''}`.trim();
+      refreshTxDescriptionSuggestions();
       const hint = document.getElementById('txCatAutoHint');
       if (hint && res.valor > 0) {
         hint.textContent = `Previsão vinda do Fisio · ${res.prevLabel}: ${formatBRLNumber(res.valor)} — digite o valor real recebido`;
@@ -4011,12 +4056,27 @@
         ui.modalType = btn.dataset.txType;
         document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b === btn));
         updateTxDescriptionLabel(ui.modalType);
+        refreshTxDescriptionSuggestions();
         populatePaymentMethods(ui.modalType);
         populateModalCategories();
         updateTxCategoryAutoHint();
       });
     });
     document.getElementById('txDescription').addEventListener('input', updateTxCategoryAutoHint);
+    document.getElementById('txDescriptionSuggestions').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-desc-value]');
+      if (!chip) return;
+      const input = document.getElementById('txDescription');
+      input.value = chip.dataset.descValue;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('txAmount').focus();
+    });
+    document.getElementById('faturaItemDescSuggestions').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-desc-value]');
+      if (!chip) return;
+      document.getElementById('faturaItemDesc').value = chip.dataset.descValue;
+      document.getElementById('faturaItemVal').focus();
+    });
     document.getElementById('txCategory').addEventListener('change', () => { ui.txCategoryManual = true; });
     document.querySelectorAll('[data-tx-owner]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -4074,6 +4134,7 @@
       const [y, m] = date.split('-').map(Number);
       ui.year = y;
       ui.month = m - 1;
+      rememberDescription(ui.modalType, description);
       saveState();
       document.getElementById('txModal').classList.add('hidden');
       render();
@@ -4829,6 +4890,7 @@
           const parc = Math.max(1, Math.min(48, Number(document.getElementById('faturaItemParc').value) || 1));
           f.extraItems.push({ desc, val, de, ate: de + parc - 1, tag: 'extra', isExtra: true });
         }
+        rememberDescription('fatura', desc);
         saveState();
         document.getElementById('faturaEditModal').classList.add('hidden');
         renderFaturasMonths(f);

@@ -89,8 +89,31 @@
       scarletFisio: null,
       customCategories: [],
       categoryEdits: {},
+      descriptionHistory: { expense: [], income: [], fatura: [] },
       updatedAt: 0
     };
+  }
+
+  function sanitizeDescriptionHistory(raw) {
+    const out = { expense: [], income: [], fatura: [] };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const type of ['expense', 'income', 'fatura']) {
+      const list = Array.isArray(raw[type]) ? raw[type] : [];
+      const seen = new Set();
+      for (const entry of list) {
+        const text = typeof entry === 'string'
+          ? entry
+          : (entry && typeof entry === 'object' ? (entry.text || entry.label || entry.description || '') : '');
+        const clean = String(text).replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out[type].push(clean);
+        if (out[type].length >= 80) break;
+      }
+    }
+    return out;
   }
 
   function sanitizeCategoryEdits(raw) {
@@ -1001,6 +1024,26 @@
     state.scarletFisio = sanitizeScarletFisio(clean.scarletFisio);
     state.customCategories = customCategories;
     state.categoryEdits = sanitizeCategoryEdits(clean.categoryEdits);
+    state.descriptionHistory = sanitizeDescriptionHistory(clean.descriptionHistory);
+    const historyEmpty = !state.descriptionHistory.expense.length && !state.descriptionHistory.income.length && !state.descriptionHistory.fatura.length;
+    if (historyEmpty) {
+      const sortedTx = state.transactions.slice().sort((a, b) =>
+        String(b.date || '').localeCompare(String(a.date || '')) || ((b.createdAt || 0) - (a.createdAt || 0)));
+      const seenHistory = { expense: new Set(), income: new Set(), fatura: new Set() };
+      const pushUnique = (type, text) => {
+        const cleanText = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (!cleanText) return;
+        const key = cleanText.toLowerCase();
+        if (seenHistory[type].has(key)) return;
+        if (state.descriptionHistory[type].length >= 80) return;
+        seenHistory[type].add(key);
+        state.descriptionHistory[type].push(cleanText);
+      };
+      for (const tx of sortedTx) pushUnique(tx.type, tx.description);
+      if (state.faturas && Array.isArray(state.faturas.extraItems)) {
+        for (const it of state.faturas.extraItems) pushUnique('fatura', it && it.desc);
+      }
+    }
     state.updatedAt = Number.isFinite(clean.updatedAt) && clean.updatedAt > 0 ? clean.updatedAt : 0;
     if (clean.deletedPurchaseIds && typeof clean.deletedPurchaseIds === 'object' && !Array.isArray(clean.deletedPurchaseIds)) {
       state.deletedPurchaseIds = clean.deletedPurchaseIds;
@@ -1090,6 +1133,7 @@
     createEmptyState,
     sanitizeCustomCategories,
     sanitizeCategoryEdits,
+    sanitizeDescriptionHistory,
     getCategories,
     setHideValues,
     isHidingValues,
