@@ -1165,3 +1165,33 @@ test('Cartão por competência: mês dos gastos soma a fatura do mês seguinte (
     .reduce((sum, cat) => sum + cat.cardCents, 0);
   assert.equal(decCardCents, 70000);
 });
+
+test('Faturas: confirmSimItems converte simulados do mês em lançamentos reais sem afetar outros meses', () => {
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  f.simItems = [
+    { d: 'Compra A 1/2', v: 300.00, de: 4, ate: 4, group: 'grpA', tag: 'sim' },
+    { d: 'Compra A 2/2', v: 300.00, de: 5, ate: 5, group: 'grpA', tag: 'sim' },
+    { d: 'Assinatura Sim', v: 283.56, de: 4, ate: 6, group: 'grpB', tag: 'sim' }
+  ];
+
+  // Antes de confirmar: Jan/2027 (mIdx = 4) tem 588,81 reais + 583,56 simulados = 1172,37 total na fatura
+  assert.equal(F.getMonthTotal(f, 4), 1172.37);
+  const realBefore = C.calcBudgetStatusList(state, 2026, 11, 'todos', F).reduce((s, c) => s + c.cardCents, 0);
+  assert.equal(realBefore, 58881);
+
+  // Confirma somente 'Compra A 1/2' em Jan/2027
+  assert.equal(F.confirmSimItems(f, 4, 'Compra A 1/2', 'grpA'), 1);
+  assert.equal(F.getMonthTotal(f, 4), 1172.37);
+  const realMid = C.calcBudgetStatusList(state, 2026, 11, 'todos', F).reduce((s, c) => s + c.cardCents, 0);
+  assert.equal(realMid, 88881); // 588,81 + 300,00
+
+  // Confirma todos os simulados restantes de Jan/2027 (divide 'Assinatura Sim' de 4..6 em extra em 4 e mantém 5..6 simulados)
+  assert.equal(F.confirmSimItems(f, 4), 1);
+  const realAfter = C.calcBudgetStatusList(state, 2026, 11, 'todos', F).reduce((s, c) => s + c.cardCents, 0);
+  assert.equal(realAfter, 117237);
+
+  // Em Fev/2027 (mIdx = 5), os itens de Fev continuam simulados sem duplicação
+  const fevItems = F.getMonthItems(f, 5);
+  assert.equal(fevItems.filter((x) => x.isSimul).length, 2);
+});

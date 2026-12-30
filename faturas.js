@@ -327,6 +327,42 @@
     return round2(getMonthItems(faturas, mIdx).reduce((s, it) => s + (Number(it.val) || 0), 0));
   }
 
+  // Converte itens simulados de um mês específico em lançamentos reais (extraItems).
+  function confirmSimItems(faturas, mIdx, targetDesc, targetGroup) {
+    if (!faturas || !Array.isArray(faturas.simItems) || !faturas.simItems.length) return 0;
+    if (!Array.isArray(faturas.extraItems)) faturas.extraItems = [];
+    const nextSim = [];
+    let moved = 0;
+    let stopSingle = false;
+    for (const s of faturas.simItems) {
+      if (!s) continue;
+      const de = Number(s.de) || mIdx;
+      const ate = Number(s.ate) || mIdx;
+      const inMonth = mIdx >= de && mIdx <= ate;
+      const grp = s.group || s.d || '';
+      const matchDesc = targetDesc == null || s.d === targetDesc;
+      const matchGroup = targetGroup == null || grp === targetGroup;
+      if (!stopSingle && inMonth && matchDesc && matchGroup) {
+        faturas.extraItems.push({
+          desc: String(s.d || 'Item confirmado').slice(0, 120),
+          val: round2(s.v),
+          de: mIdx,
+          ate: mIdx,
+          tag: 'extra',
+          isExtra: true
+        });
+        if (de < mIdx) nextSim.push({ ...s, de, ate: mIdx - 1 });
+        if (ate > mIdx) nextSim.push({ ...s, de: mIdx + 1, ate });
+        moved++;
+        if (targetDesc != null) stopSingle = true;
+      } else {
+        nextSim.push(s);
+      }
+    }
+    faturas.simItems = nextSim;
+    return moved;
+  }
+
   function normalizeDesc(s) {
     return String(s || '')
       .toLowerCase()
@@ -873,6 +909,7 @@
     overKey,
     getMonthItems,
     getMonthTotal,
+    confirmSimItems,
     normalizeDesc,
     extractInstallmentInfo,
     buildNextInstallmentDesc,

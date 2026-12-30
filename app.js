@@ -132,6 +132,7 @@
     reportMonths: 6,
     reportScope: 'all',
     reportGlobalFiltersOpen: false,
+    reportIncludeSim: false,
     pendingCsvItems: [],
     txCategoryManual: false,
     hideValues: false,
@@ -2072,17 +2073,18 @@
     return null;
   }
 
-  function getUnifiedExpenses(f) {
+  function getUnifiedExpenses(f, opts) {
     const out = [];
     const curM = F.getCurrentMonthIndex();
     const maxM = F.getMaxActiveMonth(f);
+    const includeSim = Boolean(opts && opts.includeSim);
 
     for (let m = 1; m <= maxM; m++) {
       const mKey = typeof F.invoiceMIdxToSpendMonthKey === 'function' ? F.invoiceMIdxToSpendMonthKey(m) : F.mIdxToMonthKey(m - 1);
       const fatLabel = `Cartão · fat. ${F.getMonthName(m)}`;
       const items = F.getMonthItems(f, m);
       items.forEach((it) => {
-        if (!it || it.isSimul) return;
+        if (!it || (it.isSimul && !includeSim)) return;
         const cents = Math.round((Number(it.val) || 0) * 100);
         if (cents <= 0) return;
         const scopeKey = F.overKey(it.desc, m);
@@ -2097,7 +2099,8 @@
           mIdx: m,
           date: mKey + '-10',
           valBRL: it.val,
-          methodLabel: fatLabel,
+          methodLabel: it.isSimul ? `Cartão (simulado) · fat. ${F.getMonthName(m)}` : fatLabel,
+          isSimul: Boolean(it.isSimul),
           origin: 'faturas',
           catObj,
           note,
@@ -2175,20 +2178,23 @@
     }
     const maxM = F.getMaxActiveMonth(f);
 
+    const curItems = F.getMonthItems(f, firstOpen);
     const curTotal = F.getMonthTotal(f, firstOpen);
+    const curSimTotal = curItems.filter((it) => it && it.isSimul).reduce((s, it) => s + (Number(it.val) || 0), 0);
+    const curRealTotal = Math.max(0, curTotal - curSimTotal);
     const nextTotal = F.getMonthTotal(f, firstOpen + 1);
     const meta = f.profile.meta || 4000;
     const diffMeta = meta - curTotal;
     let total12m = 0;
     for (let m = firstOpen; m < firstOpen + 12; m++) total12m += F.getMonthTotal(f, m);
 
-    const finishingItems = F.getMonthItems(f, firstOpen).filter((it) => F.isItemFinishing(it, firstOpen).finishing);
+    const finishingItems = curItems.filter((it) => F.isItemFinishing(it, firstOpen).finishing);
     const finishingSum = finishingItems.reduce((s, it) => s + it.val, 0);
     const estMiles = Math.round(F.miles(curTotal, f.profile));
     const estMilesVal = F.milesVal(estMiles, f.profile);
 
     document.getElementById('faturaKpiGrid').innerHTML = `
-      <div class="kpi k-out"><div class="kpi-lbl">Fatura aberta · ${C.escapeHtml(F.getMonthName(firstOpen))}</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(curTotal))}</div></div>
+      <div class="kpi k-out"><div class="kpi-lbl">Fatura aberta · ${C.escapeHtml(F.getMonthName(firstOpen))}</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(curTotal))}</div>${curSimTotal > 0 ? `<div class="page-sub" style="margin:3px 0 0;">Reais: ${C.escapeHtml(formatBRLNumber(curRealTotal))} · Simul.: ${C.escapeHtml(formatBRLNumber(curSimTotal))}</div>` : ''}</div>
       <div class="kpi ${diffMeta >= 0 ? 'k-in' : 'k-out'}"><div class="kpi-lbl">Meta ${C.escapeHtml(formatBRLNumber(meta))}</div><div class="kpi-val">${C.escapeHtml(diffMeta >= 0 ? 'Livre ' + formatBRLNumber(diffMeta) : 'Passou ' + formatBRLNumber(-diffMeta))}</div></div>
       <div class="kpi k-pay"><div class="kpi-lbl">Próxima · ${C.escapeHtml(F.getMonthName(firstOpen + 1))}</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(nextTotal))}</div></div>
       <div class="kpi k-save"><div class="kpi-lbl">Comprometido em 12 meses</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(total12m))}</div></div>
@@ -2210,6 +2216,10 @@
       if (ui.faturaFilter === 'closed' && !isClosed) continue;
 
       const total = items.reduce((s, x) => s + x.val, 0);
+      const simItemsInMonth = items.filter((x) => x && x.isSimul);
+      const simTotalInMonth = simItemsInMonth.reduce((s, x) => s + (Number(x.val) || 0), 0);
+      const realTotalInMonth = Math.max(0, total - simTotalInMonth);
+      const realCountInMonth = items.length - simItemsInMonth.length;
       const pctMeta = meta > 0 ? Math.round((total / meta) * 100) : 0;
       const expanded = ui.expandedFaturaMonths.has(m);
       const statusBadge = ms === 'paga'
@@ -2218,8 +2228,16 @@
           ? '<span class="status-badge">Fechada</span>'
           : (pctMeta > 100 ? `<span class="status-badge over">${pctMeta}% da meta</span>` : `<span class="status-badge warn">${pctMeta}% da meta</span>`);
 
+      const simNoticeHtml = simItemsInMonth.length ? `
+        <div class="status-msg" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;background:#FFF7ED;border:1px solid #FED7AA;color:#9A3412;">
+          <span><strong>${simItemsInMonth.length} ${simItemsInMonth.length === 1 ? 'simulado' : 'simulados'} (${C.escapeHtml(formatBRLNumber(simTotalInMonth))})</strong> nesta fatura não entram em Relatórios/Orçamento até confirmar.</span>
+          <button type="button" class="btn-sm" data-fatura-confirm-all-sim="${m}">Confirmar todos como reais</button>
+        </div>
+      ` : '';
+
       const rowsHtml = expanded ? `
         <div class="fatura-month-body">
+          ${simNoticeHtml}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
             <button type="button" class="btn-sm" data-fatura-add-m="${m}">+ Item neste mês</button>
             <button type="button" class="btn-sm" data-fatura-toggle-status="${m}">${ms === 'paga' ? 'Reabrir fatura' : 'Marcar como paga'}</button>
@@ -2242,7 +2260,7 @@
                   <div class="tx-amt">${C.escapeHtml(formatBRLNumber(it.val))}</div>
                   <div class="tx-actions">
                     <button type="button" class="btn-sm" data-fatura-note="${C.escapeHtml(it.desc)}" data-note-m="${m}" data-note-v="${it.val}" title="Anotação">📝</button>
-                    ${it.isSimul ? '' : `<button type="button" class="btn-sm" data-fatura-edit="${m}" data-edit-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-edit-extra="${it.isExtra ? it.extraIdx : ''}">Editar</button>`}
+                    ${it.isSimul ? `<button type="button" class="btn-sm" data-fatura-confirm-sim="${m}" data-confirm-desc="${C.escapeHtml(it.desc)}" data-confirm-group="${C.escapeHtml(it.group || it.desc)}">Confirmar</button>` : `<button type="button" class="btn-sm" data-fatura-edit="${m}" data-edit-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-edit-extra="${it.isExtra ? it.extraIdx : ''}">Editar</button>`}
                     <button type="button" class="btn-sm danger" data-fatura-del="${m}" data-del-desc="${C.escapeHtml(it.desc)}" data-del-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-del-extra="${it.isExtra ? it.extraIdx : ''}" data-del-sim="${it.isSimul ? C.escapeHtml(it.group || it.desc) : ''}">Excluir</button>
                   </div>
                 </div>
@@ -2257,11 +2275,14 @@
           <div class="fatura-month-head" data-fatura-toggle-month="${m}">
             <div>
               <strong>${C.escapeHtml(F.getMonthName(m))}</strong>
-              <span class="page-sub" style="margin-left:6px;">gastos de ${C.escapeHtml(F.getMonthName(m - 1))} · ${items.length === 1 ? '1 item' : items.length + ' itens'}</span>
+              <span class="page-sub" style="margin-left:6px;">gastos de ${C.escapeHtml(F.getMonthName(m - 1))} · ${simItemsInMonth.length ? `${realCountInMonth} reais + ${simItemsInMonth.length} simul.` : (items.length === 1 ? '1 item' : items.length + ' itens')}</span>
               ${statusBadge}
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
-              <strong>${C.escapeHtml(formatBRLNumber(total))}</strong>
+              <div style="text-align:right;">
+                <strong>${C.escapeHtml(formatBRLNumber(total))}</strong>
+                ${simItemsInMonth.length ? `<div class="page-sub" style="margin:0;font-size:11px;">Reais: ${C.escapeHtml(formatBRLNumber(realTotalInMonth))}</div>` : ''}
+              </div>
               <span style="font-size:12px;color:var(--muted);">${expanded ? '▲' : '▼'}</span>
             </div>
           </div>
@@ -2520,8 +2541,21 @@
 
     // Gastos unificados filtrados pelo escopo do relatório.
     const faturasState = F ? F.ensureFaturasState(state) : null;
-    const allUnified = faturasState ? filterUnifiedByReportScope(getUnifiedExpenses(faturasState), scope) : [];
+    const allUnified = faturasState ? filterUnifiedByReportScope(getUnifiedExpenses(faturasState, { includeSim: ui.reportIncludeSim }), scope) : [];
     const unifiedExpenses = allUnified.filter((it) => keys.has(it.monthKey));
+    let faturasSimCount = 0;
+    let faturasSimCents = 0;
+    if (faturasState && (scope === 'all' || scope === 'faturas')) {
+      for (const m of months) {
+        const invMIdx = typeof F.spendMonthKeyToInvoiceMIdx === 'function' ? F.spendMonthKeyToInvoiceMIdx(m.key) : (F.monthKeyToMIdx(m.key) + 1);
+        for (const it of F.getMonthItems(faturasState, invMIdx)) {
+          if (it && it.isSimul && Number(it.val) > 0) {
+            faturasSimCount += 1;
+            faturasSimCents += Math.round(Number(it.val) * 100);
+          }
+        }
+      }
+    }
     let faturasTotal = 0;
     let beneficiosTotal = 0;
     let extratoUnifiedTotal = 0;
@@ -2732,6 +2766,8 @@
       unifiedExpenses,
       unifiedTotal,
       faturasTotal,
+      faturasSimCount,
+      faturasSimCents,
       beneficiosTotal,
       extratoUnifiedTotal,
       faturasCount,
@@ -2771,7 +2807,10 @@
     const savingsRate = data.totalIncome > 0 ? (data.net / data.totalIncome) * 100 : 0;
     const topCat = data.unifiedCategories[0];
     const topPct = topCat && data.unifiedTotal > 0 ? (topCat.totalCents / data.unifiedTotal) * 100 : 0;
-    const faturaLabel = data.faturasCount === 1 ? '1 item' : `${data.faturasCount} itens`;
+    const baseFaturaLabel = data.faturasCount === 1 ? '1 item' : `${data.faturasCount} itens`;
+    const faturaLabel = data.faturasSimCount > 0
+      ? (ui.reportIncludeSim ? `${baseFaturaLabel} (c/ ${data.faturasSimCount} simul.)` : `${baseFaturaLabel} · +${data.faturasSimCount} simul. (${C.formatBRL(data.faturasSimCents)})`)
+      : baseFaturaLabel;
     const beneficioLabel = data.beneficiosCount === 1 ? '1 compra' : `${data.beneficiosCount} compras`;
     const extraKpi = data.investTotalCents > 0
       ? `<button type="button" class="kpi-card kpi-link green" data-report-nav="investimentos"><div class="kpi-lbl">Patrimônio investido</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.investTotalCents))}</div><div class="kpi-sub">${data.runwayMonths > 0 ? `cobre ~${data.runwayMonths.toFixed(1).replace('.', ',')} meses de gastos` : 'em carteira'}</div></button>`
@@ -3166,8 +3205,10 @@
     if (filterBtn) {
       const base = ui.reportGlobalFiltersOpen ? 'Ocultar filtros' : 'Mostrar filtros';
       filterBtn.textContent = ui.reportScope !== 'all' ? `${base} (${REPORT_SCOPE_LABELS[ui.reportScope] || ui.reportScope})` : base;
-      filterBtn.classList.toggle('active', ui.reportScope !== 'all');
+      filterBtn.classList.toggle('active', ui.reportScope !== 'all' || ui.reportIncludeSim);
     }
+    const simChk = document.getElementById('chkReportIncludeSim');
+    if (simChk) simChk.checked = Boolean(ui.reportIncludeSim);
     document.querySelectorAll('[data-report-scope]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.reportScope === ui.reportScope);
     });
@@ -5471,6 +5512,14 @@
       }
     });
 
+    const simChkEl = document.getElementById('chkReportIncludeSim');
+    if (simChkEl) {
+      simChkEl.addEventListener('change', () => {
+        ui.reportIncludeSim = simChkEl.checked;
+        renderRelatoriosView();
+      });
+    }
+
     document.body.addEventListener('click', (e) => {
       const privacyBtn = e.target.closest('[data-toggle-values]');
       if (privacyBtn) {
@@ -5811,6 +5860,26 @@
         const items = F.getMonthItems(f, mIdx);
         const found = items.find((x) => (key ? x.key === key : String(x.extraIdx) === extraIdx));
         if (found) openFaturaEditModal({ mode: 'edit', mIdx, item: found });
+        return;
+      }
+      const confOneSim = e.target.closest('[data-fatura-confirm-sim]');
+      if (confOneSim) {
+        const mIdx = Number(confOneSim.dataset.faturaConfirmSim);
+        const desc = confOneSim.dataset.confirmDesc || '';
+        const grp = confOneSim.dataset.confirmGroup || desc;
+        if (F.confirmSimItems(f, mIdx, desc, grp) > 0) {
+          saveState();
+          render();
+        }
+        return;
+      }
+      const confAllSim = e.target.closest('[data-fatura-confirm-all-sim]');
+      if (confAllSim) {
+        const mIdx = Number(confAllSim.dataset.faturaConfirmAllSim);
+        if (F.confirmSimItems(f, mIdx) > 0) {
+          saveState();
+          render();
+        }
         return;
       }
       const delF = e.target.closest('[data-fatura-del]');
