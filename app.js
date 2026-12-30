@@ -2029,24 +2029,73 @@
     document.getElementById('benefitsExtraModal').classList.remove('hidden');
   }
 
+  const TAB_ORDER = ['inicio', 'extrato', 'contas', 'faturas', 'orcamento', 'metas', 'beneficios', 'backup'];
+
+  function switchTab(nextTab) {
+    if (!TAB_ORDER.includes(nextTab) || nextTab === ui.tab) {
+      ui.tab = nextTab;
+      render();
+      return;
+    }
+    const prevIdx = TAB_ORDER.indexOf(ui.tab);
+    const nextIdx = TAB_ORDER.indexOf(nextTab);
+    const cls = nextIdx > prevIdx ? 'slide-from-right' : 'slide-from-left';
+    ui.tab = nextTab;
+    render();
+    const el = document.getElementById(`view-${nextTab}`);
+    if (el) {
+      el.classList.remove('slide-from-right', 'slide-from-left');
+      void el.offsetWidth;
+      el.classList.add(cls);
+    }
+  }
+
   function bindEvents() {
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        ui.tab = btn.dataset.tab;
-        render();
-      });
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
     document.getElementById('btnNavMore').addEventListener('click', () => document.getElementById('moreModal').classList.remove('hidden'));
     document.getElementById('btnCloseMore').addEventListener('click', () => document.getElementById('moreModal').classList.add('hidden'));
     document.getElementById('moreModal').addEventListener('click', (e) => {
       const link = e.target.closest('[data-more-tab]');
       if (link) {
-        ui.tab = link.dataset.moreTab;
-        render();
+        switchTab(link.dataset.moreTab);
       } else if (e.target.id === 'moreModal') {
         e.currentTarget.classList.add('hidden');
       }
     });
+
+    // Gesto de carrossel (swipe horizontal no celular) para trocar de aba
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchIgnore = false;
+    const mainArea = document.querySelector('.main-area');
+    if (mainArea) {
+      mainArea.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) { touchIgnore = true; return; }
+        const hasOpenModal = Array.from(document.querySelectorAll('.modal-bg')).some((m) => !m.classList.contains('hidden'));
+        if (hasOpenModal || e.target.closest('input, textarea, select, .svg-bars-wrap, .cal-grid')) {
+          touchIgnore = true;
+          return;
+        }
+        touchIgnore = false;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      }, { passive: true });
+
+      mainArea.addEventListener('touchend', (e) => {
+        if (touchIgnore || !e.changedTouches || !e.changedTouches.length) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) < 58 || Math.abs(dy) > 70 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+        const curIdx = TAB_ORDER.indexOf(ui.tab);
+        if (curIdx === -1) return;
+        const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+        if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) {
+          switchTab(TAB_ORDER[nextIdx]);
+        }
+      }, { passive: true });
+    }
 
     document.getElementById('btnGoExtrato').addEventListener('click', () => {
       ui.tab = 'extrato';
