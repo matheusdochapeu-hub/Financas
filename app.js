@@ -98,6 +98,7 @@
     billRecurring: true,
     moveType: 'deposit',
     benefitsCycle: null,
+    benefitsMethodFilter: 'all',
     notesScope: 'cycle',
     purchaseSearch: '',
     expandedPurchaseIds: new Set(),
@@ -129,6 +130,8 @@
     gastosSearch: '',
     gastosFiltersCollapsed: false,
     reportMonths: 6,
+    reportScope: 'all',
+    reportGlobalFiltersOpen: false,
     pendingCsvItems: [],
     txCategoryManual: false,
     hideValues: false,
@@ -152,7 +155,7 @@
     if (prefs && typeof prefs.goalsSubTab === 'string' && ['metas', 'investimentos'].includes(prefs.goalsSubTab)) ui.goalsSubTab = prefs.goalsSubTab;
     if (prefs && typeof prefs.gastosFiltersCollapsed === 'boolean') ui.gastosFiltersCollapsed = prefs.gastosFiltersCollapsed;
     else if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 899px)').matches) ui.gastosFiltersCollapsed = true;
-    if (prefs && [3, 6, 12].includes(prefs.reportMonths)) ui.reportMonths = prefs.reportMonths;
+    if (prefs && ([1, 3, 6, 12].includes(prefs.reportMonths) || prefs.reportMonths === 'ytd')) ui.reportMonths = prefs.reportMonths;
     if (prefs && typeof prefs.startTab === 'string' && DEFAULT_TAB_ORDER.includes(prefs.startTab)) ui.startTab = prefs.startTab;
     if (prefs && Array.isArray(prefs.tabOrder)) ui.tabOrder = normalizeTabOrder(prefs.tabOrder);
     if (prefs && ['light', 'dark', 'auto'].includes(prefs.theme)) ui.theme = prefs.theme;
@@ -1203,6 +1206,63 @@
     if (F) F.ensureFaturasState(state);
     document.getElementById('budgetPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
     const items = C.calcBudgetStatusList(state, ui.year, ui.month, ui.ownerFilter, F);
+
+    let grandTotalCents = 0;
+    let totalExtratoCents = 0;
+    let totalCardCents = 0;
+    let totalBenefitsCents = 0;
+    let totalLimitCents = 0;
+    items.forEach((it) => {
+      grandTotalCents += it.spentCents || 0;
+      totalExtratoCents += it.extratoCents || 0;
+      totalCardCents += it.cardCents || 0;
+      totalBenefitsCents += it.benefitsCents || 0;
+      if (it.limitCents > 0) totalLimitCents += it.limitCents;
+    });
+
+    const summaryHost = document.getElementById('budgetSummaryBox');
+    if (summaryHost) {
+      const originParts = [];
+      if (totalExtratoCents > 0) originParts.push(`Extrato: ${C.formatBRL(totalExtratoCents)}`);
+      if (totalCardCents > 0) originParts.push(`Cartão: ${C.formatBRL(totalCardCents)}`);
+      if (totalBenefitsCents > 0) originParts.push(`VA & VR: ${C.formatBRL(totalBenefitsCents)}`);
+      const limitLine = totalLimitCents > 0
+        ? ` · Limites definidos: ${C.formatBRL(totalLimitCents)} (${((grandTotalCents / totalLimitCents) * 100).toFixed(0)}%)`
+        : '';
+      summaryHost.innerHTML = `
+        <div class="hero-free" style="margin-bottom:0;">
+          <div class="hero-label">Gasto total do mês (todas as categorias)</div>
+          <div class="hero-value serif">${C.escapeHtml(C.formatBRL(grandTotalCents))}</div>
+          <div class="hero-daily">${originParts.length ? C.escapeHtml(originParts.join(' · ')) : 'Nenhum gasto registrado neste mês'}${C.escapeHtml(limitLine)}</div>
+        </div>
+      `;
+    }
+
+    const uncatBanner = document.getElementById('budgetUncategorizedBanner');
+    if (uncatBanner && typeof C.getMonthUncategorizedItems === 'function') {
+      const uncat = C.getMonthUncategorizedItems(state, ui.year, ui.month, ui.ownerFilter, F);
+      if (uncat.length) {
+        const preview = uncat.slice(0, 6).map((u) => `
+          <button type="button" class="budget-uncat-item" data-open-gasto-cat="${C.escapeHtml(u.sourceType)}" data-cat-id="${C.escapeHtml(u.sourceId || '')}" data-cat-desc="${C.escapeHtml(u.desc)}" data-cat-scope="${C.escapeHtml(u.scopeKey || '')}">
+            <span><strong>${C.escapeHtml(cleanUiText(u.desc))}</strong> · <span style="color:var(--muted);">${C.escapeHtml(u.sourceLabel)}</span></span>
+            <span><strong>${C.escapeHtml(C.formatBRL(u.amountCents))}</strong> · Escolher ▾</span>
+          </button>
+        `).join('');
+        uncatBanner.innerHTML = `
+          <div class="budget-uncat-head">
+            <span>⚠️ ${uncat.length} ${uncat.length === 1 ? 'lançamento sem categoria neste mês' : 'lançamentos sem categoria neste mês'}</span>
+            <span>Toque no item para categorizar</span>
+          </div>
+          <div class="budget-uncat-list">${preview}</div>
+          ${uncat.length > 6 ? `<div class="page-sub" style="margin:6px 0 0;color:inherit;">Mostrando 6 de ${uncat.length} sem categoria.</div>` : ''}
+        `;
+        uncatBanner.classList.remove('hidden');
+      } else {
+        uncatBanner.innerHTML = '';
+        uncatBanner.classList.add('hidden');
+      }
+    }
+
     document.getElementById('budgetList').innerHTML = items.map((item) => {
       const barColor = item.status === 'over' ? 'var(--red-fg)' : item.status === 'warn' ? 'var(--yellow-fg)' : item.color;
       const barWidth = item.limitCents > 0 ? Math.min(100, item.pct).toFixed(1) : '0';
@@ -1222,16 +1282,17 @@
           ${catItems.length
             ? catItems.map((entry) => {
               const dateBr = entry.date ? C.formatDateBR(entry.date) : '';
-              return `<div class="budget-detail-row">
+              return `<button type="button" class="budget-detail-row budget-detail-btn" data-open-gasto-cat="${C.escapeHtml(entry.sourceType || entry.source || 'extrato')}" data-cat-id="${C.escapeHtml(entry.sourceId || '')}" data-cat-desc="${C.escapeHtml(entry.desc || item.label)}" data-cat-scope="${C.escapeHtml(entry.scopeKey || '')}">
                 <div class="budget-detail-main">
                   <div class="budget-detail-desc">${C.escapeHtml(cleanUiText(entry.desc || item.label))}</div>
                   <div class="budget-detail-meta">
                     ${entry.sourceLabel ? `<span>${C.escapeHtml(entry.sourceLabel)}</span>` : ''}
                     ${dateBr ? `<span>· ${C.escapeHtml(dateBr)}</span>` : ''}
+                    <span>· Toque para mudar categoria</span>
                   </div>
                 </div>
                 <div class="budget-detail-amt">${C.escapeHtml(C.formatBRL(entry.amountCents))}</div>
-              </div>`;
+              </button>`;
             }).join('')
             : '<div class="empty-txt" style="padding:4px 0;">Nenhum gasto nesta categoria neste mês.</div>'}
         </div>
@@ -1665,13 +1726,13 @@
         const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
         return `
           <div class="tx-row">
-            <div class="tx-main">
+            <button type="button" class="tx-main-btn" data-edit-bill="${C.escapeHtml(b.id)}">
               <div class="tx-desc">${C.escapeHtml(b.name)}</div>
               <div class="tx-meta">
                 <span>Dia ${b.effectiveDay}</span>
                 <span class="status-badge ${badgeCls}">${C.escapeHtml(b.statusLabel)}</span>
               </div>
-            </div>
+            </button>
             <div class="tx-right">
               <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
               <div class="tx-actions">
@@ -1729,16 +1790,40 @@
     document.getElementById('vrMetaText').textContent = `Gasto: ${B.formatCurrencyBRL(ben.vrSpent)} · Total: ${B.formatCurrencyBRL(ben.vrTotal)}`;
     document.getElementById('vrBarFill').style.width = `${ben.vrUsagePercent}%`;
 
+    const vaCardBtn = document.getElementById('btnFilterVaCard');
+    const vrCardBtn = document.getElementById('btnFilterVrCard');
+    if (vaCardBtn) vaCardBtn.classList.toggle('active', ui.benefitsMethodFilter === 'va');
+    if (vrCardBtn) vrCardBtn.classList.toggle('active', ui.benefitsMethodFilter === 'vr');
+
     // Notas e resumo de mercados
     const allPurchases = (state.purchases || []).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
     const scoped = ui.notesScope === 'cycle' ? ben.purchases : allPurchases;
+    const methodFiltered = ui.benefitsMethodFilter === 'all'
+      ? scoped
+      : scoped.filter((p) => B.getPurchasePayments(p).some((s) => s.method === ui.benefitsMethodFilter));
     const query = ui.purchaseSearch.trim().toLowerCase();
-    const filtered = !query ? scoped : scoped.filter((p) => {
+    const filtered = !query ? methodFiltered : methodFiltered.filter((p) => {
       const inMarket = (p.marketName || '').toLowerCase().includes(query);
       const inNotes = (p.notes || '').toLowerCase().includes(query);
       const inItems = (p.items || []).some((it) => (it.name || '').toLowerCase().includes(query));
       return inMarket || inNotes || inItems;
     });
+
+    const filterBar = document.getElementById('purchasesMethodFilterBar');
+    if (filterBar) {
+      if (ui.benefitsMethodFilter === 'all') {
+        filterBar.innerHTML = '';
+        filterBar.classList.add('hidden');
+      } else {
+        const mLabel = ui.benefitsMethodFilter === 'va' ? 'Vale Alimentação (VA)' : 'Vale Refeição (VR)';
+        const mSum = methodFiltered.reduce((sum, p) => {
+          const hit = B.getPurchasePayments(p).filter((s) => s.method === ui.benefitsMethodFilter);
+          return sum + hit.reduce((a, b) => a + b.amount, 0);
+        }, 0);
+        filterBar.innerHTML = `<span>Filtrando ${C.escapeHtml(mLabel)}: ${filtered.length} ${filtered.length === 1 ? 'nota' : 'notas'} · ${C.escapeHtml(B.formatCurrencyBRL(mSum))}</span><button type="button" class="btn-sm" data-ben-method-filter="all">Mostrar todas</button>`;
+        filterBar.classList.remove('hidden');
+      }
+    }
 
     // Analytics por forma de pagamento & mercados recorrentes
     const payTotals = { va: 0, vr: 0, pix: 0, credito: 0, debito: 0, dinheiro: 0, outro: 0 };
@@ -2031,6 +2116,7 @@
         date: tx.date || '',
         valBRL: (tx.amountCents || 0) / 100,
         methodLabel: tx.billId ? 'Conta fixa' : (pmInfo ? pmInfo.label : 'Débito/Conta'),
+        owner: tx.owner || 'casal',
         origin: 'extrato',
         catObj,
         note: ''
@@ -2052,6 +2138,7 @@
         date: p.date || '',
         valBRL: Number(p.total) || 0,
         methodLabel: pm.label,
+        payments: B ? B.getPurchasePayments(p) : [],
         origin: 'beneficios',
         catObj,
         note: p.notes || ''
@@ -2309,10 +2396,53 @@
     `).join('');
   }
 
+  const REPORT_SCOPE_LABELS = {
+    all: 'Todos',
+    matheus: 'Matheus',
+    scarlet: 'Scarlet',
+    faturas: 'Cartão de crédito',
+    beneficios: 'VA & VR',
+    va: 'Só VA',
+    vr: 'Só VR'
+  };
+
+  function filterUnifiedByReportScope(items, scope) {
+    const s = scope || 'all';
+    if (s === 'all') return items;
+    if (s === 'matheus' || s === 'scarlet') {
+      return items.filter((it) => it.origin === 'extrato' && (it.owner || 'casal') === s);
+    }
+    if (s === 'faturas' || s === 'beneficios') {
+      return items.filter((it) => it.origin === s);
+    }
+    if (s === 'va' || s === 'vr') {
+      const out = [];
+      items.forEach((it) => {
+        if (it.origin !== 'beneficios') return;
+        const splits = Array.isArray(it.payments) && it.payments.length ? it.payments : [];
+        const matched = splits.filter((p) => p.method === s);
+        if (!matched.length) return;
+        const partVal = matched.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+        out.push({
+          ...it,
+          valBRL: partVal,
+          methodLabel: s.toUpperCase()
+        });
+      });
+      return out;
+    }
+    return items;
+  }
+
   function reportMonthList() {
-    const requested = [3, 6, 12].includes(ui.reportMonths) ? ui.reportMonths : 6;
     const end = ymIndex(ui.year, ui.month);
-    const start = Math.max(PERIOD_FLOOR, end - (requested - 1));
+    let start;
+    if (ui.reportMonths === 'ytd') {
+      start = Math.max(PERIOD_FLOOR, ymIndex(ui.year, 0));
+    } else {
+      const requested = [1, 3, 6, 12].includes(Number(ui.reportMonths)) ? Number(ui.reportMonths) : 6;
+      start = Math.max(PERIOD_FLOOR, end - (requested - 1));
+    }
     const months = [];
     for (let idx = start; idx <= end; idx++) {
       const year = Math.floor(idx / 12);
@@ -2330,9 +2460,17 @@
   }
 
   function collectReportData() {
+    const scope = ui.reportScope || 'all';
+    const isOwnerScope = scope === 'matheus' || scope === 'scarlet';
+    const isExtratoScope = scope === 'all' || isOwnerScope;
+    const isCardOnly = scope === 'faturas';
+    const isBenefitsScope = scope === 'beneficios' || scope === 'va' || scope === 'vr';
+
     const months = reportMonthList();
     const keys = new Set(months.map((m) => m.key));
-    const transactions = (state.transactions || []).filter((tx) => tx && keys.has(String(tx.date || '').slice(0, 7)));
+    const transactions = isExtratoScope
+      ? (state.transactions || []).filter((tx) => tx && keys.has(String(tx.date || '').slice(0, 7)) && (!isOwnerScope || (tx.owner || 'casal') === scope))
+      : [];
     const byMonth = months.map((m) => {
       let entrou = 0;
       let saiu = 0;
@@ -2372,16 +2510,16 @@
       return { id: owner.id, label: owner.label, entrou, saiu, saldo: entrou - saiu };
     });
 
-    // Gastos unificados: cartão de crédito, VA & VR e extrato.
+    // Gastos unificados filtrados pelo escopo do relatório.
     const faturasState = F ? F.ensureFaturasState(state) : null;
-    const allUnified = faturasState ? getUnifiedExpenses(faturasState) : [];
+    const allUnified = faturasState ? filterUnifiedByReportScope(getUnifiedExpenses(faturasState), scope) : [];
     const unifiedExpenses = allUnified.filter((it) => keys.has(it.monthKey));
     let faturasTotal = 0;
     let beneficiosTotal = 0;
     let extratoUnifiedTotal = 0;
     let faturasCount = 0;
     let beneficiosCount = 0;
-    const unifiedByMonth = months.map((m) => ({ ...m, faturas: 0, beneficios: 0, extrato: 0, total: 0 }));
+    const unifiedByMonth = months.map((m) => ({ ...m, faturas: 0, beneficios: 0, extrato: 0, total: 0, count: 0 }));
     const unifiedMonthMap = new Map(unifiedByMonth.map((m) => [m.key, m]));
     const unifiedCatMap = new Map();
     for (const it of unifiedExpenses) {
@@ -2399,7 +2537,10 @@
         extratoUnifiedTotal += cents;
         if (monthRow) monthRow.extrato += cents;
       }
-      if (monthRow) monthRow.total += cents;
+      if (monthRow) {
+        monthRow.total += cents;
+        monthRow.count += 1;
+      }
       const cat = it.catObj || { id: 'outros', label: 'Outros', color: '#455A64' };
       const current = unifiedCatMap.get(cat.id) || { id: cat.id, label: cat.label, color: cat.color, totalCents: 0 };
       current.totalCents += cents;
@@ -2444,19 +2585,29 @@
     for (const it of unifiedExpenses) {
       const cents = Math.round((Number(it.valBRL) || 0) * 100);
       if (it.origin === 'faturas') addPaymentStat('Cartão de Crédito', cents);
-      else if (it.origin === 'beneficios') addPaymentStat('VA & VR', cents);
+      else if (it.origin === 'beneficios') addPaymentStat(scope === 'va' ? 'VA' : (scope === 'vr' ? 'VR' : 'VA & VR'), cents);
     }
     const paymentBreakdown = Array.from(paymentMap.values()).sort((a, b) => b.totalCents - a.totalCents);
 
     // Top supermercados no período (VA/VR & Notas)
-    const periodPurchases = (state.purchases || []).filter((p) => {
-      const mk = p && (p.monthKey || String(p.date || '').slice(0, 7));
-      return keys.has(mk);
-    });
+    const periodPurchases = (scope === 'all' || isBenefitsScope)
+      ? (state.purchases || []).filter((p) => {
+        const mk = p && (p.monthKey || String(p.date || '').slice(0, 7));
+        if (!keys.has(mk)) return false;
+        if (scope === 'va' || scope === 'vr') {
+          return B ? B.getPurchasePayments(p).some((s) => s.method === scope) : p.paymentMethod === scope;
+        }
+        return true;
+      })
+      : [];
     const marketMap = new Map();
     for (const p of periodPurchases) {
       const name = String(p.marketName || 'Supermercado').trim();
-      const cents = Math.round((Number(p.total) || 0) * 100);
+      let cents = Math.round((Number(p.total) || 0) * 100);
+      if ((scope === 'va' || scope === 'vr') && B) {
+        const part = B.getPurchasePayments(p).filter((s) => s.method === scope).reduce((a, b) => a + b.amount, 0);
+        cents = Math.round(part * 100);
+      }
       const cur = marketMap.get(name) || { name, totalCents: 0, count: 0 };
       cur.totalCents += cents;
       cur.count += 1;
@@ -2478,16 +2629,19 @@
     }
 
     // Investimentos & Autonomia (runway) + Metas no período
-    const investments = C.sanitizeInvestments ? C.sanitizeInvestments(state.investments) : (state.investments || []);
-    const investTotalCents = investments.reduce((s, inv) => s + (inv.amountCents || 0), 0);
-    const investedBaseCents = investments.reduce((s, inv) => s + (inv.investedCents || 0), 0);
+    const investments = (C.sanitizeInvestments ? C.sanitizeInvestments(state.investments) : (state.investments || []))
+      .filter((inv) => !isOwnerScope || (inv.owner || 'casal') === scope);
+    const investTotalCents = (isCardOnly || isBenefitsScope) ? 0 : investments.reduce((s, inv) => s + (inv.amountCents || 0), 0);
+    const investedBaseCents = (isCardOnly || isBenefitsScope) ? 0 : investments.reduce((s, inv) => s + (inv.investedCents || 0), 0);
     const investProfitCents = investTotalCents - investedBaseCents;
-    const goalsPeriodCents = months.reduce((s, m) => s + C.calcGoalMonthNetCents(state.goals, m.year, m.month, 'todos'), 0);
+    const goalsPeriodCents = (isCardOnly || isBenefitsScope)
+      ? 0
+      : months.reduce((s, m) => s + C.calcGoalMonthNetCents(state.goals, m.year, m.month, isOwnerScope ? scope : 'todos'), 0);
 
     // Previsão Fisio Scarlet vs Real Lançado no período
     let fisioForecastCents = 0;
     let fisioRealCents = 0;
-    if (S && state.scarletFisio) {
+    if (S && state.scarletFisio && (scope === 'all' || scope === 'scarlet')) {
       for (const m of months) {
         const fc = S.resolveFisioCaixaMes(state.scarletFisio, m.year, m.month);
         if (fc && fc.valor > 0) fisioForecastCents += Math.round(fc.valor * 100);
@@ -2498,7 +2652,7 @@
     // Alívio de parcelas no cartão nos próximos 3 meses
     let finishingSoonCount = 0;
     let finishingSoonMonthlyCents = 0;
-    if (F && faturasState) {
+    if (F && faturasState && (scope === 'all' || scope === 'faturas')) {
       const firstOpen = F.getFirstOpenMonth(faturasState);
       for (let off = 0; off < 3; off++) {
         for (const it of F.getMonthItems(faturasState, firstOpen + off)) {
@@ -2557,6 +2711,7 @@
       : 0;
 
     return {
+      scope,
       months,
       transactions,
       byMonth,
@@ -2629,7 +2784,48 @@
   function renderReportCashflow(data) {
     const chartHost = document.getElementById('reportCashflow');
     const tableHost = document.getElementById('reportCashflowTable');
+    const titleEl = document.getElementById('reportCashflowTitle');
     if (!chartHost || !tableHost) return;
+    const scope = data.scope || ui.reportScope || 'all';
+    const isSourceMode = scope === 'faturas' || scope === 'beneficios' || scope === 'va' || scope === 'vr';
+    if (titleEl) {
+      titleEl.textContent = isSourceMode
+        ? `Fluxo mensal · ${REPORT_SCOPE_LABELS[scope] || 'Gastos'}`
+        : (scope === 'matheus' || scope === 'scarlet' ? `Fluxo de caixa · ${REPORT_SCOPE_LABELS[scope]}` : 'Fluxo de caixa do extrato');
+    }
+
+    if (isSourceMode) {
+      const um = data.unifiedByMonth || [];
+      if (!data.unifiedExpenses.length) {
+        chartHost.innerHTML = `<div class="empty-txt">Sem lançamentos em ${C.escapeHtml(REPORT_SCOPE_LABELS[scope] || 'filtro')} neste período.</div>`;
+        tableHost.innerHTML = '';
+        return;
+      }
+      const maxVal = Math.max(1, ...um.map((m) => m.total));
+      const groupW = 54;
+      const barW = 26;
+      const padL = 10;
+      const padR = 10;
+      const chartH = 120;
+      const baseY = 138;
+      const width = Math.max(280, padL + um.length * groupW + padR);
+      const bars = um.map((m, idx) => {
+        const x = padL + idx * groupW + (groupW - barW) / 2;
+        const hOut = m.total > 0 ? Math.max(3, Math.round((m.total / maxVal) * chartH)) : 0;
+        return `<g><rect x="${x}" y="${baseY - hOut}" width="${barW}" height="${hOut}" rx="4" class="chart-expense" /><text x="${x + barW / 2}" y="${baseY + 18}" text-anchor="middle" font-size="10" class="chart-label">${C.escapeHtml(m.label)}</text></g>`;
+      }).join('');
+      chartHost.innerHTML = `
+        <div class="report-chart-legend"><span><i style="background:var(--red-fg)"></i>${C.escapeHtml(REPORT_SCOPE_LABELS[scope])}</span></div>
+        <div class="svg-bars-wrap"><svg width="${width}" height="164" viewBox="0 0 ${width} 164" role="img" aria-label="Gastos mensais filtrados">
+          <line x1="${padL}" y1="${baseY}" x2="${width - padR}" y2="${baseY}" class="chart-axis" stroke-width="1" />
+          ${bars}
+        </svg></div>
+      `;
+      const rows = um.map((m) => `<tr><td>${C.escapeHtml(m.label)}</td><td>${C.escapeHtml(C.formatBRL(m.total))}</td><td>${m.count}</td></tr>`).join('');
+      tableHost.innerHTML = `<div class="report-table-wrap"><table class="calc-table report-table"><thead><tr><th>Mês</th><th>Total gasto</th><th>Itens</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td>Total</td><td>${C.escapeHtml(C.formatBRL(data.unifiedTotal))}</td><td>${data.unifiedExpenses.length}</td></tr></tfoot></table></div>`;
+      return;
+    }
+
     if (!data.transactions.length) {
       chartHost.innerHTML = '<div class="empty-txt">Sem lançamentos no período.</div>';
       tableHost.innerHTML = '';
@@ -2720,8 +2916,9 @@
     const year = today.getFullYear();
     const month = today.getMonth();
     const monthKey = C.getMonthKey(year, month);
+    const scope = ui.reportScope || 'all';
     const f = F ? F.ensureFaturasState(state) : null;
-    const allUnified = f ? getUnifiedExpenses(f) : [];
+    const allUnified = f ? filterUnifiedByReportScope(getUnifiedExpenses(f), scope) : [];
     const sumCentsForMonth = (key) => allUnified
       .filter((it) => it.monthKey === key)
       .reduce((sum, it) => sum + Math.round((Number(it.valBRL) || 0) * 100), 0);
@@ -2734,12 +2931,13 @@
     const prevSpent = sumCentsForMonth(prevKey);
     const diff = prevSpent > 0 ? ((projection - prevSpent) / prevSpent) * 100 : null;
     const daysLeft = daysInMonth - day;
+    const scopeSubtitle = scope === 'all' ? 'Cartão de crédito + VA & VR + extrato' : `Filtro ativo: ${REPORT_SCOPE_LABELS[scope] || scope}`;
     host.innerHTML = `
       <div class="report-projection-hero">
         <div class="page-sub" style="margin:0;">Projeção até o fim de ${C.escapeHtml(C.MONTHS[month].name)}</div>
         <div class="report-projection-value serif">${C.escapeHtml(C.formatBRL(projection))}</div>
         <div class="page-sub" style="margin:0;">${daysLeft} ${daysLeft === 1 ? 'dia restante' : 'dias restantes'} · média diária ${C.escapeHtml(C.formatBRL(Math.round(spent / day)))}</div>
-        <div class="page-sub" style="margin:4px 0 0;">Cartão de crédito + VA &amp; VR + extrato</div>
+        <div class="page-sub" style="margin:4px 0 0;">${C.escapeHtml(scopeSubtitle)}</div>
       </div>
       <div class="report-projection-row"><span>Gasto até agora</span><strong>${C.escapeHtml(C.formatBRL(spent))}</strong></div>
       <div class="report-projection-row"><span>Mês anterior</span><strong>${C.escapeHtml(C.formatBRL(prevSpent))}</strong></div>
@@ -2935,17 +3133,33 @@
     const f = F.ensureFaturasState(state);
     const months = reportMonthList();
     const labelEl = document.getElementById('relatoriosPeriodLabel');
+    const scopeSuffix = ui.reportScope !== 'all' ? ` · Filtro: ${REPORT_SCOPE_LABELS[ui.reportScope] || ui.reportScope}` : '';
     if (labelEl) {
       if (!months.length) {
         labelEl.textContent = '';
-      } else if (months.length < ui.reportMonths) {
-        labelEl.textContent = `Mostrando ${months.length} ${months.length === 1 ? 'mês' : 'meses'} com dados (janela de ${ui.reportMonths}m): ${months[0].periodLabel} a ${months[months.length - 1].periodLabel}`;
+      } else if (ui.reportMonths === 'ytd') {
+        labelEl.textContent = `Neste ano (${ui.year}): ${months[0].periodLabel} a ${months[months.length - 1].periodLabel} · ${months.length} ${months.length === 1 ? 'mês' : 'meses'}${scopeSuffix}`;
+      } else if (Number(ui.reportMonths) === 1) {
+        labelEl.textContent = `Mês atual: ${months[0].fullLabel}${scopeSuffix}`;
+      } else if (months.length < Number(ui.reportMonths)) {
+        labelEl.textContent = `Mostrando ${months.length} ${months.length === 1 ? 'mês' : 'meses'} com dados (janela de ${ui.reportMonths}m): ${months[0].periodLabel} a ${months[months.length - 1].periodLabel}${scopeSuffix}`;
       } else {
-        labelEl.textContent = `Período do relatório: ${months[0].periodLabel} a ${months[months.length - 1].periodLabel} · ${months.length} meses`;
+        labelEl.textContent = `Período do relatório: ${months[0].periodLabel} a ${months[months.length - 1].periodLabel} · ${months.length} meses${scopeSuffix}`;
       }
     }
     document.querySelectorAll('[data-report-months]').forEach((btn) => {
-      btn.classList.toggle('active', Number(btn.dataset.reportMonths) === ui.reportMonths);
+      btn.classList.toggle('active', String(btn.dataset.reportMonths) === String(ui.reportMonths));
+    });
+    const filterBar = document.getElementById('reportGlobalFilterBar');
+    if (filterBar) filterBar.classList.toggle('hidden', !ui.reportGlobalFiltersOpen);
+    const filterBtn = document.getElementById('btnToggleReportFilters');
+    if (filterBtn) {
+      const base = ui.reportGlobalFiltersOpen ? 'Ocultar filtros' : 'Mostrar filtros';
+      filterBtn.textContent = ui.reportScope !== 'all' ? `${base} (${REPORT_SCOPE_LABELS[ui.reportScope] || ui.reportScope})` : base;
+      filterBtn.classList.toggle('active', ui.reportScope !== 'all');
+    }
+    document.querySelectorAll('[data-report-scope]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.reportScope === ui.reportScope);
     });
     const data = collectReportData();
     renderReportKpis(data);
@@ -2969,7 +3183,7 @@
   }
 
   function renderGastosCategorization(f) {
-    const allItems = getUnifiedExpenses(f);
+    const allItems = filterUnifiedByReportScope(getUnifiedExpenses(f), ui.reportScope || 'all');
     const monthsMap = new Map();
     allItems.forEach((it) => {
       if (!it.monthKey) return;
@@ -4850,12 +5064,18 @@
     const cycleKey = ui.benefitsCycle || B.getCurrentBenefitCycleKey(state);
     const d = B.getMonthlyBenefitDetails(state, cycleKey);
     document.getElementById('benCycleInput').value = cycleKey;
-    document.getElementById('benVaFixed').value = Number(d.vaBaseFixed).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('benVaFixed').value = Number(d.vaDeposit).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const vaMonthOnlyEl = document.getElementById('benVaMonthOnly');
+    if (vaMonthOnlyEl) vaMonthOnlyEl.checked = Boolean(d.hasCustomMonthVa || cycleKey === '2026-12');
     document.getElementById('benVrDaily').value = Number(d.vrDaily).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     document.getElementById('benVrDays').value = d.vrDays;
     document.getElementById('benCreditDate').value = d.creditDateFormatted.split('/').reverse().join('-');
+    const autoRollEl = document.getElementById('benAutoRollover');
+    if (autoRollEl) autoRollEl.checked = !d.hasManualRollover;
     document.getElementById('benVaRoll').value = Number(d.vaRollover).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     document.getElementById('benVrRoll').value = Number(d.vrRollover).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rollFields = document.getElementById('benRolloverFields');
+    if (rollFields && autoRollEl) rollFields.classList.toggle('hidden', autoRollEl.checked);
     document.getElementById('benefitsAdjustModal').classList.remove('hidden');
   }
 
@@ -5272,10 +5492,25 @@
       }
       const reportMonthsBtn = e.target.closest('[data-report-months]');
       if (reportMonthsBtn) {
-        const months = Number(reportMonthsBtn.dataset.reportMonths);
-        if ([3, 6, 12].includes(months)) {
-          ui.reportMonths = months;
+        const rawVal = reportMonthsBtn.dataset.reportMonths;
+        const parsed = rawVal === 'ytd' ? 'ytd' : Number(rawVal);
+        if (parsed === 'ytd' || [1, 3, 6, 12].includes(parsed)) {
+          ui.reportMonths = parsed;
           saveUiPrefs();
+          renderRelatoriosView();
+        }
+        return;
+      }
+      if (e.target.closest('#btnToggleReportFilters')) {
+        ui.reportGlobalFiltersOpen = !ui.reportGlobalFiltersOpen;
+        renderRelatoriosView();
+        return;
+      }
+      const reportScopeBtn = e.target.closest('[data-report-scope]');
+      if (reportScopeBtn) {
+        const nextScope = reportScopeBtn.dataset.reportScope;
+        if (REPORT_SCOPE_LABELS[nextScope]) {
+          ui.reportScope = nextScope;
           renderRelatoriosView();
         }
         return;
@@ -5464,6 +5699,21 @@
       if (benCycle) {
         ui.benefitsCycle = benCycle.dataset.benCycle;
         render();
+        return;
+      }
+      const benMethodBtn = e.target.closest('[data-ben-method-filter]');
+      if (benMethodBtn) {
+        const method = benMethodBtn.dataset.benMethodFilter;
+        ui.benefitsMethodFilter = method === 'all'
+          ? 'all'
+          : (ui.benefitsMethodFilter === method ? 'all' : method);
+        renderBenefitsAndPurchases();
+        if (ui.benefitsMethodFilter !== 'all') {
+          requestAnimationFrame(() => {
+            const box = document.getElementById('purchasesListBox');
+            if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+        }
         return;
       }
       const toggleItems = e.target.closest('[data-toggle-items]');
@@ -6786,6 +7036,13 @@
     });
 
     // Ajustar / Histórico / Encerrar ciclo VA & VR
+    const autoRollToggle = document.getElementById('benAutoRollover');
+    if (autoRollToggle) {
+      autoRollToggle.addEventListener('change', () => {
+        const rollFields = document.getElementById('benRolloverFields');
+        if (rollFields) rollFields.classList.toggle('hidden', autoRollToggle.checked);
+      });
+    }
     document.getElementById('btnOpenAdjustBenefits').addEventListener('click', openBenefitsAdjustModal);
     document.getElementById('btnCloseBenefitsAdjust').addEventListener('click', () => document.getElementById('benefitsAdjustModal').classList.add('hidden'));
     document.getElementById('benefitsAdjustForm').addEventListener('submit', (e) => {
@@ -6793,11 +7050,16 @@
       if (!B) return;
       const cycleKey = document.getElementById('benCycleInput').value;
       if (!/^\d{4}-\d{2}$/.test(cycleKey)) return;
+      const vaMonthOnlyEl = document.getElementById('benVaMonthOnly');
+      const autoRollEl = document.getElementById('benAutoRollover');
+      const autoRoll = autoRollEl ? autoRollEl.checked : false;
       B.updateMonthlyBenefitsConfig(state, cycleKey, {
         vaFixed: (C.parseBRL(document.getElementById('benVaFixed').value) || 205000) / 100,
+        vaMonthOnly: vaMonthOnlyEl ? vaMonthOnlyEl.checked : true,
         vrDaily: (C.parseBRL(document.getElementById('benVrDaily').value) || 6500) / 100,
         vrDays: Number(document.getElementById('benVrDays').value) || 0,
         creditDate: document.getElementById('benCreditDate').value,
+        autoRollover: autoRoll,
         vaRollover: (C.parseBRL(document.getElementById('benVaRoll').value) || 0) / 100,
         vrRollover: (C.parseBRL(document.getElementById('benVrRoll').value) || 0) / 100
       });

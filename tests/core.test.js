@@ -991,3 +991,85 @@ test('contas aceitam mês futuro específico, opção única e data para acabar'
   assert.equal(backupRes.state.bills[0].recurring, false);
   assert.equal(backupRes.state.bills[1].endMonth, '2027-04');
 });
+
+test('VA e VR: dezembro 2026 usa 4100 e saldo restante passa automaticamente para janeiro 2027 (2050 + VR)', () => {
+  const state = C.createEmptyState();
+  // Legado com 4100 salvo globalmente sem monthlyVaAmounts deve migrar apenas 2026-12 para 4100
+  state.benefits = {
+    vaFixedAmount: 4100,
+    vrDailyAmount: 65,
+    monthlyRolloverOverrides: {
+      '2027-01': { vaRollover: 0, vrRollover: 0 } // sem manual: true -> não trava em zero
+    }
+  };
+  state.purchases = [
+    { id: 'p_dez_va', marketName: 'Mercado Dez', date: '2026-12-12', monthKey: '2026-12', total: 3500.00, paymentMethod: 'va' },
+    { id: 'p_dez_vr', marketName: 'Restaurante Dez', date: '2026-12-15', monthKey: '2026-12', total: 930.00, paymentMethod: 'vr' }
+  ];
+
+  const dec = B.getMonthlyBenefitDetails(state, '2026-12', new Date(2026, 11, 20));
+  assert.equal(dec.vaDeposit, 4100);
+  const expectedDecBalanceVa = Number((dec.vaTotal - 3500).toFixed(2));
+  const expectedDecBalanceVr = Number((dec.vrTotal - 930).toFixed(2));
+  assert.equal(dec.vaBalance, expectedDecBalanceVa);
+  assert.equal(dec.vrBalance, expectedDecBalanceVr);
+
+  const jan = B.getMonthlyBenefitDetails(state, '2027-01', new Date(2027, 0, 15));
+  assert.equal(jan.vaDeposit, 2050);
+  assert.equal(jan.vrDeposit, Number((jan.vrDays * 65).toFixed(2)));
+  assert.equal(jan.vaRollover, Math.max(0, expectedDecBalanceVa));
+  assert.equal(jan.vrRollover, Math.max(0, expectedDecBalanceVr));
+  assert.equal(jan.vaTotal, Number((2050 + jan.vaRollover).toFixed(2)));
+
+  // validateBackupPayload / sanitizeState deve preservar monthlyVaAmounts e flag manual nos overrides
+  const backupRes = C.validateBackupPayload(JSON.stringify({
+    ...C.createEmptyState(),
+    benefits: {
+      vaFixedAmount: 2050,
+      monthlyVaAmounts: { '2026-12': 4100 },
+      monthlyRolloverOverrides: { '2027-02': { vaRollover: 120.5, vrRollover: 45, manual: true } }
+    }
+  }));
+  assert.equal(backupRes.ok, true);
+  assert.equal(backupRes.state.benefits.monthlyVaAmounts['2026-12'], 4100);
+  assert.equal(backupRes.state.benefits.monthlyRolloverOverrides['2027-02'].manual, true);
+  assert.equal(backupRes.state.benefits.monthlyRolloverOverrides['2027-02'].vaRollover, 120.5);
+});
+
+test('Orçamento: getMonthUncategorizedItems detecta itens sem categoria e calcBudgetStatusList inclui metadados de origem', () => {
+  const state = C.createEmptyState();
+  const targetIdx = F.monthKeyToMIdx('2028-06');
+  state.transactions = [
+    { id: 'tx_sem_cat', type: 'expense', amountCents: 12345, category: 'nao_existe', description: 'Gasto sem cat', date: '2028-06-10', owner: 'casal' },
+    { id: 'tx_ok', type: 'expense', amountCents: 5000, category: 'casa', description: 'Luz', date: '2028-06-11', owner: 'casal' }
+  ];
+  state.faturas = {
+    extraItems: [
+      { desc: 'Compra Xyz Aleatória', val: 88.50, de: targetIdx, ate: targetIdx },
+      { desc: 'Uber Centro', val: 25.00, de: targetIdx, ate: targetIdx }
+    ],
+    itemCatMap: {
+      'Uber Centro': 'carro'
+    },
+    userCatRules: []
+  };
+  state.purchases = [
+    { id: 'pur_sem_cat', marketName: 'Loja Diversa', date: '2028-06-12', monthKey: '2028-06', total: 42.00, paymentMethod: 'va' },
+    { id: 'pur_com_cat', marketName: 'Sacolão Bom', date: '2028-06-13', monthKey: '2028-06', total: 60.00, paymentMethod: 'va', category: 'alimentacao' }
+  ];
+
+  const uncat = C.getMonthUncategorizedItems(state, 2028, 5, 'todos', F);
+  const sources = uncat.map((u) => `${u.sourceType}:${u.desc}`);
+  assert.ok(sources.some((s) => s.includes('extrato:Gasto sem cat')));
+  assert.ok(sources.some((s) => s.includes('faturas:Compra Xyz Aleatória')));
+  assert.ok(sources.some((s) => s.includes('beneficios:Loja Diversa')));
+  assert.equal(uncat.length, 3);
+
+  const statuses = C.calcBudgetStatusList(state, 2028, 5, 'todos', F);
+  const alim = statuses.find((s) => s.id === 'alimentacao');
+  assert.ok(alim);
+  const purItem = alim.items.find((i) => i.sourceId === 'pur_com_cat');
+  assert.ok(purItem);
+  assert.equal(purItem.sourceType, 'beneficios');
+  assert.equal(purItem.scopeKey, 'nfe_pur_com_cat');
+});

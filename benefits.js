@@ -16,6 +16,9 @@
       '2026-10': 17,
       '2026-11': 17
     },
+    monthlyVaAmounts: {
+      '2026-12': 4100.00
+    },
     monthlyCreditDates: {
       '2026-10': '2026-10-06',
       '2026-11': '2026-11-06'
@@ -330,12 +333,20 @@
 
   function getBenefitsConfig(state) {
     const base = state && state.benefits ? state.benefits : {};
+    const monthlyVaAmounts = { ...DEFAULT_BENEFITS_CONFIG.monthlyVaAmounts, ...(base.monthlyVaAmounts || {}) };
+    let vaFixedAmount = base.vaFixedAmount !== undefined ? Number(base.vaFixedAmount) : DEFAULT_BENEFITS_CONFIG.vaFixedAmount;
+    // Se dezembro tinha sido salvo no campo global antigo (4100), preserva 4100 apenas em 2026-12 e restaura 2050 como padrão mensal.
+    if (vaFixedAmount === 4100 && (!base.monthlyVaAmounts || base.monthlyVaAmounts['2026-12'] === undefined)) {
+      monthlyVaAmounts['2026-12'] = 4100;
+      vaFixedAmount = DEFAULT_BENEFITS_CONFIG.vaFixedAmount;
+    }
     return {
-      vaFixedAmount: base.vaFixedAmount !== undefined ? Number(base.vaFixedAmount) : DEFAULT_BENEFITS_CONFIG.vaFixedAmount,
+      vaFixedAmount,
       vrDailyAmount: base.vrDailyAmount !== undefined ? Number(base.vrDailyAmount) : DEFAULT_BENEFITS_CONFIG.vrDailyAmount,
       creditBusinessDay: 4,
       city: base.city || DEFAULT_BENEFITS_CONFIG.city,
       monthlyDays: { ...DEFAULT_BENEFITS_CONFIG.monthlyDays, ...(base.monthlyDays || {}) },
+      monthlyVaAmounts,
       monthlyCreditDates: { ...DEFAULT_BENEFITS_CONFIG.monthlyCreditDates, ...(base.monthlyCreditDates || {}) },
       monthlyEndingBalances: { ...DEFAULT_BENEFITS_CONFIG.monthlyEndingBalances, ...(base.monthlyEndingBalances || {}) },
       monthlyRolloverOverrides: { ...DEFAULT_BENEFITS_CONFIG.monthlyRolloverOverrides, ...(base.monthlyRolloverOverrides || {}) }
@@ -400,7 +411,7 @@
     };
   }
 
-  function getMonthlyBenefitDetails(state, targetCycleKey, refDate) {
+  function getMonthlyBenefitDetails(state, targetCycleKey, refDate, _visited) {
     const cycleKey = targetCycleKey && targetCycleKey !== 'todos' ? targetCycleKey : getCurrentBenefitCycleKey(state, refDate);
     const [year, month] = cycleKey.split('-').map(Number);
     const cfg = getBenefitsConfig(state);
@@ -417,12 +428,15 @@
     }
 
     const vrDeposit = round2(vrDays * vrDaily);
-    const vaDeposit = round2(vaBaseFixed);
+    const hasCustomMonthVa = cfg.monthlyVaAmounts && cfg.monthlyVaAmounts[cycleKey] !== undefined;
+    const vaDeposit = hasCustomMonthVa ? round2(Number(cfg.monthlyVaAmounts[cycleKey])) : round2(vaBaseFixed);
 
     let vaRollover = 0;
     let vrRollover = 0;
-    if (cfg.monthlyRolloverOverrides[cycleKey]) {
-      const ov = cfg.monthlyRolloverOverrides[cycleKey];
+    let hasManualRollover = false;
+    const ov = cfg.monthlyRolloverOverrides[cycleKey];
+    if (ov && (cycleKey <= '2026-11' || ov.manual)) {
+      hasManualRollover = true;
       if (ov.vaRollover !== undefined) vaRollover = Number(ov.vaRollover);
       if (ov.vrRollover !== undefined) vrRollover = Number(ov.vrRollover);
     } else {
@@ -432,6 +446,15 @@
       if (prevEnd) {
         if (prevEnd.vaEndingBalance !== undefined) vaRollover = Number(prevEnd.vaEndingBalance);
         if (prevEnd.vrEndingBalance !== undefined) vrRollover = Number(prevEnd.vrEndingBalance);
+      } else if (prevKey >= '2026-10') {
+        const visited = _visited instanceof Set ? _visited : new Set();
+        if (!visited.has(cycleKey) && !visited.has(prevKey) && visited.size < 36) {
+          const nextVisited = new Set(visited);
+          nextVisited.add(cycleKey);
+          const prevDetails = getMonthlyBenefitDetails(state, prevKey, refDate, nextVisited);
+          vaRollover = Math.max(0, round2(prevDetails.vaBalance));
+          vrRollover = Math.max(0, round2(prevDetails.vrBalance));
+        }
       }
     }
 
@@ -492,6 +515,8 @@
       nextCreditDateFormatted: range.nextCreditFormatted,
       vaBaseFixed,
       vaDeposit,
+      hasCustomMonthVa,
+      hasManualRollover,
       vaRollover,
       vaTotal,
       vaSpent,
@@ -535,14 +560,24 @@
   function updateMonthlyBenefitsConfig(state, monthKey, updates) {
     const cfg = getBenefitsConfig(state);
     if (updates.vrDays !== undefined) cfg.monthlyDays[monthKey] = Number(updates.vrDays);
-    if (updates.vaFixed !== undefined) cfg.vaFixedAmount = Number(updates.vaFixed);
+    if (updates.vaFixed !== undefined) {
+      if (updates.vaMonthOnly) {
+        cfg.monthlyVaAmounts[monthKey] = Number(updates.vaFixed);
+      } else {
+        cfg.vaFixedAmount = Number(updates.vaFixed);
+        delete cfg.monthlyVaAmounts[monthKey];
+      }
+    }
     if (updates.vrDaily !== undefined) cfg.vrDailyAmount = Number(updates.vrDaily);
     if (updates.creditDate) cfg.monthlyCreditDates[monthKey] = updates.creditDate;
-    if (updates.vaRollover !== undefined || updates.vrRollover !== undefined) {
+    if (updates.autoRollover) {
+      delete cfg.monthlyRolloverOverrides[monthKey];
+    } else if (updates.vaRollover !== undefined || updates.vrRollover !== undefined) {
       cfg.monthlyRolloverOverrides[monthKey] = {
         ...(cfg.monthlyRolloverOverrides[monthKey] || {}),
         ...(updates.vaRollover !== undefined ? { vaRollover: Number(updates.vaRollover) } : {}),
-        ...(updates.vrRollover !== undefined ? { vrRollover: Number(updates.vrRollover) } : {})
+        ...(updates.vrRollover !== undefined ? { vrRollover: Number(updates.vrRollover) } : {}),
+        manual: true
       };
     }
     state.benefits = cfg;
@@ -559,7 +594,7 @@
 
     if (fromCycleKey !== nextCycleKey) {
       cfg.monthlyEndingBalances[fromCycleKey] = { vaEndingBalance: vaFinal, vrEndingBalance: vrFinal };
-      cfg.monthlyRolloverOverrides[nextCycleKey] = { vaRollover: vaFinal, vrRollover: vrFinal };
+      cfg.monthlyRolloverOverrides[nextCycleKey] = { vaRollover: vaFinal, vrRollover: vrFinal, manual: true };
     }
     delete cfg.monthlyEndingBalances[nextCycleKey];
     cfg.monthlyCreditDates[nextCycleKey] = cleanDate;

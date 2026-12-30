@@ -467,6 +467,14 @@
     .budget-detail-desc { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
     .budget-detail-meta { font-size: 11px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; margin-top: 1px; }
     .budget-detail-amt { font-weight: 700; white-space: nowrap; color: var(--text); }
+    button.budget-detail-btn { width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; padding: 6px; border-radius: 8px; transition: background .15s ease; }
+    button.budget-detail-btn:hover { background: var(--accent-soft); }
+    .budget-total-shell { margin-bottom: 14px; }
+    .budget-uncat-banner { background: var(--yellow-bg); color: var(--yellow-fg); border: 1px solid #DFB955; border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; font-size: 13px; }
+    .budget-uncat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 700; flex-wrap: wrap; }
+    .budget-uncat-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .budget-uncat-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(0, 0, 0, 0.08); background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+    .budget-uncat-item:hover { border-color: var(--accent); }
     .budget-vals { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin: 6px 0; }
     .budget-sub { font-size: 11.5px; color: var(--muted); margin: -2px 0 6px; }
     .bar-track { height: 9px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
@@ -529,7 +537,9 @@
     }
     .tx-row:first-child { border-top: 0; padding-top: 4px; }
     .tx-main { min-width: 0; flex: 1; }
-    .tx-desc { font-weight: 600; font-size: 14px; overflow-wrap: break-word; word-break: normal; }
+    button.tx-main-btn { background: transparent; border: 0; padding: 4px 6px 4px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; flex: 1; border-radius: 8px; transition: background .15s ease; }
+    button.tx-main-btn:hover { background: var(--accent-soft); padding-left: 6px; }
+    .tx-desc { font-weight: 600; font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; word-break: normal; }
     .tx-meta {
       display: flex;
       flex-wrap: wrap;
@@ -599,6 +609,11 @@
       z-index: 100;
       padding: 0;
     }
+    .modal-bg.modal-top { z-index: 120; }
+    .modal-box .field { min-width: 0; }
+    .modal-box .seg-row, .modal-box .seg-row-3 { margin-bottom: 12px; }
+    .modal-box .seg-row > *, .modal-box .seg-row-3 > * { min-width: 0; }
+    .modal-box .input, .modal-box .select, .modal-box .textarea { max-width: 100%; min-width: 0; box-sizing: border-box; }
     @media (min-width: 640px) { .modal-bg { align-items: center; padding: 16px; } }
     .modal-box {
       width: 100%;
@@ -946,6 +961,9 @@
       transition: transform .12s ease, border-color .15s ease, box-shadow .15s ease;
     }
     button.kpi-link:hover { border-color: var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); }
+    button.kpi-link.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .ben-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); font-size: 12.5px; font-weight: 600; margin-bottom: 10px; flex-wrap: wrap; }
+    .report-global-filter-bar { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
     button.kpi-link:active { transform: scale(0.985); }
     button.kpi-link:focus-visible, .report-rank-btn:focus-visible, .report-item-btn:focus-visible, button.corr-link:focus-visible {
       outline: 2px solid var(--accent);
@@ -1069,14 +1087,17 @@
       .owner-pills { max-width: 100%; overflow-x: auto; }
     }
     @media (max-width: 520px) {
-      .filter-card .seg-row, .settings-section .seg-row { grid-template-columns: 1fr; gap: 0; }
-      .filter-card .seg-row .field:last-child, .settings-section .seg-row .field:last-child { margin-bottom: 0; }
+      .filter-card .seg-row, .settings-section .seg-row, .modal-box .seg-row { grid-template-columns: 1fr; gap: 10px; }
+      .filter-card .seg-row .field:last-child, .settings-section .seg-row .field:last-child, .modal-box .seg-row .field:last-child { margin-bottom: 0; }
       .seg-row-3 .seg-btn { padding-left: 6px; padding-right: 6px; font-size: 13px; }
       .months-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
       .hero-value { font-size: 29px; }
       .fatura-month-head { align-items: flex-start; }
-      .fatura-month-body .tx-row { flex-direction: column; align-items: stretch; gap: 8px; }
-      .fatura-month-body .tx-right { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
+      .fatura-month-body .tx-row, #extratoList .tx-row, #recentTxList .tx-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .fatura-month-body .tx-right, #extratoList .tx-right, #recentTxList .tx-right { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; padding-top: 6px; border-top: 1px dashed var(--line-soft); }
+      #extratoList .tx-amt, #recentTxList .tx-amt { font-size: 15px; }
+      #extratoList .tx-actions .btn-sm, #recentTxList .tx-actions .btn-sm { min-height: 38px; padding: 6px 14px; font-size: 12.5px; }
+      #view-extrato .header-actions { width: 100%; justify-content: space-between; }
       .fatura-kpi-grid { grid-template-columns: 1fr 1fr; }
       .calc-table { font-size: 11.5px; }
     }
@@ -1374,8 +1395,10 @@
             </div>
           </div>
           <p class="page-sub" style="margin-top:0;margin-bottom:14px;">
-            Considera gastos do extrato, cartão de crédito e VA &amp; VR. Toque em uma categoria para ver os gastos; o limite vale para os meses seguintes até você alterar.
+            Considera gastos do extrato, cartão de crédito e VA &amp; VR. Toque em uma categoria para ver os gastos; toque em um gasto para mudar a categoria.
           </p>
+          <div id="budgetSummaryBox" class="summary-shell budget-total-shell"></div>
+          <div id="budgetUncategorizedBanner" class="budget-uncat-banner hidden"></div>
           <div class="card">
             <div id="budgetList"></div>
           </div>
@@ -1501,7 +1524,7 @@
             <div id="benefitsCyclePills" class="cycle-pills"></div>
             <div id="benefitsCycleNotice" class="page-sub" style="margin-bottom:10px;"></div>
             <div class="grid-2" style="gap:10px;">
-              <div class="kpi-card green" style="padding:14px;">
+              <button type="button" class="kpi-card kpi-link green" id="btnFilterVaCard" data-ben-method-filter="va" style="padding:14px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                   <span class="kpi-lbl">Vale Alimentação</span>
                   <span id="vaTagInfo" class="kpi-sub" style="margin:0;"></span>
@@ -1509,8 +1532,8 @@
                 <div id="vaBalanceVal" class="kpi-val serif" style="font-size:24px;margin:4px 0;">R$ 0,00</div>
                 <div id="vaMetaText" class="kpi-sub" style="margin-bottom:6px;"></div>
                 <div class="bar-track"><div id="vaBarFill" class="bar-fill" style="width:0%;background:var(--green-fg)"></div></div>
-              </div>
-              <div class="kpi-card orange" style="padding:14px;">
+              </button>
+              <button type="button" class="kpi-card kpi-link orange" id="btnFilterVrCard" data-ben-method-filter="vr" style="padding:14px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                   <span class="kpi-lbl">Vale Refeição</span>
                   <span id="vrTagInfo" class="kpi-sub" style="margin:0;"></span>
@@ -1518,7 +1541,7 @@
                 <div id="vrBalanceVal" class="kpi-val serif" style="font-size:24px;margin:4px 0;">R$ 0,00</div>
                 <div id="vrMetaText" class="kpi-sub" style="margin-bottom:6px;"></div>
                 <div class="bar-track"><div id="vrBarFill" class="bar-fill" style="width:0%;background:var(--orange-fg)"></div></div>
-              </div>
+              </button>
             </div>
           </div>
 
@@ -1545,6 +1568,7 @@
               <h2 class="card-title serif">Notas e Gastos</h2>
               <input id="purchaseSearchInput" class="input" type="search" autocomplete="off" placeholder="Filtrar mercado ou produto..." style="max-width:230px;min-height:36px;padding:6px 10px;font-size:13px;">
             </div>
+            <div id="purchasesMethodFilterBar" class="ben-filter-bar hidden"></div>
             <div id="purchasesListBox"></div>
           </div>
         </section>
@@ -1674,9 +1698,12 @@
               <div id="relatoriosPeriodLabel" class="page-sub"></div>
             </div>
             <div class="header-actions">
+              <button type="button" class="btn-sm" id="btnToggleReportFilters">Mostrar filtros</button>
               <div class="owner-pills" role="group" aria-label="Período do relatório">
+                <button type="button" class="pill-btn" data-report-months="1">Mês atual</button>
                 <button type="button" class="pill-btn" data-report-months="3">3 meses</button>
                 <button type="button" class="pill-btn active" data-report-months="6">6 meses</button>
+                <button type="button" class="pill-btn" data-report-months="ytd">Neste ano</button>
                 <button type="button" class="pill-btn" data-report-months="12">12 meses</button>
               </div>
               <div class="month-nav" role="group" aria-label="Navegar meses">
@@ -1687,12 +1714,25 @@
             </div>
           </div>
 
+          <div id="reportGlobalFilterBar" class="report-global-filter-bar hidden">
+            <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px;">Filtrar todo o relatório e o fluxo de caixa</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;" role="group" aria-label="Filtro global do relatório">
+              <button type="button" class="pill-btn active" data-report-scope="all" style="border:1px solid var(--line);">Todos</button>
+              <button type="button" class="pill-btn" data-report-scope="matheus" style="border:1px solid var(--line);">Matheus</button>
+              <button type="button" class="pill-btn" data-report-scope="scarlet" style="border:1px solid var(--line);">Scarlet</button>
+              <button type="button" class="pill-btn" data-report-scope="faturas" style="border:1px solid var(--line);">Cartão de crédito</button>
+              <button type="button" class="pill-btn" data-report-scope="beneficios" style="border:1px solid var(--line);">VA &amp; VR</button>
+              <button type="button" class="pill-btn" data-report-scope="va" style="border:1px solid var(--line);">Só VA</button>
+              <button type="button" class="pill-btn" data-report-scope="vr" style="border:1px solid var(--line);">Só VR</button>
+            </div>
+          </div>
+
           <div id="relatoriosKpis" class="report-kpi-grid"></div>
 
           <div class="grid-2">
             <div class="card">
               <div class="card-head">
-                <h2 class="card-title serif">Fluxo de caixa do extrato</h2>
+                <h2 id="reportCashflowTitle" class="card-title serif">Fluxo de caixa do extrato</h2>
               </div>
               <div id="reportCashflow"></div>
               <div id="reportCashflowTable"></div>
@@ -2321,8 +2361,24 @@
     </div>
   </div>
 
-  <!-- Modal: Nova Categoria -->
-  <div id="categoryModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
+  <!-- Modal: Gerenciar Categorias -->
+  <div id="categoryManagerModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="categoryManagerTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="categoryManagerTitle" class="card-title serif">Categorias</h2>
+        <button type="button" class="btn-sm" id="btnCloseCategoryManager">Fechar</button>
+      </div>
+      <div class="seg-row" style="margin-bottom:12px;">
+        <button type="button" class="seg-btn active" data-category-manager-type="expense">Gastos</button>
+        <button type="button" class="seg-btn" data-category-manager-type="income">Receitas</button>
+      </div>
+      <div id="categoryManagerList"></div>
+      <button type="button" class="btn" id="btnManagerNewCategory" style="width:100%;margin-top:10px;">+ Nova categoria</button>
+    </div>
+  </div>
+
+  <!-- Modal: Nova / Editar Categoria -->
+  <div id="categoryModal" class="modal-bg modal-top hidden" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
     <div class="modal-box">
       <div class="modal-head">
         <h2 id="categoryModalTitle" class="card-title serif">Nova categoria</h2>
@@ -2349,22 +2405,6 @@
         <button type="button" class="btn-ghost hidden" id="btnResetCategory" style="width:100%;margin-top:8px;">Restaurar padrão</button>
         <button type="button" class="btn-sm danger hidden" id="btnDeleteCustomCategory" style="width:100%;margin-top:8px;">Excluir categoria</button>
       </form>
-    </div>
-  </div>
-
-  <!-- Modal: Gerenciar Categorias -->
-  <div id="categoryManagerModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="categoryManagerTitle">
-    <div class="modal-box">
-      <div class="modal-head">
-        <h2 id="categoryManagerTitle" class="card-title serif">Categorias</h2>
-        <button type="button" class="btn-sm" id="btnCloseCategoryManager">Fechar</button>
-      </div>
-      <div class="seg-row" style="margin-bottom:12px;">
-        <button type="button" class="seg-btn active" data-category-manager-type="expense">Gastos</button>
-        <button type="button" class="seg-btn" data-category-manager-type="income">Receitas</button>
-      </div>
-      <div id="categoryManagerList"></div>
-      <button type="button" class="btn" id="btnManagerNewCategory" style="width:100%;margin-top:10px;">+ Nova categoria</button>
     </div>
   </div>
 
@@ -2516,7 +2556,7 @@
         </div>
         <div class="seg-row">
           <div class="field">
-            <label for="benVaFixed">VA fixo mensal</label>
+            <label for="benVaFixed">Valor do VA neste ciclo</label>
             <input id="benVaFixed" class="input" type="text" inputmode="decimal">
           </div>
           <div class="field">
@@ -2524,6 +2564,10 @@
             <input id="benVrDaily" class="input" type="text" inputmode="decimal">
           </div>
         </div>
+        <label class="check-row" style="margin-bottom:10px;">
+          <input id="benVaMonthOnly" type="checkbox" checked>
+          <span>Aplicar valor do VA só neste ciclo (manter próximos em R$ 2.050,00)</span>
+        </label>
         <div class="seg-row">
           <div class="field">
             <label for="benVrDays">Dias úteis do VR</label>
@@ -2534,7 +2578,11 @@
             <input id="benCreditDate" class="input" type="date">
           </div>
         </div>
-        <div class="seg-row">
+        <label class="check-row" style="margin-bottom:8px;">
+          <input id="benAutoRollover" type="checkbox" checked>
+          <span>Somar automaticamente o que sobrar do ciclo anterior</span>
+        </label>
+        <div class="seg-row" id="benRolloverFields">
           <div class="field">
             <label for="benVaRoll">Acumulado VA anterior</label>
             <input id="benVaRoll" class="input" type="text" inputmode="decimal">
@@ -2682,7 +2730,7 @@
   </div>
 
   <!-- Modal: Reclassificar Item (Universal) -->
-  <div id="faturaCatModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="faturaCatTitle">
+  <div id="faturaCatModal" class="modal-bg modal-top hidden" role="dialog" aria-modal="true" aria-labelledby="faturaCatTitle">
     <div class="modal-box">
       <div class="modal-head">
         <h2 id="faturaCatTitle" class="card-title serif">Categorizar gasto</h2>

@@ -509,10 +509,14 @@
       if (tx.type !== 'expense') continue;
       extratoByCat.set(tx.category, (extratoByCat.get(tx.category) || 0) + tx.amountCents);
       const pmInfo = PAYMENT_METHODS_TX.find((m) => m.id === (tx.paymentMethod || 'debito'));
+      const desc = tx.description || catLabelMap.get(tx.category) || 'Despesa';
       pushItem(tx.category, {
-        desc: tx.description || catLabelMap.get(tx.category) || 'Despesa',
+        desc,
         amountCents: tx.amountCents,
         source: 'extrato',
+        sourceType: 'extrato',
+        sourceId: tx.id,
+        scopeKey: `tx_${tx.id}`,
         sourceLabel: tx.billId ? 'Conta fixa' : (pmInfo ? pmInfo.label : 'Extrato'),
         date: tx.date || ''
       });
@@ -544,6 +548,9 @@
           desc: it.desc,
           amountCents: cents,
           source: 'faturas',
+          sourceType: 'faturas',
+          sourceId: it.isBase ? it.key : String(it.extraIdx),
+          scopeKey,
           sourceLabel: 'Cartão',
           date: `${monthKey}-10`
         });
@@ -570,6 +577,9 @@
           desc,
           amountCents: cents,
           source: 'beneficios',
+          sourceType: 'beneficios',
+          sourceId: p.id,
+          scopeKey,
           sourceLabel: pmLabel,
           date: p.date || ''
         });
@@ -611,6 +621,94 @@
       }
       return { ...cat, spentCents, extratoCents, cardCents, benefitsCents, items, limitCents, pct, status, statusLabel };
     });
+  }
+
+  function getMonthUncategorizedItems(state, year, month, ownerFilter, faturasApi) {
+    const expenseCategories = getCategories(state, 'expense');
+    const validIds = new Set(expenseCategories.map((c) => c.id));
+    const monthKey = getMonthKey(year, month);
+    const out = [];
+    const list = filterTransactions(state.transactions, year, month, ownerFilter);
+    for (const tx of list) {
+      if (tx.type !== 'expense') continue;
+      if (!validIds.has(tx.category)) {
+        out.push({
+          sourceType: 'extrato',
+          sourceId: tx.id,
+          scopeKey: `tx_${tx.id}`,
+          desc: tx.description || 'Despesa no extrato',
+          amountCents: tx.amountCents,
+          sourceLabel: 'Extrato',
+          date: tx.date || ''
+        });
+      }
+    }
+    const includeShared = !ownerFilter || ownerFilter === 'todos' || ownerFilter === 'casal';
+    let fatApi = faturasApi || (root && root.FinancasFaturas) || null;
+    if (!fatApi && typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try { fatApi = require('./faturas.js'); } catch (_) { fatApi = null; }
+    }
+    const f = state && state.faturas;
+    const map = (f && f.itemCatMap) || {};
+    const rules = (f && Array.isArray(f.userCatRules)) ? f.userCatRules : [];
+    const hasManualOrRule = (sDesc, scopeKey) => {
+      if (!sDesc) return false;
+      if (scopeKey && map[`${scopeKey}::${sDesc}`]) return true;
+      if (map[sDesc]) return true;
+      const low = sDesc.toLowerCase();
+      return rules.some((r) => r && r.match && low.includes(String(r.match).toLowerCase().trim()));
+    };
+    if (includeShared && f && fatApi && typeof fatApi.getMonthItems === 'function') {
+      const mIdx = fatApi.monthKeyToMIdx(monthKey);
+      for (const it of fatApi.getMonthItems(f, mIdx)) {
+        if (!it || it.isSimul) continue;
+        const cents = Math.round((Number(it.val) || 0) * 100);
+        if (cents <= 0) continue;
+        const sDesc = String(it.desc || '').trim();
+        const scopeKey = typeof fatApi.overKey === 'function' ? fatApi.overKey(it.desc, mIdx) : `${it.desc}__${mIdx}`;
+        if (hasManualOrRule(sDesc, scopeKey)) continue;
+        const autoCat = typeof fatApi.getItemCategory === 'function' ? fatApi.getItemCategory(f, sDesc, scopeKey) : null;
+        if (!autoCat || autoCat.id === 'outros') {
+          out.push({
+            sourceType: 'faturas',
+            sourceId: it.isBase ? it.key : String(it.extraIdx),
+            scopeKey,
+            desc: sDesc || 'Item do cartão',
+            amountCents: cents,
+            sourceLabel: 'Cartão',
+            date: `${monthKey}-10`
+          });
+        }
+      }
+    }
+    if (includeShared && state && Array.isArray(state.purchases)) {
+      for (const p of state.purchases) {
+        if (!p) continue;
+        const pMk = p.monthKey || String(p.date || '').slice(0, 7);
+        if (pMk !== monthKey) continue;
+        const cents = Math.round((Number(p.total) || 0) * 100);
+        if (cents <= 0) continue;
+        if (p.category && validIds.has(p.category)) continue;
+        const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
+        const scopeKey = `nfe_${p.id}`;
+        if (hasManualOrRule(desc, scopeKey)) continue;
+        const autoCat = fatApi && typeof fatApi.getItemCategory === 'function'
+          ? fatApi.getItemCategory(f || {}, desc, scopeKey)
+          : null;
+        if (!autoCat || autoCat.id === 'outros') {
+          out.push({
+            sourceType: 'beneficios',
+            sourceId: p.id,
+            scopeKey,
+            desc,
+            amountCents: cents,
+            sourceLabel: 'VA & VR',
+            date: p.date || ''
+          });
+        }
+      }
+    }
+    return out.sort((a, b) => b.amountCents - a.amountCents);
   }
 
   // Metas: totais, plano necessário até a data e ritmo atual (90 dias ou desde 1º aporte, mín. 30 dias)
@@ -1022,6 +1120,15 @@
         }
       }
     }
+    if (raw.monthlyVaAmounts && typeof raw.monthlyVaAmounts === 'object') {
+      out.monthlyVaAmounts = {};
+      for (const mk of Object.keys(raw.monthlyVaAmounts)) {
+        const val = Number(raw.monthlyVaAmounts[mk]);
+        if (/^\d{4}-\d{2}$/.test(mk) && Number.isFinite(val) && val >= 0) {
+          out.monthlyVaAmounts[mk] = Math.round(val * 100) / 100;
+        }
+      }
+    }
     if (raw.monthlyRolloverOverrides && typeof raw.monthlyRolloverOverrides === 'object') {
       out.monthlyRolloverOverrides = {};
       for (const mk of Object.keys(raw.monthlyRolloverOverrides)) {
@@ -1030,6 +1137,7 @@
           out.monthlyRolloverOverrides[mk] = {};
           if (ov.vaRollover !== undefined) out.monthlyRolloverOverrides[mk].vaRollover = Math.round(Number(ov.vaRollover) * 100) / 100;
           if (ov.vrRollover !== undefined) out.monthlyRolloverOverrides[mk].vrRollover = Math.round(Number(ov.vrRollover) * 100) / 100;
+          if (ov.manual) out.monthlyRolloverOverrides[mk].manual = true;
         }
       }
     }
@@ -1450,6 +1558,7 @@
     getEffectiveBudgetCents,
     setCategoryBudgetCents,
     calcBudgetStatusList,
+    getMonthUncategorizedItems,
     calcGoalMetrics,
     resolveBillForMonth,
     getMonthBillsStatus,
