@@ -188,26 +188,37 @@
     return new Date(year, month - 1, day);
   }
 
+  const _benNatHolCache = new Map();
+  const _benScHolCache = new Map();
+  const _benDetailedHolCache = new Map();
+  const _benByDateHolCache = new Map();
+
   function getNationalBankingHolidays(year) {
+    const y = Number(year);
+    if (_benNatHolCache.has(y)) return _benNatHolCache.get(y);
     const holidays = new Set();
-    const add = (m, d) => holidays.add(`${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+    const add = (m, d) => holidays.add(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
     add(1, 1); add(4, 21); add(5, 1); add(9, 7); add(10, 12);
     add(11, 2); add(11, 15); add(11, 20); add(12, 25);
-    const easter = getEasterDate(year);
+    const easter = getEasterDate(y);
     [-47, -2, 60].forEach((off) => {
       const dt = new Date(easter.getTime());
       dt.setDate(dt.getDate() + off);
       holidays.add(localDateStr(dt));
     });
+    _benNatHolCache.set(y, holidays);
     return holidays;
   }
 
   function getHolidaysSaoCarlos(year) {
-    const holidays = getNationalBankingHolidays(year);
-    const add = (m, d) => holidays.add(`${year}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+    const y = Number(year);
+    if (_benScHolCache.has(y)) return _benScHolCache.get(y);
+    const holidays = new Set(getNationalBankingHolidays(y));
+    const add = (m, d) => holidays.add(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
     add(7, 9);
     add(8, 15);
     add(11, 4);
+    _benScHolCache.set(y, holidays);
     return holidays;
   }
 
@@ -260,12 +271,14 @@
   }
 
   function getHolidaysDetailed(year) {
+    const y = Number(year);
+    if (_benDetailedHolCache.has(y)) return _benDetailedHolCache.get(y);
     const merged = new Map();
     for (const h of [
-      ...getNationalHolidaysDetailed(year),
-      ...getStateHolidaysDetailed(year),
-      ...getHolidaysRibeiraoPretoDetailed(year),
-      ...getHolidaysSaoCarlosDetailed(year)
+      ...getNationalHolidaysDetailed(y),
+      ...getStateHolidaysDetailed(y),
+      ...getHolidaysRibeiraoPretoDetailed(y),
+      ...getHolidaysSaoCarlosDetailed(y)
     ]) {
       const key = `${h.date}|${h.name}`;
       const existing = merged.get(key);
@@ -280,7 +293,9 @@
         existing.scope = scopes.join(', ');
       }
     }
-    return Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date) || a.scope.localeCompare(b.scope));
+    const list = Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date) || a.scope.localeCompare(b.scope));
+    _benDetailedHolCache.set(y, list);
+    return list;
   }
 
   function getHolidaysForMonth(year, monthIdx) {
@@ -289,11 +304,14 @@
   }
 
   function getHolidaysByDate(year) {
+    const y = Number(year);
+    if (_benByDateHolCache.has(y)) return _benByDateHolCache.get(y);
     const map = {};
-    for (const h of getHolidaysDetailed(year)) {
+    for (const h of getHolidaysDetailed(y)) {
       if (!map[h.date]) map[h.date] = [];
       map[h.date].push(h);
     }
+    _benByDateHolCache.set(y, map);
     return map;
   }
 

@@ -364,6 +364,88 @@
     return net;
   }
 
+  function calcInvestedMonthDetails(state, year, month, ownerFilter) {
+    const prefix = getMonthKey(year, month);
+    const owner = ownerFilter || 'todos';
+    const items = [];
+    let txInvestCents = 0;
+    let invContribCents = 0;
+    let goalsNetCents = 0;
+
+    // 1) Lançamentos no Extrato com categoria 'investimentos' (já estão em saiuCents)
+    const monthTxs = filterTransactions(state && state.transactions, year, month, owner);
+    for (const tx of monthTxs) {
+      if (!tx || tx.type !== 'expense' || tx.category !== 'investimentos') continue;
+      txInvestCents += tx.amountCents || 0;
+      items.push({
+        source: 'tx',
+        id: tx.id,
+        label: tx.description || 'Investimento (Extrato)',
+        sub: 'Extrato · Investimentos',
+        date: tx.date,
+        amountCents: tx.amountCents || 0,
+        owner: tx.owner || 'casal'
+      });
+    }
+
+    // 2) Aportes / resgates registrados diretamente nos Investimentos (Renda+, CDBs, bancos, etc.)
+    for (const inv of (state && state.investments) || []) {
+      if (!inv) continue;
+      if (owner !== 'todos' && (inv.owner || 'casal') !== owner) continue;
+      for (const c of inv.contributions || []) {
+        if (!c || typeof c.date !== 'string' || !c.date.startsWith(prefix)) continue;
+        const delta = c.type === 'withdraw' ? -(c.amountCents || 0) : (c.amountCents || 0);
+        invContribCents += delta;
+        const typeInfo = getInvestmentType(inv.type);
+        items.push({
+          source: 'investment',
+          id: c.id || inv.id,
+          investmentId: inv.id,
+          label: inv.name || 'Investimento',
+          sub: `${typeInfo.label}${inv.institution ? ` · ${inv.institution}` : ''}${c.type === 'withdraw' ? ' (resgate)' : ''}`,
+          date: c.date,
+          amountCents: delta,
+          owner: inv.owner || 'casal'
+        });
+      }
+    }
+
+    // 3) Aportes / retiradas em Metas no mês
+    for (const g of (state && state.goals) || []) {
+      if (!g) continue;
+      if (owner !== 'todos' && (g.owner || 'casal') !== owner) continue;
+      for (const h of g.history || []) {
+        if (!h || typeof h.date !== 'string' || !h.date.startsWith(prefix)) continue;
+        if (h.countsInMonth === false) continue;
+        const delta = h.type === 'withdraw' ? -(h.amountCents || 0) : (h.amountCents || 0);
+        goalsNetCents += delta;
+        items.push({
+          source: 'goal',
+          id: h.id || g.id,
+          goalId: g.id,
+          label: g.name || 'Meta',
+          sub: h.type === 'withdraw' ? 'Meta (retirada)' : 'Meta (aporte)',
+          date: h.date,
+          amountCents: delta,
+          owner: g.owner || 'casal'
+        });
+      }
+    }
+
+    items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const totalInvestedCents = txInvestCents + invContribCents + goalsNetCents;
+    const extraOutflowCents = invContribCents + goalsNetCents;
+
+    return {
+      txInvestCents,
+      invContribCents,
+      goalsNetCents,
+      totalInvestedCents,
+      extraOutflowCents,
+      items
+    };
+  }
+
   function calcMonthSummary(state, year, month, ownerFilter, refDate) {
     const list = filterTransactions(state.transactions, year, month, ownerFilter);
     let entrouCents = 0;
@@ -374,16 +456,21 @@
       else if (tx.type === 'expense') saiuCents += tx.amountCents;
     }
 
-    const prefix = getMonthKey(year, month);
-    const guardadoCents = calcGoalMonthNetCents(state.goals, year, month, ownerFilter);
+    const investedDetails = calcInvestedMonthDetails(state, year, month, ownerFilter);
+    const guardadoCents = investedDetails.totalInvestedCents;
 
     const monthBills = getMonthBillsStatus(state, year, month, ownerFilter, refDate);
+    const pendingBills = [];
     let aPagarCents = 0;
     for (const b of monthBills) {
-      if (b.type !== 'income' && b.status !== 'paid') aPagarCents += b.effectiveAmountCents;
+      if (b.type !== 'income' && b.status !== 'paid') {
+        aPagarCents += b.effectiveAmountCents;
+        pendingBills.push(b);
+      }
     }
 
-    const livreCents = entrouCents - saiuCents - guardadoCents - aPagarCents;
+    // Despesas do Extrato na categoria 'investimentos' já entram em saiuCents; evita desconto em duplicidade.
+    const livreCents = entrouCents - saiuCents - investedDetails.extraOutflowCents - aPagarCents;
     const remainingDays = calcRemainingDays(year, month, refDate);
     const perDayCents = remainingDays > 0 ? Math.trunc(livreCents / remainingDays) : 0;
 
@@ -392,7 +479,10 @@
       entrouCents,
       saiuCents,
       guardadoCents,
+      investedDetails,
       aPagarCents,
+      pendingBills,
+      pendingBillsCount: pendingBills.length,
       livreCents,
       remainingDays,
       perDayCents,
@@ -1132,17 +1222,21 @@
     return new Date(year, month - 1, day);
   }
 
+  const _nationalHolidaysCache = new Map();
   function getNationalBankingHolidays(year) {
+    const y = Number(year);
+    if (_nationalHolidaysCache.has(y)) return _nationalHolidaysCache.get(y);
     const holidays = new Set();
     const pad = (n) => String(n).padStart(2, '0');
-    const add = (m, d) => holidays.add(`${year}-${pad(m)}-${pad(d)}`);
+    const add = (m, d) => holidays.add(`${y}-${pad(m)}-${pad(d)}`);
     add(1, 1); add(4, 21); add(5, 1); add(9, 7); add(10, 12);
     add(11, 2); add(11, 15); add(11, 20); add(12, 25);
-    const easter = getEasterDate(year);
+    const easter = getEasterDate(y);
     [-47, -2, 60].forEach((off) => {
       const dt = new Date(easter.getFullYear(), easter.getMonth(), easter.getDate() + off);
       holidays.add(localDateISO(dt));
     });
+    _nationalHolidaysCache.set(y, holidays);
     return holidays;
   }
 
@@ -1633,6 +1727,23 @@
           .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
           .forEach((p) => history.push(p));
       }
+      const contributions = [];
+      if (Array.isArray(inv.contributions)) {
+        for (const c of inv.contributions.slice(-200)) {
+          if (!c || typeof c !== 'object' || !isValidDateISO(c.date)) continue;
+          if (!Number.isInteger(c.amountCents) || c.amountCents <= 0 || c.amountCents > MAX_AMOUNT_CENTS) continue;
+          contributions.push({
+            id: typeof c.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(c.id)
+              ? c.id
+              : 'invc_' + Math.random().toString(36).slice(2, 10),
+            type: c.type === 'withdraw' ? 'withdraw' : 'deposit',
+            amountCents: c.amountCents,
+            date: c.date,
+            note: String(c.note || '').trim().slice(0, 80),
+            createdAt: Number.isFinite(c.createdAt) ? c.createdAt : Date.now()
+          });
+        }
+      }
       const cleanInv = {
         id: typeof inv.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(inv.id)
           ? inv.id
@@ -1647,6 +1758,7 @@
         createdAt: Number.isFinite(inv.createdAt) ? inv.createdAt : Date.now()
       };
       if (history.length) cleanInv.history = history;
+      if (contributions.length) cleanInv.contributions = contributions;
       safe.push(cleanInv);
     }
     return safe;
@@ -2213,6 +2325,7 @@
     filterTransactions,
     calcRemainingDays,
     calcGoalMonthNetCents,
+    calcInvestedMonthDetails,
     calcMonthSummary,
     calcCategoryBreakdown,
     getEffectiveBudgetCents,

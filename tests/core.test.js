@@ -1616,3 +1616,76 @@ test('Tela Início: exibe VA, VR, Fatura atual e Ganhos da Scarlet dentro do res
   assert.match(shellHtml, /id="kpiHomeFatura"/);
   assert.match(shellHtml, /id="kpiHomeScarlet"/);
 });
+
+test('Performance: SW stale-while-revalidate, jsQR lazy-load, render sob demanda por aba e cache de feriados', () => {
+  const root = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+
+  // jsQR não bloqueia mais o carregamento inicial da página
+  assert.doesNotMatch(html, /<script\s+src="\.\/vendor\/jsqr\.min\.js"/i);
+  assert.match(app, /function ensureJsQrLoaded\(/);
+
+  // Google Fonts não bloqueia o primeiro paint
+  assert.match(html, /id="googleFontsLink"[^>]*media="print"/);
+
+  // SW usa cache instantâneo com atualização em segundo plano (Stale-While-Revalidate)
+  assert.match(sw, /caches\.match\(req\)\.then\(\(cached\)/);
+
+  // render() calcula somente a aba ativa e autoSyncOnOpen roda em paralelo
+  assert.match(app, /if \(activeTab === 'inicio'\)/);
+  assert.match(app, /Promise\.allSettled\(jobs\)/);
+
+  // Memoização de feriados devolve a mesma referência em chamadas repetidas
+  const h1 = C.getNationalBankingHolidays(2027);
+  const h2 = C.getNationalBankingHolidays(2027);
+  assert.equal(h1, h2);
+  const b1 = B.getHolidaysByDate(2027);
+  const b2 = B.getHolidaysByDate(2027);
+  assert.equal(b1, b2);
+});
+
+test('Investido no mês e A pagar detalhado: soma aportes em ativos, categoria investimentos (sem duplicar no livre) e metas', () => {
+  const state = C.createEmptyState();
+  state.transactions = [
+    { id: 't_sal', type: 'income', amountCents: 600000, category: 'salario_matheus', owner: 'matheus', description: 'Salário', date: '2027-01-07' },
+    { id: 't_inv', type: 'expense', amountCents: 50000, category: 'investimentos', owner: 'matheus', description: 'Aporte CDB Santander', date: '2027-01-08' }
+  ];
+  state.investments = [
+    {
+      id: 'inv_r',
+      name: 'Tesouro Renda+ 2055',
+      type: 'tesouro',
+      institution: 'XP',
+      investedCents: 200000,
+      amountCents: 210000,
+      targetCents: 150000000,
+      owner: 'matheus',
+      contributions: [
+        { id: 'c1', type: 'deposit', amountCents: 30000, date: '2027-01-10', note: 'Aporte mensal' }
+      ]
+    }
+  ];
+  state.bills = [
+    { id: 'b1', type: 'expense', name: 'Aluguel', amountCents: 200000, dueDay: 10, category: 'casa', owner: 'casal', recurring: true, active: true },
+    { id: 'b2', type: 'income', name: 'Salário Fixo', amountCents: 600000, dueRule: 'business_day', dueDay: 4, category: 'salario_matheus', owner: 'matheus', recurring: true, active: true }
+  ];
+
+  const sum = C.calcMonthSummary(state, 2027, 0, 'todos', new Date(2027, 0, 5));
+  // Investido no mês = R$ 500 (Extrato categoria investimentos) + R$ 300 (aporte direto no Renda+) = R$ 800
+  assert.equal(sum.guardadoCents, 80000);
+  assert.equal(sum.investedDetails.items.length, 2);
+  // A pagar = apenas Aluguel (R$ 2.000), ignorando receita Salário Fixo
+  assert.equal(sum.aPagarCents, 200000);
+  assert.equal(sum.pendingBillsCount, 1);
+  assert.equal(sum.pendingBills[0].name, 'Aluguel');
+  // Livre para gastar = 6.000 - 500 (saiu, já inclui t_inv!) - 300 (aporte direto fora do extrato) - 2.000 (a pagar) = 3.200 (SEM desconto duplo dos 500!)
+  assert.equal(sum.livreCents, 320000);
+
+  // Backup preserva contributions do investimento
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.investments[0].contributions.length, 1);
+  assert.equal(reloaded.state.investments[0].contributions[0].amountCents, 30000);
+});

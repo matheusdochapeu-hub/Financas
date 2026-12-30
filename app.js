@@ -101,6 +101,7 @@
     billRecurring: true,
     txDateMode: 'fixed',
     moveType: 'deposit',
+    invMoveType: 'deposit',
     benefitsCycle: null,
     benefitsMethodFilter: 'all',
     notesScope: 'cycle',
@@ -906,7 +907,9 @@
     try {
       const localFisio = state.scarletFisio;
       state = remote;
-      if (!state.scarletFisio && localFisio) state.scarletFisio = localFisio;
+      const localFisioTs = Number(localFisio && localFisio.atualizadoEm) || 0;
+      const remoteFisioTs = Number(state.scarletFisio && state.scarletFisio.atualizadoEm) || 0;
+      if (localFisio && (!state.scarletFisio || localFisioTs > remoteFisioTs)) state.scarletFisio = localFisio;
       if (F && state.faturas) {
         cleanedRemote = F.dedupeSimItems(state.faturas) > 0;
       }
@@ -2153,6 +2156,24 @@
           <div class="page-sub" style="margin:0;">Sem meta específica para este investimento.</div>
         </div>
       `;
+      const contribEntries = [...(inv.contributions || [])]
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || 0) - (a.createdAt || 0)));
+      const contribHtml = contribEntries.length ? `
+        <div class="goal-hist">
+          <div class="page-sub" style="margin:0 0 6px;font-weight:600;">Aportes e resgates</div>
+          ${contribEntries.slice(0, 6).map((c) => `
+            <div class="hist-row">
+              <div>
+                <strong>${c.type === 'withdraw' ? '− Resgatou' : '+ Aportou'} ${C.escapeHtml(C.formatBRL(c.amountCents))}</strong>
+                <span class="page-sub" style="margin-left:6px;">${C.escapeHtml(C.formatDateBR(c.date))}${c.note ? ` · ${C.escapeHtml(c.note)}` : ''}</span>
+              </div>
+              <div class="tx-actions">
+                <button type="button" class="btn-sm danger" data-del-inv-contrib="${C.escapeHtml(inv.id)}:${C.escapeHtml(c.id)}">Excluir</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : '';
       const confirmHtml = ui.confirmDeleteInvestmentId === inv.id ? `
         <div class="confirm-box">
           <div>Excluir o investimento "${C.escapeHtml(inv.name)}"?</div>
@@ -2192,7 +2213,12 @@
           </div>
 
           ${goalHtml}
+          <div class="goal-actions" style="margin-top:10px;">
+            <button type="button" class="btn" data-inv-move="${C.escapeHtml(inv.id)}:deposit">+ Aportar</button>
+            <button type="button" class="btn-ghost" data-inv-move="${C.escapeHtml(inv.id)}:withdraw">Resgatar</button>
+          </div>
           ${confirmHtml}
+          ${contribHtml}
         </div>
       `;
     }).join('');
@@ -2378,9 +2404,15 @@
         `;
       }).join('') + '</div>';
     }
+    renderUpcomingBillsHome(bills);
+  }
 
-    // Card "Próximas contas" no Início
+  function renderUpcomingBillsHome(precomputedBills) {
     const upcomingBox = document.getElementById('upcomingBillsBox');
+    if (!upcomingBox) return;
+    const bills = Array.isArray(precomputedBills)
+      ? precomputedBills
+      : C.getMonthBillsStatus(state, ui.year, ui.month, ui.ownerFilter);
     const prioritized = [
       ...bills.filter((b) => b.type !== 'income' && b.status === 'overdue'),
       ...bills.filter((b) => b.status === 'pending' || (b.type === 'income' && b.status !== 'paid')),
@@ -2604,7 +2636,9 @@
 
   // Transforma <select> nativos em grupos de botões, e mantém o select oculto como fonte do valor.
   function rebuildChipSelect(select) {
-    const row = select && select.__chipRow;
+    if (!select) return;
+    if (!select.__chipRow) enhanceSelect(select);
+    const row = select.__chipRow;
     if (!row) return;
     const options = Array.from(select.options || []);
     row.innerHTML = '';
@@ -2633,7 +2667,10 @@
   }
 
   function syncAllChipSelects() {
-    document.querySelectorAll('select[data-chip-enhanced="1"]').forEach(syncChipSelect);
+    const activeView = document.getElementById(`view-${ui.tab}`);
+    const openModals = document.querySelectorAll('.modal-bg:not(.hidden)');
+    if (activeView) activeView.querySelectorAll('select[data-chip-enhanced="1"]').forEach(syncChipSelect);
+    openModals.forEach((m) => m.querySelectorAll('select[data-chip-enhanced="1"]').forEach(syncChipSelect));
   }
 
   function enhanceSelect(select) {
@@ -4312,6 +4349,7 @@
     show('Consultando atendimentos da Scarlet · somente leitura…', false);
     renderScarletFisioCard();
 
+    let changed = false;
     try {
       const json = await requestFisioData(url, token);
       const hasData = Boolean(json) && (Array.isArray(json.atendimentos) || Array.isArray(json.agendamentos));
@@ -4325,7 +4363,7 @@
       }
       const before = JSON.stringify(state.scarletFisio || null);
       state.scarletFisio = S.processFisioData(json);
-      const changed = JSON.stringify(state.scarletFisio) !== before;
+      changed = JSON.stringify(state.scarletFisio) !== before;
       saveCloudPatch({ fisioAuthBlocked: false, fisioLastOk: Date.now(), lastSourceSyncAt: Date.now() });
       if (changed) saveState();
       const view = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
@@ -4338,7 +4376,8 @@
     } finally {
       ui.fisioSyncing = false;
       if (btn) { btn.disabled = false; btn.textContent = 'Sincronizar Fisio Scarlet'; }
-      render();
+      if (!silent || changed || ui.fisioError) render();
+      else if (ui.tab === 'inicio') renderScarletFisioCard();
     }
   }
 
@@ -4493,17 +4532,14 @@
 
   async function autoSyncOnOpen() {
     const cfg = loadCloudConfig();
-    let mainResult = null;
+    const jobs = [];
     if (cloudConfigValid(cfg)) {
-      mainResult = await syncMainCloud({ auto: true, reason: 'open' });
+      jobs.push(syncMainCloud({ auto: true, reason: 'open' }));
     }
-    if (!mainResult || !mainResult.conflict) {
-      const sources = await syncAllSources(true);
-      if (sources.changed) {
-        if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(1500);
-        else if (ui.tab) render();
-      }
+    if (S && cfg.fisioUrl && cfg.fisioToken && cfg.fisioAutoSync !== false && !cfg.fisioAuthBlocked) {
+      jobs.push(syncScarletFisio(true));
     }
+    if (jobs.length) await Promise.allSettled(jobs);
   }
 
   function openFaturaEditModal(opts) {
@@ -4589,48 +4625,75 @@
 
     renderPeriodBar();
 
-    const summary = C.calcMonthSummary(state, ui.year, ui.month, ui.ownerFilter);
-    const freeEl = document.getElementById('heroFreeValue');
-    freeEl.textContent = C.formatBRL(summary.livreCents);
-    freeEl.classList.toggle('neg', summary.isNegative);
+    // Renderização sob demanda: calcula e monta apenas a aba ativa (evita travar o boot e trocas de aba)
+    const activeTab = ui.tab;
+    if (activeTab === 'inicio') {
+      const summary = C.calcMonthSummary(state, ui.year, ui.month, ui.ownerFilter);
+      const freeEl = document.getElementById('heroFreeValue');
+      freeEl.textContent = C.formatBRL(summary.livreCents);
+      freeEl.classList.toggle('neg', summary.isNegative);
 
-    const dailyEl = document.getElementById('heroDailyText');
-    if (summary.remainingDays > 0) {
-      dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'}, contando hoje`;
-    } else {
-      dailyEl.textContent = 'Mês encerrado';
+      const dailyEl = document.getElementById('heroDailyText');
+      if (summary.remainingDays > 0) {
+        dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'}, contando hoje`;
+      } else {
+        dailyEl.textContent = 'Mês encerrado';
+      }
+      document.getElementById('heroNegAlert').classList.toggle('hidden', !summary.isNegative);
+
+      document.getElementById('kpiEntrou').textContent = C.formatBRL(summary.entrouCents);
+      document.getElementById('kpiSaiu').textContent = C.formatBRL(summary.saiuCents);
+      document.getElementById('kpiGuardado').textContent = C.formatBRL(summary.guardadoCents);
+      document.getElementById('kpiAPagar').textContent = C.formatBRL(summary.aPagarCents);
+      const guardSub = document.getElementById('kpiGuardadoSub');
+      if (guardSub) {
+        const cnt = summary.investedDetails ? summary.investedDetails.items.length : 0;
+        guardSub.textContent = cnt > 0
+          ? `${cnt} ${cnt === 1 ? 'aporte' : 'aportes'} no mês · ver detalhes`
+          : 'Renda+, CDBs, metas · ver como lançar';
+      }
+      const aPagarSub = document.getElementById('kpiAPagarSub');
+      if (aPagarSub) {
+        const pCnt = summary.pendingBillsCount || 0;
+        aPagarSub.textContent = pCnt > 0
+          ? `${pCnt} ${pCnt === 1 ? 'conta fixa pendente' : 'contas fixas pendentes'} · ver lista`
+          : 'nenhuma conta fixa pendente';
+      }
+
+      renderHomeTopHighlights();
+      renderConsolidado();
+      renderDonut(C.calcCategoryBreakdown(summary.list, state));
+      document.getElementById('recentTxList').innerHTML = renderTxRows(summary.list.slice(0, 5), true);
+      renderUpcomingBillsHome();
+      renderScarletFisioCard();
+      renderHomeSetupCard();
+      renderBillAlerts();
+    } else if (activeTab === 'extrato') {
+      const list = C.filterTransactions(state.transactions, ui.year, ui.month, ui.ownerFilter);
+      document.getElementById('extratoPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
+      document.getElementById('extratoOwnerNotice').textContent = ui.ownerFilter === 'todos' ? '' : `Mostrando apenas: ${who}`;
+      const filteredExtrato = list.filter((tx) => ui.typeFilter === 'all' || tx.type === ui.typeFilter);
+      document.getElementById('extratoList').innerHTML = renderTxRows(filteredExtrato, true);
+      document.querySelectorAll('[data-type-filter]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.typeFilter === ui.typeFilter);
+      });
+    } else if (activeTab === 'orcamento') {
+      renderBudgets();
+    } else if (activeTab === 'metas') {
+      renderGoalsView();
+    } else if (activeTab === 'contas') {
+      renderBillsAndCalendar();
+      renderBillAlerts();
+    } else if (activeTab === 'beneficios') {
+      renderBenefitsAndPurchases();
+    } else if (activeTab === 'faturas') {
+      renderFaturasView();
+    } else if (activeTab === 'relatorios') {
+      renderRelatoriosView();
+    } else if (activeTab === 'backup') {
+      renderSettingsUI();
+      renderBillAlerts();
     }
-    document.getElementById('heroNegAlert').classList.toggle('hidden', !summary.isNegative);
-
-    document.getElementById('kpiEntrou').textContent = C.formatBRL(summary.entrouCents);
-    document.getElementById('kpiSaiu').textContent = C.formatBRL(summary.saiuCents);
-    document.getElementById('kpiGuardado').textContent = C.formatBRL(summary.guardadoCents);
-    document.getElementById('kpiAPagar').textContent = C.formatBRL(summary.aPagarCents);
-
-    renderHomeTopHighlights();
-
-    renderConsolidado();
-    renderDonut(C.calcCategoryBreakdown(summary.list, state));
-    document.getElementById('recentTxList').innerHTML = renderTxRows(summary.list.slice(0, 5), true);
-
-    document.getElementById('extratoPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
-    document.getElementById('extratoOwnerNotice').textContent = ui.ownerFilter === 'todos' ? '' : `Mostrando apenas: ${who}`;
-
-    const filteredExtrato = summary.list.filter((tx) => ui.typeFilter === 'all' || tx.type === ui.typeFilter);
-    document.getElementById('extratoList').innerHTML = renderTxRows(filteredExtrato, true);
-    document.querySelectorAll('[data-type-filter]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.typeFilter === ui.typeFilter);
-    });
-
-    renderBudgets();
-    renderGoalsView();
-    renderBillsAndCalendar();
-    renderBenefitsAndPurchases();
-    renderScarletFisioCard();
-    renderBillAlerts();
-    renderHomeSetupCard();
-    renderFaturasView();
-    if (ui.tab === 'relatorios') renderRelatoriosView();
 
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.tab);
@@ -4716,6 +4779,144 @@
         }
       }
     }
+  }
+
+  function openKpiDetailModal(kind) {
+    const summary = C.calcMonthSummary(state, ui.year, ui.month, ui.ownerFilter);
+    const monthTitle = `${C.MONTHS[ui.month].name} de ${ui.year}`;
+    const titleEl = document.getElementById('kpiDetailTitle');
+    const descEl = document.getElementById('kpiDetailDesc');
+    const bodyEl = document.getElementById('kpiDetailBody');
+    const actionsEl = document.getElementById('kpiDetailActions');
+
+    if (kind === 'bills') {
+      const pending = summary.pendingBills || [];
+      titleEl.textContent = `A pagar · ${monthTitle}`;
+      descEl.textContent = 'Soma das contas fixas de despesa ainda não marcadas como pagas neste mês (cadastradas na aba Contas).';
+      if (!pending.length) {
+        bodyEl.innerHTML = '<div class="empty-txt">Nenhuma conta fixa pendente neste mês.</div>';
+      } else {
+        bodyEl.innerHTML = '<div class="tx-list">' + pending.map((b) => {
+          const ownerLabel = (C.OWNERS.find((o) => o.id === (b.owner || 'casal')) || C.OWNERS[0]).label;
+          return `
+            <div class="tx-row">
+              <div class="tx-main">
+                <div class="tx-desc">${C.escapeHtml(b.name)}</div>
+                <div class="tx-meta">
+                  <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
+                  <span>${C.escapeHtml(formatBillScheduleMeta(b))}</span>
+                </div>
+              </div>
+              <div class="tx-right">
+                <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
+                <div class="tx-actions">
+                  <button type="button" class="btn-sm" data-kpi-pay-bill="${C.escapeHtml(b.id)}">Pagar</button>
+                  <button type="button" class="btn-sm" data-kpi-edit-bill="${C.escapeHtml(b.id)}">Editar</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('') + `</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;margin-top:10px;border-top:1px solid var(--line);font-weight:700;">
+            <span>Total a pagar (${pending.length} ${pending.length === 1 ? 'conta' : 'contas'})</span>
+            <span class="serif" style="font-size:17px;">${C.escapeHtml(C.formatBRL(summary.aPagarCents))}</span>
+          </div>`;
+      }
+      actionsEl.innerHTML = '<button type="button" class="btn" id="btnKpiGoContas" style="flex:1;">Abrir aba Contas</button>';
+    } else {
+      const det = summary.investedDetails || { items: [], totalInvestedCents: 0 };
+      titleEl.textContent = `Investido · ${monthTitle}`;
+      descEl.textContent = 'Soma dos aportes feitos em Investimentos (Tesouro Renda+, CDBs, Santander, Inter, XP), lançamentos na categoria Investimentos no Extrato e aportes em Metas neste mês.';
+      if (!det.items.length) {
+        bodyEl.innerHTML = `
+          <div class="empty-txt" style="text-align:left;line-height:1.5;">
+            Nenhum aporte registrado em ${C.escapeHtml(monthTitle)} ainda.<br><br>
+            <strong>Como lançar:</strong><br>
+            1) Em <strong>Metas → Investimentos</strong>, toque em <strong>+ Aportar</strong> no seu ativo (Renda+, Santander, CDB…), ou<br>
+            2) No botão <strong>+</strong>, faça um lançamento escolhendo a categoria <strong>Investimentos</strong>.
+          </div>
+        `;
+      } else {
+        bodyEl.innerHTML = '<div class="tx-list">' + det.items.map((it) => {
+          const ownerLabel = (C.OWNERS.find((o) => o.id === (it.owner || 'casal')) || C.OWNERS[0]).label;
+          return `
+            <div class="tx-row">
+              <div class="tx-main">
+                <div class="tx-desc">${C.escapeHtml(it.label)}</div>
+                <div class="tx-meta">
+                  <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
+                  <span>${C.escapeHtml(it.sub)} · ${C.escapeHtml(C.formatDateBR(it.date))}</span>
+                </div>
+              </div>
+              <div class="tx-right">
+                <div class="tx-amt">${C.escapeHtml(formatSignedBRL(it.amountCents))}</div>
+              </div>
+            </div>
+          `;
+        }).join('') + `</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;margin-top:10px;border-top:1px solid var(--line);font-weight:700;">
+            <span>Total investido no mês</span>
+            <span class="serif" style="font-size:17px;">${C.escapeHtml(C.formatBRL(det.totalInvestedCents))}</span>
+          </div>`;
+      }
+      actionsEl.innerHTML = `
+        <button type="button" class="btn-ghost" id="btnKpiLaunchInvestTx" style="flex:1;">+ Lançar no Extrato</button>
+        <button type="button" class="btn" id="btnKpiGoInvestments" style="flex:1;">Aportar em Investimentos</button>
+      `;
+    }
+
+    document.getElementById('kpiDetailModal').classList.remove('hidden');
+  }
+
+  function openInvestmentMoveModal(invId, moveType) {
+    const inv = (state.investments || []).find((x) => x.id === invId);
+    if (!inv) return;
+    ui.invMoveType = moveType === 'withdraw' ? 'withdraw' : 'deposit';
+    document.getElementById('invMoveError').classList.add('hidden');
+    document.getElementById('invMoveId').value = inv.id;
+    document.getElementById('invMoveTitle').textContent = `${ui.invMoveType === 'withdraw' ? 'Resgatar de' : 'Aportar em'} · ${inv.name}`;
+    document.getElementById('invMoveAmount').value = '';
+    document.getElementById('invMoveDate').value = defaultDateForPeriod();
+    document.getElementById('invMoveNote').value = '';
+    document.querySelectorAll('[data-inv-move-type]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.invMoveType === ui.invMoveType);
+    });
+    document.getElementById('investmentMoveModal').classList.remove('hidden');
+    document.getElementById('invMoveAmount').focus();
+  }
+
+  function deleteInvestmentContribution(invId, contribId) {
+    const inv = (state.investments || []).find((x) => x.id === invId);
+    if (!inv || !Array.isArray(inv.contributions)) return;
+    const idx = inv.contributions.findIndex((c) => c.id === contribId);
+    if (idx === -1) return;
+    const [removed] = inv.contributions.splice(idx, 1);
+    if (removed) {
+      if (removed.type === 'withdraw') {
+        inv.amountCents = Math.max(1, (inv.amountCents || 0) + removed.amountCents);
+      } else {
+        inv.investedCents = Math.max(1, (inv.investedCents || 0) - removed.amountCents);
+        inv.amountCents = Math.max(1, (inv.amountCents || 0) - removed.amountCents);
+      }
+      const todayISO = C.localDateISO(new Date());
+      inv.history = Array.isArray(inv.history) ? inv.history.slice() : [];
+      const hi = inv.history.findIndex((p) => p && p.date === todayISO);
+      const pt = { date: todayISO, investedCents: inv.investedCents, amountCents: inv.amountCents };
+      if (hi !== -1) inv.history[hi] = pt;
+      else inv.history.push(pt);
+    }
+    saveState();
+    render();
+    showUndoToast('Movimentação removida.', () => {
+      if (!removed) return;
+      inv.contributions.splice(idx, 0, removed);
+      if (removed.type === 'withdraw') {
+        inv.amountCents = Math.max(1, (inv.amountCents || 0) - removed.amountCents);
+      } else {
+        inv.investedCents = (inv.investedCents || 0) + removed.amountCents;
+        inv.amountCents = (inv.amountCents || 0) + removed.amountCents;
+      }
+    });
   }
 
   function renderHomeSetupCard() {
@@ -6076,6 +6277,21 @@
     }
   }
 
+  let jsQrLoadPromise = null;
+  function ensureJsQrLoaded() {
+    if (typeof window.jsQR === 'function') return Promise.resolve(true);
+    if (jsQrLoadPromise) return jsQrLoadPromise;
+    jsQrLoadPromise = new Promise((resolve) => {
+      const sc = document.createElement('script');
+      sc.src = './vendor/jsqr.min.js';
+      sc.async = true;
+      sc.onload = () => resolve(typeof window.jsQR === 'function');
+      sc.onerror = () => { jsQrLoadPromise = null; resolve(false); };
+      document.head.appendChild(sc);
+    });
+    return jsQrLoadPromise;
+  }
+
   async function startQrCamera() {
     const statusEl = document.getElementById('qrStatusMsg');
     const video = document.getElementById('qrVideo');
@@ -6084,6 +6300,7 @@
       return;
     }
     stopQrCamera();
+    if (!window.BarcodeDetector) ensureJsQrLoaded();
     try {
       let stream;
       try {
@@ -6164,6 +6381,7 @@
         }
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (typeof window.jsQR !== 'function') await ensureJsQrLoaded();
         if (!ctx || typeof window.jsQR !== 'function') {
           statusEl.textContent = 'Leitor de foto indisponível; cole o link da SEFAZ abaixo.';
           return;
@@ -6915,6 +7133,61 @@
       if (delHist) {
         const [goalId, entryId] = delHist.dataset.delHist.split(':');
         deleteGoalHistoryEntry(goalId, entryId);
+        return;
+      }
+      const homeKpiDetail = e.target.closest('[data-home-kpi-detail]');
+      if (homeKpiDetail) {
+        openKpiDetailModal(homeKpiDetail.dataset.homeKpiDetail);
+        return;
+      }
+      const kpiPayBill = e.target.closest('[data-kpi-pay-bill]');
+      if (kpiPayBill) {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        handleToggleBill(kpiPayBill.dataset.kpiPayBill);
+        return;
+      }
+      const kpiEditBill = e.target.closest('[data-kpi-edit-bill]');
+      if (kpiEditBill) {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        const b = (state.bills || []).find((x) => x.id === kpiEditBill.dataset.kpiEditBill);
+        if (b) openBillModal(b);
+        return;
+      }
+      if (e.target.id === 'btnKpiGoContas') {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        ui.tab = 'contas';
+        render();
+        scrollActiveNavIntoView();
+        return;
+      }
+      if (e.target.id === 'btnKpiGoInvestments') {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        ui.tab = 'metas';
+        ui.goalsSubTab = 'investimentos';
+        saveUiPrefs();
+        render();
+        scrollActiveNavIntoView();
+        return;
+      }
+      if (e.target.id === 'btnKpiLaunchInvestTx') {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        openTxModal(null);
+        document.getElementById('txCategory').value = 'investimentos';
+        ui.txCategoryManual = true;
+        syncChipSelect(document.getElementById('txCategory'));
+        document.getElementById('txDescription').focus();
+        return;
+      }
+      const invMoveBtn = e.target.closest('[data-inv-move]');
+      if (invMoveBtn) {
+        const [invId, mType] = invMoveBtn.dataset.invMove.split(':');
+        openInvestmentMoveModal(invId, mType);
+        return;
+      }
+      const delInvContrib = e.target.closest('[data-del-inv-contrib]');
+      if (delInvContrib) {
+        const [invId, contribId] = delInvContrib.dataset.delInvContrib.split(':');
+        deleteInvestmentContribution(invId, contribId);
         return;
       }
       const homeGoTab = e.target.closest('[data-home-go-tab]');
@@ -7998,6 +8271,75 @@
       }
       saveState();
       document.getElementById('investmentModal').classList.add('hidden');
+      render();
+    });
+
+    // Modal Detalhamento de KPI (A pagar / Investido) e Aporte em Investimento
+    document.getElementById('btnCloseKpiDetailModal').addEventListener('click', () => document.getElementById('kpiDetailModal').classList.add('hidden'));
+    document.getElementById('kpiDetailModal').addEventListener('click', (e) => {
+      if (e.target.id === 'kpiDetailModal') document.getElementById('kpiDetailModal').classList.add('hidden');
+    });
+    document.getElementById('btnCloseInvMoveModal').addEventListener('click', () => document.getElementById('investmentMoveModal').classList.add('hidden'));
+    document.getElementById('investmentMoveModal').addEventListener('click', (e) => {
+      if (e.target.id === 'investmentMoveModal') document.getElementById('investmentMoveModal').classList.add('hidden');
+    });
+    document.querySelectorAll('[data-inv-move-type]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.invMoveType = btn.dataset.invMoveType === 'withdraw' ? 'withdraw' : 'deposit';
+        document.querySelectorAll('[data-inv-move-type]').forEach((b) => b.classList.toggle('active', b === btn));
+        const inv = (state.investments || []).find((x) => x.id === document.getElementById('invMoveId').value);
+        if (inv) {
+          document.getElementById('invMoveTitle').textContent = `${ui.invMoveType === 'withdraw' ? 'Resgatar de' : 'Aportar em'} · ${inv.name}`;
+        }
+      });
+    });
+    document.getElementById('invMoveForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('invMoveError');
+      const invId = document.getElementById('invMoveId').value;
+      const amountCents = C.parseBRL(document.getElementById('invMoveAmount').value);
+      const date = document.getElementById('invMoveDate').value;
+      const note = document.getElementById('invMoveNote').value.trim().slice(0, 80);
+      const inv = (state.investments || []).find((x) => x.id === invId);
+      if (!inv) return;
+      if (!amountCents) {
+        errEl.textContent = 'Informe um valor válido maior que zero.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!C.isValidDateISO(date)) {
+        errEl.textContent = 'Informe uma data válida.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (ui.invMoveType === 'withdraw' && amountCents >= (inv.amountCents || 0)) {
+        errEl.textContent = 'O resgate não pode ser igual ou maior que o valor atual (use Excluir se zerou o ativo).';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      inv.contributions = Array.isArray(inv.contributions) ? inv.contributions : [];
+      inv.contributions.push({
+        id: 'invc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        type: ui.invMoveType,
+        amountCents,
+        date,
+        note,
+        createdAt: Date.now()
+      });
+      if (ui.invMoveType === 'withdraw') {
+        inv.amountCents = Math.max(1, (inv.amountCents || 0) - amountCents);
+      } else {
+        inv.investedCents = (inv.investedCents || 0) + amountCents;
+        inv.amountCents = (inv.amountCents || 0) + amountCents;
+      }
+      inv.history = Array.isArray(inv.history) ? inv.history.slice() : [];
+      const existingPt = inv.history.findIndex((p) => p && p.date === date);
+      const pt = { date, investedCents: inv.investedCents, amountCents: inv.amountCents };
+      if (existingPt !== -1) inv.history[existingPt] = pt;
+      else inv.history.push(pt);
+      inv.history.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      saveState();
+      document.getElementById('investmentMoveModal').classList.add('hidden');
       render();
     });
 
@@ -9206,18 +9548,27 @@
     if (window.location.hash === '#contas') ui.tab = 'contas';
   }
 
+  // Ativa Google Fonts sem bloquear o primeiro paint (compatível com CSP)
+  const gfLink = document.getElementById('googleFontsLink');
+  if (gfLink) gfLink.media = 'all';
+
   bindEvents();
   applyAppearance();
   applyTabNavigation();
-  renderSettingsUI();
-  enhanceAllSelects();
   initModalBackGuard();
   applyPrivacyFlags();
   render();
   scrollActiveNavIntoView(true);
   registerSW();
   updatePrivacyButtons();
-  autoSyncOnOpen();
+  // Adia tarefas não críticas do primeiro frame para abertura instantânea
+  setTimeout(() => {
+    enhanceAllSelects();
+    if (ui.tab === 'backup') renderSettingsUI();
+  }, 40);
+  setTimeout(() => {
+    autoSyncOnOpen();
+  }, 0);
   if (THEME_MEDIA) {
     const onThemeChange = () => {
       if (ui.theme !== 'auto') return;

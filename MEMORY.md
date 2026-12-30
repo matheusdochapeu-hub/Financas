@@ -8,6 +8,27 @@
 
 ---
 
+## [2026-12-30 14:49] - Card Investido no mês (com + Aportar), detalhamento de A pagar e performance (`financas-pwa-v51`)
+
+### Alterações
+- **Card `◎ Investido` no Início (`core.js`, `index.html`, `app.js`):** o card `◎ Guardado` passou a se chamar **`◎ Investido`** e soma automaticamente: (1) lançamentos no Extrato com categoria `investimentos` (sem descontar em duplicidade do *Livre para gastar*), (2) aportes/resgates feitos diretamente nos investimentos (`inv.contributions` via novos botões **`+ Aportar` / `Resgatar`** em cada ativo da aba Metas → Investimentos) e (3) aportes em Metas no mês (`C.calcInvestedMonthDetails`).
+- **Detalhamento instantâneo de `⏳ A pagar` e `◎ Investido` (`index.html`, `app.js`):** ambos os cartões no topo do Início agora são clicáveis e abrem `#kpiDetailModal` mostrando item por item exatamente o que está sendo somado naquele mês (com botões rápidos `Pagar`, `Editar`, `+ Lançar no Extrato` e `Aportar em Investimentos`), além de subtexto com a contagem real de contas fixas pendentes e aportes do mês.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v51`; **50/50 testes passando** em `tests/core.test.js`.
+
+---
+
+## [2026-12-30 14:43] - Otimização de performance: abertura instantânea, render sob demanda e sync paralelo (`financas-pwa-v50`)
+
+### Alterações
+- **Service Worker Stale-While-Revalidate (`sw.js`):** o app shell agora abre instantaneamente do cache local e revalida os arquivos em segundo plano, eliminando o bloqueio de rede (~940 KB) em cada abertura; `vendor/jsqr.min.js` removido da fila bloqueante inicial.
+- **Carregamento não bloqueante (`index.html`, `app.js`):** `vendor/jsqr.min.js` (128 KB) passou a ser carregado sob demanda (`ensureJsQrLoaded`) apenas ao abrir o leitor de QR Code; Google Fonts alterado para `media="print"` promovido via JS (`#googleFontsLink`), compatível com CSP `script-src 'self'`.
+- **Renderização sob demanda por aba (`app.js`):** `render()` agora calcula e monta somente a aba ativa (`ui.tab`), evitando recalcular Extrato, Orçamento, Metas/Gráficos, Contas/Calendário, VA & VR e Cartões ocultos a cada clique ou sync; `syncAllChipSelects()` restrito à aba ativa e modais abertos; `enhanceAllSelects()` e `autoSyncOnOpen()` adiados para depois do primeiro paint.
+- **Sync paralelo e menos re-renders (`app.js`):** `autoSyncOnOpen()` executa `syncMainCloud` e `syncScarletFisio` em paralelo (`Promise.allSettled`); `syncScarletFisio(true)` não força re-render quando nada mudou.
+- **Memoização de feriados (`core.js`, `benefits.js`):** `getNationalBankingHolidays`, `getHolidaysSaoCarlos`, `getHolidaysDetailed` e `getHolidaysByDate` cacheados por ano em `Map`.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v50`; **49/49 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 14:30] - VA, VR, Fatura atual e Ganhos da Scarlet no topo da tela Início (`financas-pwa-v49`)
 
 ### Alterações

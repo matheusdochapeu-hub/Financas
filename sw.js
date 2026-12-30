@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v49';
+const CACHE_NAME = 'financas-pwa-v51';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,6 @@ const STATIC_ASSETS = [
   './faturas.js',
   './fisio.js',
   './app.js',
-  './vendor/jsqr.min.js',
   './manifest.json',
   './icons/favicon.svg',
   './icons/icon-192.png',
@@ -57,18 +56,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Stale-While-Revalidate para o app shell: abre instantaneamente do cache e atualiza em segundo plano
   const isAppShell = req.mode === 'navigate' || /\.(?:html|js|json)$/i.test(new URL(url).pathname);
   if (isAppShell) {
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.status === 200) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => caches.match(req).then((c) => c || caches.match('./index.html')))
+      caches.match(req).then((cached) => {
+        const networkUpdate = fetch(req)
+          .then((res) => {
+            if (res && res.status === 200) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => cached || caches.match('./index.html'));
+        if (cached) {
+          event.waitUntil(networkUpdate.catch(() => {}));
+          return cached;
+        }
+        return networkUpdate;
+      })
     );
     return;
   }

@@ -16,7 +16,7 @@
   <link rel="manifest" href="./manifest.json">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link id="googleFontsLink" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print">
   <style>
     :root {
       color-scheme: light;
@@ -1525,16 +1525,16 @@
                 <div class="kpi-lbl">↓ Saiu</div>
                 <div id="kpiSaiu" class="kpi-val serif">R$ 0,00</div>
               </div>
-              <div class="kpi-card yellow">
-                <div class="kpi-lbl">◎ Guardado</div>
+              <button type="button" class="kpi-card yellow" id="kpiGuardadoCard" data-home-kpi-detail="invested">
+                <div class="kpi-lbl">◎ Investido</div>
                 <div id="kpiGuardado" class="kpi-val serif">R$ 0,00</div>
-                <div class="kpi-sub">em metas no mês</div>
-              </div>
-              <div class="kpi-card orange">
+                <div id="kpiGuardadoSub" class="kpi-sub">aportes no mês · toque para ver</div>
+              </button>
+              <button type="button" class="kpi-card orange" id="kpiAPagarCard" data-home-kpi-detail="bills">
                 <div class="kpi-lbl">⏳ A pagar</div>
                 <div id="kpiAPagar" class="kpi-val serif">R$ 0,00</div>
-                <div class="kpi-sub">contas fixas no mês</div>
-              </div>
+                <div id="kpiAPagarSub" class="kpi-sub">contas fixas · toque para ver</div>
+              </button>
             </div>
 
             <div class="kpi-grid kpi-grid-secondary" id="homeQuickHighlights">
@@ -3293,6 +3293,53 @@
     </div>
   </div>
 
+  <!-- Modal: Detalhamento de A pagar / Investido no mês -->
+  <div id="kpiDetailModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="kpiDetailTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="kpiDetailTitle" class="card-title serif">Detalhamento</h2>
+        <button type="button" class="btn-sm" id="btnCloseKpiDetailModal">Fechar</button>
+      </div>
+      <p id="kpiDetailDesc" class="page-sub" style="margin-top:0;"></p>
+      <div id="kpiDetailBody"></div>
+      <div id="kpiDetailActions" class="modal-foot" style="margin-top:12px;"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Aportar / Resgatar em Investimento -->
+  <div id="investmentMoveModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="invMoveTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="invMoveTitle" class="card-title serif">Aportar em investimento</h2>
+        <button type="button" class="btn-sm" id="btnCloseInvMoveModal">Fechar</button>
+      </div>
+      <form id="invMoveForm" novalidate>
+        <input type="hidden" id="invMoveId">
+        <div class="field">
+          <label>Movimento</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-inv-move-type="deposit">+ Aportar</button>
+            <button type="button" class="seg-btn" data-inv-move-type="withdraw">− Resgatar</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="invMoveAmount">Valor</label>
+          <input id="invMoveAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="invMoveDate">Data</label>
+          <input id="invMoveDate" class="input" type="date" required>
+        </div>
+        <div class="field">
+          <label for="invMoveNote">Observação (opcional)</label>
+          <input id="invMoveNote" class="input" type="text" maxlength="80" placeholder="Ex.: Aporte mensal, 13º, rendimento">
+        </div>
+        <div id="invMoveError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Confirmar</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal: Instalar PWA -->
   <div id="installHelpModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="installHelpTitle">
     <div class="modal-box">
@@ -3318,7 +3365,6 @@
     <button type="button" id="btnUndoDelete">Desfazer</button>
   </div>
 
-  <script src="./vendor/jsqr.min.js"></script>
   <script src="./core.js"></script>
   <script src="./benefits.js"></script>
   <script src="./faturas.js"></script>
