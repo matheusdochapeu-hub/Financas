@@ -498,6 +498,24 @@ test('categorias personalizadas de receita e gasto sobrevivem ao backup e aos or
   assert.equal(info.label, 'Freela');
 });
 
+test('categorias padrão do Faturas podem ser renomeadas e persistem no backup', () => {
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  f.categoryEdits = { alim: { label: 'Mercado & Feira', emoji: '🍽️', color: '#2E7D32' } };
+
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.faturas.categoryEdits.alim.label, 'Mercado & Feira');
+  const cats = F.getAllCategories(res.state.faturas);
+  const alim = cats.find((c) => c.id === 'alim');
+  assert.equal(alim.label, 'Mercado & Feira');
+  assert.equal(alim.isDefault, true);
+
+  const merged = F.mergeFaturasBackupPayload(C.createEmptyState(), JSON.stringify({ categoryEdits: { moda: { label: 'Roupas', color: '#C2185B' } } }));
+  assert.equal(merged.ok, true);
+  assert.equal(merged.state.faturas.categoryEdits.moda.label, 'Roupas');
+});
+
 test('categorias padrão podem ser renomeadas e trocar de cor mantendo o mesmo id', () => {
   const state = C.createEmptyState();
   state.categoryEdits = { casa: { label: 'Lar', color: '#123456' } };

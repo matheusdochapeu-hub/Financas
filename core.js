@@ -779,7 +779,8 @@
       userCategories: [],
       userCatRules: [],
       itemCatMap: {},
-      itemNotes: {}
+      itemNotes: {},
+      categoryEdits: {}
     };
     if (raw.profile && typeof raw.profile === 'object') {
       ['meta', 'selic', 'cambio', 'milhas', 'milhaVal'].forEach((k) => {
@@ -861,6 +862,19 @@
     if (raw.itemNotes && typeof raw.itemNotes === 'object' && !Array.isArray(raw.itemNotes)) {
       for (const k of Object.keys(raw.itemNotes)) {
         out.itemNotes[String(k).slice(0, 180)] = String(raw.itemNotes[k]).slice(0, 240);
+      }
+    }
+    if (raw.categoryEdits && typeof raw.categoryEdits === 'object' && !Array.isArray(raw.categoryEdits)) {
+      const validIds = new Set(['alim', 'moda', 'saude', 'casa', 'servicos', 'pets', 'transp', 'compras', 'invest', 'outros']);
+      for (const id of Object.keys(raw.categoryEdits)) {
+        if (!validIds.has(id)) continue;
+        const e = raw.categoryEdits[id];
+        if (!e || typeof e !== 'object') continue;
+        const entry = {};
+        if (e.label || e.name) entry.label = String(e.label || e.name).slice(0, 80);
+        if (e.emoji) entry.emoji = String(e.emoji).slice(0, 8);
+        if (e.color) entry.color = String(e.color).slice(0, 16);
+        if (Object.keys(entry).length) out.categoryEdits[id] = entry;
       }
     }
     return out;

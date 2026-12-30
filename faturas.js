@@ -199,7 +199,8 @@
       userCategories: [],
       userCatRules: [],
       itemCatMap: {},
-      itemNotes: {}
+      itemNotes: {},
+      categoryEdits: {}
     };
   }
 
@@ -220,7 +221,8 @@
         userCategories: Array.isArray(state.faturas.userCategories) ? state.faturas.userCategories : [],
         userCatRules: Array.isArray(state.faturas.userCatRules) ? state.faturas.userCatRules : [],
         itemCatMap: state.faturas.itemCatMap && typeof state.faturas.itemCatMap === 'object' ? state.faturas.itemCatMap : {},
-        itemNotes: state.faturas.itemNotes && typeof state.faturas.itemNotes === 'object' ? state.faturas.itemNotes : {}
+        itemNotes: state.faturas.itemNotes && typeof state.faturas.itemNotes === 'object' ? state.faturas.itemNotes : {},
+        categoryEdits: state.faturas.categoryEdits && typeof state.faturas.categoryEdits === 'object' && !Array.isArray(state.faturas.categoryEdits) ? state.faturas.categoryEdits : {}
       };
     }
     return state.faturas;
@@ -376,7 +378,21 @@
   // ---- Categorização Universal (4 níveis de precedência) ----
   function getAllCategories(faturas) {
     const map = new Map();
-    DEFAULT_CATEGORIES.forEach((c) => map.set(c.id, { ...c, isDefault: true }));
+    const edits = faturas && faturas.categoryEdits && typeof faturas.categoryEdits === 'object' && !Array.isArray(faturas.categoryEdits)
+      ? faturas.categoryEdits
+      : {};
+    DEFAULT_CATEGORIES.forEach((c) => {
+      const e = edits[c.id] || {};
+      const label = e.label ? String(e.label).slice(0, 80) : c.label;
+      map.set(c.id, {
+        ...c,
+        name: label,
+        label,
+        emoji: e.emoji ? String(e.emoji).slice(0, 8) : c.emoji,
+        color: e.color && /^#[0-9a-fA-F]{3,8}$/.test(String(e.color)) ? e.color : c.color,
+        isDefault: true
+      });
+    });
     ((faturas && faturas.userCategories) || []).forEach((uc) => {
       if (uc && uc.id) {
         const lbl = String(uc.label || uc.name || 'Categoria').slice(0, 80);
@@ -808,6 +824,13 @@
     const catMapIn = parsed.itemCatMap || parsed.catOverrides;
     if (catMapIn && typeof catMapIn === 'object') Object.assign(f.itemCatMap, catMapIn);
     if (parsed.itemNotes && typeof parsed.itemNotes === 'object') Object.assign(f.itemNotes, parsed.itemNotes);
+    if (parsed.categoryEdits && typeof parsed.categoryEdits === 'object' && !Array.isArray(parsed.categoryEdits)) {
+      f.categoryEdits = f.categoryEdits && typeof f.categoryEdits === 'object' ? f.categoryEdits : {};
+      Object.keys(parsed.categoryEdits).forEach((id) => {
+        const e = parsed.categoryEdits[id];
+        if (e && typeof e === 'object') f.categoryEdits[id] = { ...f.categoryEdits[id], ...e };
+      });
+    }
 
     return {
       ok: true,

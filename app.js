@@ -4883,8 +4883,8 @@
         const emojiEl = document.getElementById('newCatEmoji');
         const colorEl = document.getElementById('newCatColor');
         const labelEl = document.getElementById('newCatLabel');
-        const customs = f.userCategories || [];
-        const editing = editId ? customs.find((c) => c.id === editId) : null;
+        const allCategories = F.getAllCategories(f);
+        const editing = editId ? allCategories.find((c) => c.id === editId) : null;
         document.getElementById('faturaNewCatForm').reset();
         document.getElementById('faturaNewCatEditId').value = editing ? editing.id : '';
         document.getElementById('faturaNewCatTitle').textContent = editing ? 'Editar categoria de gastos' : 'Nova categoria de gastos';
@@ -4893,14 +4893,15 @@
         colorEl.value = editing ? (editing.color || '#B5542E') : '#B5542E';
         labelEl.value = editing ? (editing.label || editing.name || '') : '';
         const existing = document.getElementById('faturaNewCatExisting');
-        existing.innerHTML = customs.length
-          ? customs.map((c) => `<button type="button" class="btn-sm" data-edit-fatura-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label || c.name || 'Categoria')}</button>`).join('')
-          : '<span class="page-sub" style="margin:0;">Nenhuma categoria personalizada ainda.</span>';
+        existing.innerHTML = allCategories.length
+          ? allCategories.map((c) => `<button type="button" class="btn-sm${editing && editing.id === c.id ? ' active' : ''}" data-edit-fatura-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label || c.name || 'Categoria')}</button>`).join('')
+          : '<span class="page-sub" style="margin:0;">Nenhuma categoria cadastrada.</span>';
         document.getElementById('faturaNewCatModal').classList.remove('hidden');
         labelEl.focus();
       }
 
       document.getElementById('btnFaturaNewCat').addEventListener('click', () => openFaturaNewCatModal(''));
+      document.getElementById('btnEditGastosCategories').addEventListener('click', () => openFaturaNewCatModal(''));
       document.getElementById('faturaNewCatExisting').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-edit-fatura-cat]');
         if (btn) openFaturaNewCatModal(btn.dataset.editFaturaCat);
@@ -4914,12 +4915,18 @@
         const color = document.getElementById('newCatColor').value || '#B5542E';
         const editId = document.getElementById('faturaNewCatEditId').value;
         if (editId) {
-          const target = (f.userCategories || []).find((c) => c.id === editId);
-          if (target) {
-            target.label = label;
-            target.name = label;
-            target.emoji = emoji;
-            target.color = color;
+          const existing = F.getAllCategories(f).find((c) => c.id === editId);
+          if (existing && existing.isDefault) {
+            f.categoryEdits = f.categoryEdits && typeof f.categoryEdits === 'object' ? f.categoryEdits : {};
+            f.categoryEdits[editId] = { label, emoji, color };
+          } else {
+            const target = (f.userCategories || []).find((c) => c.id === editId);
+            if (target) {
+              target.label = label;
+              target.name = label;
+              target.emoji = emoji;
+              target.color = color;
+            }
           }
         } else {
           f.userCategories.push({

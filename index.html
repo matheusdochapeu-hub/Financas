@@ -860,8 +860,11 @@
     .category-manage-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
     .category-manage-row:first-child { border-top: 0; }
     .category-manage-row .cat-tag { overflow-wrap: anywhere; }
-    .fatura-cat-existing { display: flex; flex-wrap: wrap; gap: 6px; }
+    .field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+    .field-label-row label { margin: 0; }
+    .fatura-cat-existing { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow-y: auto; }
     .fatura-cat-existing .btn-sm { min-height: 36px; }
+    .fatura-cat-existing .btn-sm.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-hover); }
     .input-with-action .btn-sm { flex: 0 0 auto; white-space: nowrap; }
     .month-nav { display: flex; gap: 6px; align-items: center; }
     .month-nav .btn-sm { min-width: 40px; min-height: 38px; font-size: 15px; }
@@ -1484,7 +1487,10 @@
                   <select id="gastosMonthSelect" class="select"></select>
                 </div>
                 <div class="field">
-                  <label for="gastosCatSelect">Categoria</label>
+                  <div class="field-label-row">
+                    <label for="gastosCatSelect">Categoria</label>
+                    <button type="button" class="btn-sm" id="btnEditGastosCategories">Editar nomes</button>
+                  </div>
                   <select id="gastosCatSelect" class="select"></select>
                 </div>
                 <div class="field">
@@ -2231,6 +2237,11 @@
       </div>
       <form id="faturaNewCatForm" novalidate>
         <input type="hidden" id="faturaNewCatEditId">
+        <div class="field" id="faturaNewCatExistingWrap">
+          <label>Categorias existentes</label>
+          <div class="page-sub" style="margin:0 0 6px;">Toque em uma categoria para editar o nome, o ícone ou a cor.</div>
+          <div id="faturaNewCatExisting" class="fatura-cat-existing"></div>
+        </div>
         <div class="seg-row">
           <div class="field">
             <label for="newCatEmoji">Ícone / Emoji</label>
@@ -2244,10 +2255,6 @@
         <div class="field">
           <label for="newCatLabel">Nome da categoria</label>
           <input id="newCatLabel" class="input" type="text" maxlength="36" required placeholder="Ex.: Viagens, Obra, Faculdade">
-        </div>
-        <div class="field" id="faturaNewCatExistingWrap">
-          <label>Categorias personalizadas</label>
-          <div id="faturaNewCatExisting" class="fatura-cat-existing"></div>
         </div>
         <button type="submit" class="btn" id="btnSaveFaturaCat" style="width:100%;margin-top:8px;">Criar categoria</button>
       </form>
