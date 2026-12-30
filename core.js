@@ -425,22 +425,79 @@
     return next;
   }
 
-  function calcBudgetStatusList(state, year, month, ownerFilter) {
+  function mapFaturaCategoryToExpenseId(fCat, expenseCategories) {
+    const validIds = new Set((expenseCategories || []).map((c) => c.id));
+    if (fCat && fCat.id && validIds.has(fCat.id)) return fCat.id;
+    const rawLabel = String((fCat && (fCat.label || fCat.name)) || '').trim().toLowerCase();
+    if (rawLabel) {
+      const byLabel = (expenseCategories || []).find((c) => String(c.label || '').trim().toLowerCase() === rawLabel);
+      if (byLabel) return byLabel.id;
+    }
+    if (fCat && fCat.coreCat && validIds.has(fCat.coreCat)) return fCat.coreCat;
+    const fallback = {
+      alim: 'alimentacao',
+      transp: 'carro',
+      compras: 'lazer',
+      moda: 'lazer',
+      saude: 'saude',
+      casa: 'casa',
+      servicos: 'casa',
+      pets: 'pets',
+      invest: 'investimentos',
+      outros: 'casa'
+    };
+    const mapped = fCat && fCat.id ? fallback[fCat.id] : '';
+    if (mapped && validIds.has(mapped)) return mapped;
+    return validIds.has('casa') ? 'casa' : ((expenseCategories[0] && expenseCategories[0].id) || 'casa');
+  }
+
+  function calcBudgetStatusList(state, year, month, ownerFilter, faturasApi) {
+    const expenseCategories = getCategories(state, 'expense');
     const list = filterTransactions(state.transactions, year, month, ownerFilter);
-    const spentByCat = new Map();
+    const extratoByCat = new Map();
     for (const tx of list) {
       if (tx.type === 'expense') {
-        spentByCat.set(tx.category, (spentByCat.get(tx.category) || 0) + tx.amountCents);
+        extratoByCat.set(tx.category, (extratoByCat.get(tx.category) || 0) + tx.amountCents);
       }
     }
 
-    return getCategories(state, 'expense').map((cat) => {
-      const spentCents = spentByCat.get(cat.id) || 0;
+    const cardByCat = new Map();
+    const includeSharedCard = !ownerFilter || ownerFilter === 'todos' || ownerFilter === 'casal';
+    let fatApi = faturasApi || (root && root.FinancasFaturas) || null;
+    if (!fatApi && typeof module !== 'undefined' && module.exports && typeof require === 'function') {
+      try {
+        fatApi = require('./faturas.js');
+      } catch (_) {
+        fatApi = null;
+      }
+    }
+    if (includeSharedCard && state && state.faturas && fatApi && typeof fatApi.getMonthItems === 'function') {
+      const mIdx = fatApi.monthKeyToMIdx(getMonthKey(year, month));
+      const items = fatApi.getMonthItems(state.faturas, mIdx);
+      for (const it of items) {
+        if (!it || it.isSimul) continue;
+        const cents = Math.round((Number(it.val) || 0) * 100);
+        if (cents <= 0) continue;
+        const scopeKey = typeof fatApi.overKey === 'function' ? fatApi.overKey(it.desc, mIdx) : `${it.desc}__${mIdx}`;
+        const fCat = typeof fatApi.getItemCategory === 'function'
+          ? fatApi.getItemCategory(state.faturas, it.desc, scopeKey)
+          : null;
+        const targetId = mapFaturaCategoryToExpenseId(fCat, expenseCategories);
+        cardByCat.set(targetId, (cardByCat.get(targetId) || 0) + cents);
+      }
+    }
+
+    return expenseCategories.map((cat) => {
+      const extratoCents = extratoByCat.get(cat.id) || 0;
+      const cardCents = cardByCat.get(cat.id) || 0;
+      const spentCents = extratoCents + cardCents;
       const limitCents = getEffectiveBudgetCents(state.budgets, cat.id, year, month);
       if (limitCents <= 0) {
         return {
           ...cat,
           spentCents,
+          extratoCents,
+          cardCents,
           limitCents: 0,
           pct: 0,
           status: 'none',
@@ -457,7 +514,7 @@
         status = 'warn';
         statusLabel = 'Quase no limite';
       }
-      return { ...cat, spentCents, limitCents, pct, status, statusLabel };
+      return { ...cat, spentCents, extratoCents, cardCents, limitCents, pct, status, statusLabel };
     });
   }
 

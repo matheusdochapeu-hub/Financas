@@ -418,6 +418,7 @@
     .budget-item:first-child { border-top: 0; padding-top: 2px; }
     .budget-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .budget-vals { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); margin: 6px 0; }
+    .budget-sub { font-size: 11.5px; color: var(--muted); margin: -2px 0 6px; }
     .bar-track { height: 9px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; transition: width .2s; }
     .status-badge {
@@ -895,6 +896,22 @@
     @media (min-width: 700px) { .report-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     .report-kpi-neutral { background: var(--surface); color: var(--text); border-color: var(--line); }
     .report-kpi-main { font-size: 16px; font-weight: 700; margin-top: 3px; overflow-wrap: anywhere; }
+    button.kpi-link {
+      display: block;
+      width: 100%;
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+      transition: transform .12s ease, border-color .15s ease, box-shadow .15s ease;
+    }
+    button.kpi-link:hover { border-color: var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); }
+    button.kpi-link:active { transform: scale(0.985); }
+    button.kpi-link:focus-visible, .report-rank-btn:focus-visible, .report-item-btn:focus-visible, button.corr-link:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .kpi-link .kpi-lbl { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    .kpi-link .kpi-lbl::after { content: '›'; font-size: 15px; line-height: 1; opacity: 0.55; flex-shrink: 0; }
     .report-chart-legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
     .report-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
     .report-chart-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
@@ -907,6 +924,10 @@
     .report-rank-list { display: flex; flex-direction: column; gap: 2px; }
     .report-rank-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(80px, 1.5fr) auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line-soft); }
     .report-rank-row:first-child { border-top: 0; }
+    button.report-rank-btn { width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 8px; padding: 8px 6px; transition: background .15s ease; }
+    button.report-rank-btn:hover { background: var(--accent-soft); }
+    button.report-item-btn { width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 8px; padding-left: 6px; padding-right: 6px; transition: background .15s ease; }
+    button.report-item-btn:hover { background: var(--accent-soft); }
     .report-rank-label { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; font-weight: 600; }
     .report-rank-label .dot { width: 11px; height: 11px; }
     .report-rank-track { min-width: 0; }
@@ -920,6 +941,8 @@
     .report-insights { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--text); }
     .corr-list { display: flex; flex-direction: column; gap: 10px; }
     .corr-item { padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--bg); }
+    button.corr-link { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+    button.corr-link:hover { border-color: var(--accent); background: var(--surface); }
     .corr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 13px; font-weight: 700; }
     .corr-desc { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
     .reports-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -1309,7 +1332,7 @@
             </div>
           </div>
           <p class="page-sub" style="margin-top:0;margin-bottom:14px;">
-            O limite definido em cada categoria vale para os meses seguintes até você alterar.
+            Considera gastos do extrato e do cartão de crédito. O limite definido em cada categoria vale para os meses seguintes até você alterar.
           </p>
           <div class="card">
             <div id="budgetList"></div>

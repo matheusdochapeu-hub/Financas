@@ -766,3 +766,57 @@ test('investimentos: tipo, instituição, valores e meta específica sobrevivem 
   assert.equal(C.getInvestmentType('cdb').label, 'CDB');
   assert.equal(C.getInvestmentType('invalido').id, 'outro');
 });
+
+test('orçamento soma gastos do cartão de crédito por categoria e ignora simulações', () => {
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  // Dez/2026 corresponde ao mês índice 3 no módulo Faturas (Out/2026 = 1, Nov/2026 = 2, Dez/2026 = 3)
+  f.extraItems = [
+    { desc: 'Supermercado Savegnago', val: 450.00, de: 3, ate: 3, tag: 'extra', isExtra: true },
+    { desc: 'Uber Centro', val: 50.00, de: 3, ate: 3, tag: 'extra', isExtra: true }
+  ];
+  f.simItems = [
+    { d: 'iFood Simulado', v: 999.00, de: 3, ate: 3, group: 'Sim', tag: 'sim' }
+  ];
+  state.transactions.push({
+    id: 'tx_feira',
+    type: 'expense',
+    amountCents: 15000,
+    category: 'alimentacao',
+    owner: 'casal',
+    description: 'Feira',
+    date: '2026-12-08',
+    createdAt: 1
+  });
+  state.budgets = C.setCategoryBudgetCents(state.budgets, 'alimentacao', 2026, 11, 60000); // R$ 600
+  state.budgets = C.setCategoryBudgetCents(state.budgets, 'carro', 2026, 11, 5500); // R$ 55
+
+  const all = C.calcBudgetStatusList(state, 2026, 11, 'todos', F);
+  const alim = all.find((x) => x.id === 'alimentacao');
+  assert.equal(alim.extratoCents, 15000);
+  assert.equal(alim.cardCents, 45000);
+  assert.equal(alim.spentCents, 60000);
+  assert.equal(alim.status, 'warn'); // 600 / 600 = 100% (>= 85% -> warn)
+
+  const carro = all.find((x) => x.id === 'carro');
+  assert.equal(carro.cardCents, 5000);
+  assert.equal(carro.spentCents, 5000);
+  assert.equal(carro.status, 'warn'); // 50 / 55 = 90.9% -> warn
+
+  // Nova compra no cartão ultrapassa o limite -> 'over'
+  f.extraItems.push({ desc: 'Restaurante Borelli', val: 100.00, de: 3, ate: 3, tag: 'extra', isExtra: true });
+  const overAll = C.calcBudgetStatusList(state, 2026, 11, 'todos', F);
+  const alimOver = overAll.find((x) => x.id === 'alimentacao');
+  assert.equal(alimOver.cardCents, 55000);
+  assert.equal(alimOver.spentCents, 70000);
+  assert.equal(alimOver.status, 'over');
+
+  // Simulação de R$ 999 não entra no orçamento
+  assert.equal(alim.spentCents, 60000);
+
+  // Filtro individual (Matheus) não mistura gastos do cartão compartilhado do casal
+  const matheusOnly = C.calcBudgetStatusList(state, 2026, 11, 'matheus', F);
+  const alimMatheus = matheusOnly.find((x) => x.id === 'alimentacao');
+  assert.equal(alimMatheus.cardCents, 0);
+  assert.equal(alimMatheus.spentCents, 0);
+});

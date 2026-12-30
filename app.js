@@ -1191,13 +1191,17 @@
   }
 
   function renderBudgets() {
+    if (F) F.ensureFaturasState(state);
     document.getElementById('budgetPeriodLabel').textContent = `${C.MONTHS[ui.month].name} de ${ui.year}`;
-    const items = C.calcBudgetStatusList(state, ui.year, ui.month, ui.ownerFilter);
+    const items = C.calcBudgetStatusList(state, ui.year, ui.month, ui.ownerFilter, F);
     document.getElementById('budgetList').innerHTML = items.map((item) => {
       const barColor = item.status === 'over' ? 'var(--red-fg)' : item.status === 'warn' ? 'var(--yellow-fg)' : item.color;
       const barWidth = item.limitCents > 0 ? Math.min(100, item.pct).toFixed(1) : '0';
       const limitTxt = item.limitCents > 0 ? C.formatBRL(item.limitCents) : 'Sem limite';
       const pctTxt = item.limitCents > 0 ? `${item.pct.toFixed(0)}%` : '—';
+      const breakdownHtml = item.cardCents > 0
+        ? `<div class="budget-sub">Extrato: ${C.escapeHtml(C.formatBRL(item.extratoCents))} · Cartão: ${C.escapeHtml(C.formatBRL(item.cardCents))}</div>`
+        : '';
 
       return `
         <div class="budget-item">
@@ -1212,6 +1216,7 @@
             <span>Gasto: <strong>${C.escapeHtml(C.formatBRL(item.spentCents))}</strong></span>
             <span>Limite: <strong>${C.escapeHtml(limitTxt)}</strong> · ${pctTxt}</span>
           </div>
+          ${breakdownHtml}
           <div class="bar-track">
             <div class="bar-fill" style="width:${barWidth}%;background:${barColor}"></div>
           </div>
@@ -2526,17 +2531,17 @@
     const faturaLabel = data.faturasCount === 1 ? '1 item' : `${data.faturasCount} itens`;
     const beneficioLabel = data.beneficiosCount === 1 ? '1 compra' : `${data.beneficiosCount} compras`;
     const extraKpi = data.investTotalCents > 0
-      ? `<div class="kpi-card green"><div class="kpi-lbl">Patrimônio investido</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.investTotalCents))}</div><div class="kpi-sub">${data.runwayMonths > 0 ? `cobre ~${data.runwayMonths.toFixed(1).replace('.', ',')} meses de gastos` : 'em carteira'}</div></div>`
-      : `<div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Contas fixas no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.fixedBillCents))}</div><div class="kpi-sub">${data.totalExpense > 0 ? ((data.fixedBillCents / data.totalExpense) * 100).toFixed(0) + '% do que saiu' : '—'}</div></div>`;
+      ? `<button type="button" class="kpi-card kpi-link green" data-report-nav="investimentos"><div class="kpi-lbl">Patrimônio investido</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.investTotalCents))}</div><div class="kpi-sub">${data.runwayMonths > 0 ? `cobre ~${data.runwayMonths.toFixed(1).replace('.', ',')} meses de gastos` : 'em carteira'}</div></button>`
+      : `<button type="button" class="kpi-card kpi-link report-kpi-neutral" data-report-nav="contas"><div class="kpi-lbl">Contas fixas no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.fixedBillCents))}</div><div class="kpi-sub">${data.totalExpense > 0 ? ((data.fixedBillCents / data.totalExpense) * 100).toFixed(0) + '% do que saiu' : '—'}</div></button>`;
     host.innerHTML = `
-      <div class="kpi-card green"><div class="kpi-lbl">Entrou no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalIncome))}</div><div class="kpi-sub">${data.months.length} meses</div></div>
-      <div class="kpi-card red"><div class="kpi-lbl">Saiu no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalExpense))}</div><div class="kpi-sub">despesas lançadas</div></div>
-      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Cartão de crédito</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.faturasTotal))}</div><div class="kpi-sub">${faturaLabel}</div></div>
-      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">VA &amp; VR</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.beneficiosTotal))}</div><div class="kpi-sub">${beneficioLabel}${data.avgPurchaseCents > 0 ? ` · média ${C.escapeHtml(C.formatBRL(data.avgPurchaseCents))}` : ''}</div></div>
-      <div class="kpi-card ${data.net >= 0 ? 'green' : 'red'}"><div class="kpi-lbl">Saldo do período</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.net))}</div><div class="kpi-sub">entradas menos saídas do extrato</div></div>
-      <div class="kpi-card yellow"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">${data.goalsPeriodCents > 0 ? `+ ${C.escapeHtml(C.formatBRL(data.goalsPeriodCents))} em metas` : 'do que entrou no extrato'}</div></div>
-      <div class="kpi-card orange"><div class="kpi-lbl">Média mensal de gastos</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(avgExpense))}</div><div class="kpi-sub">cartão + VA &amp; VR + extrato</div></div>
-      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Maior categoria</div><div class="report-kpi-main">${topCat ? C.escapeHtml(topCat.label) : 'Sem despesas'}</div><div class="kpi-sub">${topCat ? `${C.escapeHtml(C.formatBRL(topCat.totalCents))} · ${topPct.toFixed(0)}%` : '—'}</div></div>
+      <button type="button" class="kpi-card kpi-link green" data-report-nav="extrato-income"><div class="kpi-lbl">Entrou no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalIncome))}</div><div class="kpi-sub">${data.months.length} meses</div></button>
+      <button type="button" class="kpi-card kpi-link red" data-report-nav="extrato-expense"><div class="kpi-lbl">Saiu no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalExpense))}</div><div class="kpi-sub">despesas lançadas</div></button>
+      <button type="button" class="kpi-card kpi-link report-kpi-neutral" data-report-nav="faturas"><div class="kpi-lbl">Cartão de crédito</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.faturasTotal))}</div><div class="kpi-sub">${faturaLabel}</div></button>
+      <button type="button" class="kpi-card kpi-link report-kpi-neutral" data-report-nav="beneficios"><div class="kpi-lbl">VA &amp; VR</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.beneficiosTotal))}</div><div class="kpi-sub">${beneficioLabel}${data.avgPurchaseCents > 0 ? ` · média ${C.escapeHtml(C.formatBRL(data.avgPurchaseCents))}` : ''}</div></button>
+      <button type="button" class="kpi-card kpi-link ${data.net >= 0 ? 'green' : 'red'}" data-report-nav="extrato-all"><div class="kpi-lbl">Saldo do período</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.net))}</div><div class="kpi-sub">entradas menos saídas do extrato</div></button>
+      <button type="button" class="kpi-card kpi-link yellow" data-report-nav="metas"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">${data.goalsPeriodCents > 0 ? `+ ${C.escapeHtml(C.formatBRL(data.goalsPeriodCents))} em metas` : 'do que entrou no extrato'}</div></button>
+      <button type="button" class="kpi-card kpi-link orange" data-report-nav="gastos-all"><div class="kpi-lbl">Média mensal de gastos</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(avgExpense))}</div><div class="kpi-sub">cartão + VA &amp; VR + extrato</div></button>
+      <button type="button" class="kpi-card kpi-link report-kpi-neutral" data-report-nav="gastos-cat" data-report-cat="${C.escapeHtml(topCat ? topCat.id : 'all')}"><div class="kpi-lbl">Maior categoria</div><div class="report-kpi-main">${topCat ? C.escapeHtml(topCat.label) : 'Sem despesas'}</div><div class="kpi-sub">${topCat ? `${C.escapeHtml(C.formatBRL(topCat.totalCents))} · ${topPct.toFixed(0)}%` : '—'}</div></button>
       ${extraKpi}
     `;
   }
@@ -2591,11 +2596,11 @@
     const max = data.unifiedCategories[0].totalCents || 1;
     host.innerHTML = '<div class="report-rank-list">' + data.unifiedCategories.slice(0, 8).map((cat) => {
       const pct = data.unifiedTotal > 0 ? (cat.totalCents / data.unifiedTotal) * 100 : 0;
-      return `<div class="report-rank-row">
+      return `<button type="button" class="report-rank-row report-rank-btn" data-report-nav="gastos-cat" data-report-cat="${C.escapeHtml(cat.id)}">
         <span class="report-rank-label"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>
         <div class="bar-track report-rank-track"><div class="bar-fill" style="width:${Math.max(2, (cat.totalCents / max) * 100).toFixed(1)}%;background:${C.escapeHtml(cat.color)}"></div></div>
         <span class="report-rank-val"><strong>${C.escapeHtml(C.formatBRL(cat.totalCents))}</strong><span>${pct.toFixed(0)}%</span></span>
-      </div>`;
+      </button>`;
     }).join('') + '</div>';
   }
 
@@ -2618,13 +2623,13 @@
       const cents = Math.round((Number(it.valBRL) || 0) * 100);
       const dateLabel = it.date ? C.formatDateBR(it.date) : String(it.monthKey || '');
       return `
-        <div class="tx-row">
+        <button type="button" class="tx-row report-item-btn" data-report-expense="${C.escapeHtml(it.sourceType)}" data-expense-month="${C.escapeHtml(it.monthKey || '')}" data-expense-midx="${C.escapeHtml(String(it.mIdx || ''))}">
           <div class="tx-main">
             <div class="tx-desc">${C.escapeHtml(cleanUiText(it.desc || cat.label))}</div>
             <div class="tx-meta"><span class="cat-tag"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>${it.methodLabel ? `<span class="owner-tag">${C.escapeHtml(it.methodLabel)}</span>` : ''}<span>${C.escapeHtml(dateLabel)}</span></div>
           </div>
           <div class="tx-right"><div class="tx-amt">${C.escapeHtml(C.formatBRL(cents))}</div></div>
-        </div>`;
+        </button>`;
     }).join('') + '</div>';
   }
 
@@ -2674,11 +2679,18 @@
     host.innerHTML = '<div class="report-rank-list">' + data.paymentBreakdown.map((item) => {
       const pct = (item.totalCents / total) * 100;
       const qtyTxt = item.count === 1 ? '1 lançamento' : `${item.count} lançamentos`;
-      return `<div class="report-rank-row">
+      const navAttrs = item.label === 'Cartão de Crédito'
+        ? 'data-report-nav="faturas"'
+        : item.label === 'VA & VR'
+          ? 'data-report-nav="beneficios"'
+          : item.label === 'Conta fixa'
+            ? 'data-report-nav="contas"'
+            : `data-report-nav="gastos-method" data-report-method="${C.escapeHtml(item.label)}"`;
+      return `<button type="button" class="report-rank-row report-rank-btn" ${navAttrs}>
         <span class="report-rank-label">${C.escapeHtml(item.label)} <span class="page-sub" style="margin:0;">(${qtyTxt})</span></span>
         <div class="bar-track report-rank-track"><div class="bar-fill" style="width:${Math.max(3, (item.totalCents / max) * 100).toFixed(1)}%;background:var(--accent)"></div></div>
         <span class="report-rank-val"><strong>${C.escapeHtml(C.formatBRL(item.totalCents))}</strong><span>${pct.toFixed(0)}%</span></span>
-      </div>`;
+      </button>`;
     }).join('') + '</div>';
   }
 
@@ -2691,6 +2703,7 @@
       const pct = (data.faturasTotal / data.totalIncome) * 100;
       const tone = pct > 45 ? 'over' : (pct > 30 ? 'warn' : 'ok');
       cards.push({
+        nav: 'faturas',
         title: 'Renda × Cartão de crédito',
         badge: `${pct.toFixed(0)}% da renda`,
         tone,
@@ -2701,6 +2714,7 @@
     if (data.totalExpense > 0) {
       const fixPct = (data.fixedBillCents / data.totalExpense) * 100;
       cards.push({
+        nav: 'contas',
         title: 'Custo fixo × Gastos avulsos',
         badge: `${fixPct.toFixed(0)}% fixo`,
         tone: fixPct > 65 ? 'warn' : 'ok',
@@ -2711,6 +2725,7 @@
     if (data.fisioForecastCents > 0 || data.fisioRealCents > 0) {
       const pct = data.fisioForecastCents > 0 ? (data.fisioRealCents / data.fisioForecastCents) * 100 : 0;
       cards.push({
+        nav: 'extrato-income',
         title: 'Fisio Scarlet · Previsto × Real',
         badge: data.fisioForecastCents > 0 ? `${pct.toFixed(0)}% confirmado` : 'Somente manual',
         tone: data.fisioRealCents > 0 ? 'ok' : 'warn',
@@ -2720,6 +2735,7 @@
 
     if (data.topMarket) {
       cards.push({
+        nav: 'beneficios',
         title: 'Mercado dominante (VA/VR & Notas)',
         badge: `${data.topMarket.count}x`,
         tone: 'none',
@@ -2731,6 +2747,7 @@
       const r = data.pearsonIncomeVsExpense;
       const lbl = r >= 0.5 ? 'Forte ligação positiva' : (r <= -0.35 ? 'Compensação inversa' : 'Independentes');
       cards.push({
+        nav: 'extrato-expense',
         title: 'Correlação Renda × Gasto mensal',
         badge: `r = ${r.toFixed(2).replace('.', ',')}`,
         tone: r >= 0.65 ? 'warn' : 'ok',
@@ -2745,6 +2762,7 @@
     if (data.pearsonCardVsTotal !== null) {
       const r = data.pearsonCardVsTotal;
       cards.push({
+        nav: 'gastos-all',
         title: 'Correlação Cartão × Débito/PIX',
         badge: `r = ${r.toFixed(2).replace('.', ',')}`,
         tone: 'none',
@@ -2758,6 +2776,7 @@
 
     if (data.investTotalCents > 0 && data.avgUnifiedMonthCents > 0) {
       cards.push({
+        nav: 'investimentos',
         title: 'Fôlego da carteira (Investimentos)',
         badge: `${data.runwayMonths.toFixed(1).replace('.', ',')} meses`,
         tone: data.runwayMonths >= 6 ? 'ok' : 'warn',
@@ -2771,13 +2790,13 @@
     }
 
     host.innerHTML = '<div class="corr-list">' + cards.map((c) => `
-      <div class="corr-item">
+      <button type="button" class="corr-item corr-link" data-report-nav="${C.escapeHtml(c.nav)}">
         <div class="corr-head">
           <span>${C.escapeHtml(c.title)}</span>
           <span class="status-badge ${c.tone}">${C.escapeHtml(c.badge)}</span>
         </div>
         <div class="corr-desc">${C.escapeHtml(c.desc)}</div>
-      </div>
+      </button>
     `).join('') + '</div>';
   }
 
@@ -4804,6 +4823,110 @@
     });
   }
 
+  function navigateFromReport(el) {
+    const scrollTop = () => requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    const openGastosFiltered = (origin, cat, month, search) => {
+      if (!F) return;
+      ui.gastosOrigin = origin || 'all';
+      ui.gastosCat = cat || 'all';
+      ui.gastosMonth = month || 'all';
+      ui.gastosSearch = search || '';
+      const originSel = document.getElementById('gastosOriginSelect');
+      if (originSel) {
+        originSel.value = ui.gastosOrigin;
+        syncChipSelect(originSel);
+      }
+      const searchEl = document.getElementById('gastosSearchInput');
+      if (searchEl) searchEl.value = ui.gastosSearch;
+      renderGastosCategorization(F.ensureFaturasState(state));
+      requestAnimationFrame(() => {
+        const listEl = document.getElementById('gastosItemsList');
+        const target = (listEl && listEl.closest('.card')) || listEl;
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    };
+
+    const expenseSource = el.dataset.reportExpense;
+    if (expenseSource) {
+      const mk = el.dataset.expenseMonth || '';
+      const mIdx = Number(el.dataset.expenseMidx || 0);
+      if (expenseSource === 'faturas') {
+        ui.faturaSubTab = 'faturas';
+        ui.faturaFilter = 'all';
+        if (mIdx >= 1) ui.expandedFaturaMonths = new Set([mIdx]);
+        switchTab('faturas');
+        requestAnimationFrame(() => {
+          const monthBtn = mIdx >= 1 ? document.querySelector(`[data-fatura-toggle-month="${mIdx}"]`) : null;
+          if (monthBtn) monthBtn.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          else window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      } else if (expenseSource === 'extrato') {
+        if (/^\d{4}-\d{2}$/.test(mk)) {
+          ui.year = Number(mk.slice(0, 4));
+          ui.month = Number(mk.slice(5, 7)) - 1;
+        }
+        ui.typeFilter = 'expense';
+        switchTab('extrato');
+        requestAnimationFrame(() => {
+          const list = document.getElementById('extratoList');
+          if (list) list.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          else window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      } else if (expenseSource === 'beneficios') {
+        if (/^\d{4}-\d{2}$/.test(mk)) ui.benefitsCycle = mk;
+        switchTab('beneficios');
+        requestAnimationFrame(() => {
+          const box = document.getElementById('purchasesListBox');
+          if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          else window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+      return;
+    }
+
+    const nav = el.dataset.reportNav;
+    if (!nav) return;
+    if (nav === 'extrato-income') {
+      ui.typeFilter = 'income';
+      switchTab('extrato');
+      scrollTop();
+    } else if (nav === 'extrato-expense') {
+      ui.typeFilter = 'expense';
+      switchTab('extrato');
+      scrollTop();
+    } else if (nav === 'extrato-all') {
+      ui.typeFilter = 'all';
+      switchTab('extrato');
+      scrollTop();
+    } else if (nav === 'faturas') {
+      ui.faturaSubTab = 'faturas';
+      switchTab('faturas');
+      scrollTop();
+    } else if (nav === 'beneficios') {
+      switchTab('beneficios');
+      scrollTop();
+    } else if (nav === 'contas') {
+      switchTab('contas');
+      scrollTop();
+    } else if (nav === 'metas') {
+      ui.goalsSubTab = 'metas';
+      saveUiPrefs();
+      switchTab('metas');
+      scrollTop();
+    } else if (nav === 'investimentos') {
+      ui.goalsSubTab = 'investimentos';
+      saveUiPrefs();
+      switchTab('metas');
+      scrollTop();
+    } else if (nav === 'gastos-all') {
+      openGastosFiltered('all', 'all', 'all', '');
+    } else if (nav === 'gastos-cat') {
+      openGastosFiltered('all', el.dataset.reportCat || 'all', 'all', '');
+    } else if (nav === 'gastos-method') {
+      openGastosFiltered('extrato', 'all', 'all', el.dataset.reportMethod || '');
+    }
+  }
+
   function bindEvents() {
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -4961,6 +5084,11 @@
           saveUiPrefs();
           renderRelatoriosView();
         }
+        return;
+      }
+      const reportNavBtn = e.target.closest('[data-report-nav], [data-report-expense]');
+      if (reportNavBtn) {
+        navigateFromReport(reportNavBtn);
         return;
       }
       if (e.target.closest('#btnGastosFiltersToggle')) {
