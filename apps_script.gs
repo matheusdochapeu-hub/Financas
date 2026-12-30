@@ -99,6 +99,13 @@ function autorizarNfce() {
   return 'OK';
 }
 
+function gerarToken() {
+  const token = 'fin_' + Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+  PropertiesService.getScriptProperties().setProperty('SHEETS_SECRET_TOKEN', token);
+  Logger.log('SHEETS_SECRET_TOKEN configurado! Copie e cole no app Finanças: ' + token);
+  return token;
+}
+
 function getBackupSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SHEET_NAME);
