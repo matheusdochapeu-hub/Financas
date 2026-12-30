@@ -1,0 +1,116 @@
+{
+  "updatedAt": "2026-12-30T18:06:35.456Z",
+  "count": 11,
+  "quotes": {
+    "PETR4": {
+      "ticker": "PETR4",
+      "ok": true,
+      "price": 41.7,
+      "prevClose": 41.57,
+      "changePct": 0.31,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:31.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "VALE3": {
+      "ticker": "VALE3",
+      "ok": true,
+      "price": 54.59,
+      "prevClose": 55.75,
+      "changePct": -2.08,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:28.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "BBAS3": {
+      "ticker": "BBAS3",
+      "ok": true,
+      "price": 14.91,
+      "prevClose": 14.93,
+      "changePct": -0.13,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:24.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "ITUB4": {
+      "ticker": "ITUB4",
+      "ok": true,
+      "price": 39.28,
+      "prevClose": 39.17,
+      "changePct": 0.28,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:29.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "WEGE3": {
+      "ticker": "WEGE3",
+      "ok": true,
+      "price": 47.25,
+      "prevClose": 47.64,
+      "changePct": -0.82,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:19.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "MXRF11": {
+      "ticker": "MXRF11",
+      "ok": true,
+      "price": 8.86,
+      "prevClose": 8.59,
+      "changePct": 3.14,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:31.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "HGLG11": {
+      "ticker": "HGLG11",
+      "ok": true,
+      "price": 147.75,
+      "prevClose": 147,
+      "changePct": 0.51,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:32.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "XPML11": {
+      "ticker": "XPML11",
+      "ok": true,
+      "price": 90.23,
+      "prevClose": 87.82,
+      "changePct": 2.74,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:28.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "KNRI11": {
+      "ticker": "KNRI11",
+      "ok": true,
+      "price": 155.9,
+      "prevClose": 154.4,
+      "changePct": 0.97,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:21.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "IVVB11": {
+      "ticker": "IVVB11",
+      "ok": true,
+      "price": 473.56,
+      "prevClose": 468.55,
+      "changePct": 1.07,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:28.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    },
+    "BOVA11": {
+      "ticker": "BOVA11",
+      "ok": true,
+      "price": 165.85,
+      "prevClose": 165,
+      "changePct": 0.52,
+      "currency": "BRL",
+      "updatedAt": "2026-12-30T17:51:26.000Z",
+      "source": "GitHub Actions (B3/Mercado)"
+    }
+  }
+}

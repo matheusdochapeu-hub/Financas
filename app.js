@@ -1548,7 +1548,7 @@
           <span class="mi-legend-dot" style="background:${C.escapeHtml(it.color)};"></span>
           <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${C.escapeHtml(it.label)}</span>
         </span>
-        <span style="white-space:nowrap;"><strong>${C.escapeHtml(C.formatBRL(it.valueCents))}</strong> <span style="color:var(--muted);font-size:11px;">(${it.pct.toFixed(0)}%)</span></span>
+        <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><strong>${C.escapeHtml(C.formatBRL(it.valueCents))}</strong> <span style="color:var(--muted);font-size:11px;">(${it.pct.toFixed(0)}%)</span>${it.subBadgeHtml || ''}</span>
       </button>`;
     }).join('');
 
@@ -1879,6 +1879,197 @@
     return (safe > 0 ? '+' : '−') + C.formatBRL(Math.abs(safe));
   }
 
+  function formatSignedPct(pct, decimals) {
+    if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) return '';
+    const d = Number.isInteger(decimals) ? decimals : 1;
+    const n = Number(pct);
+    const abs = Math.abs(n).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+    if (Math.abs(n) < 0.005) return `${abs}%`;
+    return `${n > 0 ? '+' : '−'}${abs}%`;
+  }
+
+  function renderReturnBadge(pct, suffix) {
+    if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) return '';
+    const n = Number(pct);
+    const cls = n > 0.005 ? 'pos' : (n < -0.005 ? 'neg' : 'zero');
+    const txt = formatSignedPct(n, 1) + (suffix ? ` ${suffix}` : '');
+    return `<span class="inv-pct-badge ${cls}">${C.escapeHtml(txt)}</span>`;
+  }
+
+  function formatQtyBR(qty) {
+    const n = Number(qty);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const isInt = Math.abs(n - Math.round(n)) < 1e-8;
+    return n.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: isInt ? 0 : 6 });
+  }
+
+  function parseDecimalQty(raw) {
+    const s = String(raw || '').trim().replace(/\s+/g, '');
+    if (!s) return 0;
+    let normalized = s;
+    if (s.includes(',') && s.includes('.')) {
+      normalized = s.replace(/\./g, '').replace(',', '.');
+    } else if (s.includes(',')) {
+      normalized = s.replace(',', '.');
+    }
+    const n = Number(normalized);
+    if (!Number.isFinite(n) || n <= 0 || n > 1000000000) return null;
+    return Math.round(n * 100000000) / 100000000;
+  }
+
+  const QUOTES_WORKFLOW_URL = 'https://github.com/matheusdochapeu-hub/Financas/actions/workflows/quotes.yml';
+
+  function setQuotesUpdateBar(message, showWorkflowLink) {
+    const bar = document.getElementById('quotesUpdateBar');
+    if (!bar) return;
+    if (!message) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('hidden');
+    bar.innerHTML = `<span>${C.escapeHtml(message)}</span>`
+      + (showWorkflowLink !== false
+        ? `<a href="${QUOTES_WORKFLOW_URL}" target="_blank" rel="noopener noreferrer">Gatilho no GitHub ↗</a>`
+        : '');
+  }
+
+  async function refreshInvestmentQuotes(onlyInvestmentId) {
+    if (ui.quotesRefreshing) return;
+    const allInvs = state.investments || [];
+    const targets = allInvs.filter((inv) => {
+      if (!inv) return false;
+      if (onlyInvestmentId && inv.id !== onlyInvestmentId) return false;
+      return Boolean(C.inferTickerFromInvestment(inv));
+    });
+
+    if (!targets.length) {
+      setQuotesUpdateBar(
+        'Cadastre o ticker (ex.: PETR4, MXRF11, IVVB11) e a quantidade em Editar nos seus ativos de renda variável para atualizar as cotações.',
+        true
+      );
+      return;
+    }
+
+    const tickers = Array.from(new Set(targets.map((inv) => C.inferTickerFromInvestment(inv)).filter(Boolean)));
+    ui.quotesRefreshing = true;
+    const topBtn = document.getElementById('btnRefreshQuotes');
+    if (topBtn) {
+      topBtn.disabled = true;
+      topBtn.textContent = '↻ Atualizando…';
+    }
+    setQuotesUpdateBar(`Buscando cotações (${tickers.join(', ')}) no Google Finance / GitHub…`, true);
+
+    const mergedQuotes = {};
+    const sourcesUsed = new Set();
+
+    // 1) Tenta Google Finance ao vivo via Apps Script (fórmula nativa =GOOGLEFINANCE)
+    const cfg = loadCloudConfig();
+    if (cloudConfigValid(cfg)) {
+      try {
+        const res = await fetch(cfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'fetchQuotes',
+            token: cfg.token,
+            tickers
+          }),
+          redirect: 'follow'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok && data.quotes && typeof data.quotes === 'object') {
+            for (const [tk, q] of Object.entries(data.quotes)) {
+              const norm = C.normalizeTicker(tk);
+              if (norm && q && Number(q.price) > 0) {
+                mergedQuotes[norm] = { ...q, source: q.source || 'Google Finance' };
+                sourcesUsed.add('Google Finance');
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // Fallback para data/quotes.json do repositório GitHub
+      }
+    }
+
+    // 2) Complementa com data/quotes.json publicado pelo GitHub Actions do repositório
+    const missingAfterLive = tickers.filter((tk) => !mergedQuotes[tk]);
+    if (missingAfterLive.length > 0) {
+      try {
+        const res = await fetch(`./data/quotes.json?_t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          const map = (json && json.quotes && typeof json.quotes === 'object') ? json.quotes : {};
+          for (const tk of missingAfterLive) {
+            const q = map[tk];
+            if (q && Number(q.price) > 0) {
+              mergedQuotes[tk] = {
+                ...q,
+                updatedAt: q.updatedAt || json.updatedAt || new Date().toISOString(),
+                source: q.source || 'GitHub / Mercado'
+              };
+              sourcesUsed.add(q.source || 'GitHub Actions');
+            }
+          }
+        }
+      } catch (_) {
+        // Sem arquivo local/online
+      }
+    }
+
+    const todayISO = C.localDateISO(new Date());
+    let updatedCount = 0;
+    let recalculatedCount = 0;
+    let missingQtyCount = 0;
+    const notFound = [];
+
+    for (let i = 0; i < state.investments.length; i++) {
+      const inv = state.investments[i];
+      if (!inv) continue;
+      if (onlyInvestmentId && inv.id !== onlyInvestmentId) continue;
+      const tk = C.inferTickerFromInvestment(inv);
+      if (!tk) continue;
+      const quote = mergedQuotes[tk];
+      if (!quote) {
+        notFound.push(tk);
+        continue;
+      }
+      const applied = C.applyQuoteToInvestment(inv, quote, todayISO);
+      if (applied.updated) {
+        state.investments[i] = applied.investment;
+        updatedCount += 1;
+        if (applied.recalculatedValue) recalculatedCount += 1;
+        else missingQtyCount += 1;
+      }
+    }
+
+    ui.quotesRefreshing = false;
+    if (topBtn) {
+      topBtn.disabled = false;
+      topBtn.textContent = '↻ Atualizar cotações';
+    }
+
+    if (updatedCount > 0) {
+      saveState();
+      renderInvestments();
+      const timeLabel = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const srcLabel = Array.from(sourcesUsed).join(' + ') || 'Google Finance';
+      const parts = [`${updatedCount} cotação${updatedCount === 1 ? '' : 'ões'} atualizada${updatedCount === 1 ? '' : 's'} (${srcLabel}, ${timeLabel})`];
+      if (recalculatedCount > 0) parts.push(`${recalculatedCount} valor${recalculatedCount === 1 ? '' : 'es'} recalculado${recalculatedCount === 1 ? '' : 's'}`);
+      if (missingQtyCount > 0) parts.push(`${missingQtyCount} sem quantidade (informe em Editar para recalcular)`);
+      if (notFound.length) parts.push(`não encontrado: ${Array.from(new Set(notFound)).join(', ')}`);
+      setQuotesUpdateBar(parts.join(' · '), true);
+    } else {
+      const missingStr = Array.from(new Set(notFound)).join(', ');
+      setQuotesUpdateBar(
+        `Nenhuma cotação encontrada para ${missingStr || tickers.join(', ')}. Dispare o gatilho no GitHub Actions ou reimplante o Apps Script para buscar ao vivo no Google Finance.`,
+        true
+      );
+    }
+  }
+
   function renderInvestments() {
     const summaryShell = document.getElementById('investmentsSummaryShell');
     const chartsBox = document.getElementById('investmentsChartsBox');
@@ -2025,15 +2216,15 @@
       let donutDataAttr = '';
       let donutActiveKey = '';
       if (chartMode === 'institution') {
-        donutItems = dist.byInstitution.map((x) => ({ key: x.key, label: x.label, valueCents: x.amountCents, pct: x.pct, color: x.color }));
+        donutItems = dist.byInstitution.map((x) => ({ key: x.key, label: x.label, valueCents: x.amountCents, pct: x.pct, color: x.color, subBadgeHtml: renderReturnBadge(x.returnPct) }));
         donutDataAttr = 'data-inv-filter-inst';
         donutActiveKey = ui.invInstitutionFilter !== 'all' ? ui.invInstitutionFilter : '';
       } else if (chartMode === 'type') {
-        donutItems = dist.byType.map((x) => ({ key: x.id, label: `${x.emoji} ${x.label}`, valueCents: x.amountCents, pct: x.pct, color: x.color }));
+        donutItems = dist.byType.map((x) => ({ key: x.id, label: `${x.emoji} ${x.label}`, valueCents: x.amountCents, pct: x.pct, color: x.color, subBadgeHtml: renderReturnBadge(x.returnPct) }));
         donutDataAttr = 'data-inv-filter-type';
         donutActiveKey = ui.invTypeFilter !== 'all' ? ui.invTypeFilter : '';
       } else {
-        donutItems = dist.byOwner.map((x) => ({ key: x.id, label: x.label, valueCents: x.amountCents, pct: x.pct, color: x.color }));
+        donutItems = dist.byOwner.map((x) => ({ key: x.id, label: x.label, valueCents: x.amountCents, pct: x.pct, color: x.color, subBadgeHtml: renderReturnBadge(x.returnPct) }));
         donutDataAttr = 'data-inv-filter-owner';
         donutActiveKey = ui.invOwnerFilter !== 'todos' ? ui.invOwnerFilter : '';
       }
@@ -2041,6 +2232,7 @@
       const topBars = investments.slice(0, 6).map((inv, idx) => {
         const cur = inv.amountCents || 0;
         const share = dist.totalCurrentCents > 0 ? (cur / dist.totalCurrentCents) * 100 : 0;
+        const retPct = C.calcReturnPct(inv.investedCents, cur);
         const barColor = ['#B5542E', '#2B7FB8', '#2E6F40', '#6A3FA0', '#C28A2E', '#1B8A9E'][idx % 6];
         const targetSub = inv.targetCents > 0
           ? ` · meta ${Math.min(100, (cur / inv.targetCents) * 100).toFixed(0)}%`
@@ -2049,12 +2241,15 @@
           <div>
             <div class="mi-bar-item-head">
               <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${C.escapeHtml(inv.name)}${inv.institution ? ` <span style="color:var(--muted);font-weight:500;">· ${C.escapeHtml(inv.institution)}</span>` : ''}</span>
-              <span style="white-space:nowrap;"><strong>${C.escapeHtml(C.formatBRL(cur))}</strong> <span style="color:var(--muted);font-size:11px;">(${share.toFixed(0)}%${targetSub})</span></span>
+              <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;"><strong>${C.escapeHtml(C.formatBRL(cur))}</strong> ${renderReturnBadge(retPct)} <span style="color:var(--muted);font-size:11px;">(${share.toFixed(0)}%${targetSub})</span></span>
             </div>
             <div class="bar-track"><div class="bar-fill" style="width:${share.toFixed(1)}%;background:${barColor};"></div></div>
           </div>
         `;
       }).join('');
+
+      const evoProfitCents = (evo.currentInvestCents || 0) - (evo.currentInvestedCents || 0);
+      const evoReturnPct = C.calcReturnPct(evo.currentInvestedCents, evo.currentInvestCents);
 
       chartsBox.classList.remove('hidden');
       chartsBox.innerHTML = `
@@ -2075,6 +2270,7 @@
           <div class="mi-evol-meta">
             <span>Patrimônio atual: <strong>${C.escapeHtml(C.formatBRL(scopeMode === 'invest' ? evo.currentInvestCents : evo.currentTotalCents))}</strong></span>
             <span>Investido: <strong>${C.escapeHtml(C.formatBRL(evo.currentInvestedCents))}</strong></span>
+            <span>Rendimento: <strong>${C.escapeHtml(formatSignedBRL(evoProfitCents))}</strong> ${renderReturnBadge(evoReturnPct)}</span>
             ${hasGoals ? `<span>Metas: <strong>${C.escapeHtml(C.formatBRL(evo.currentGoalsCents))}</strong></span>` : ''}
             <span style="color:var(--muted);">Linha tracejada = total aplicado</span>
           </div>
@@ -2118,6 +2314,13 @@
       `${investments.length} investimento${investments.length === 1 ? '' : 's'} · ${institutions} instituiç${institutions === 1 ? 'ão' : 'ões'}`;
     document.getElementById('investmentsInvestedTotal').textContent = C.formatBRL(totalInvested);
     document.getElementById('investmentsProfit').textContent = formatSignedBRL(totalProfit);
+    const totalProfitPct = C.calcReturnPct(totalInvested, totalCurrent);
+    const profitPctEl = document.getElementById('investmentsProfitPct');
+    if (profitPctEl) {
+      profitPctEl.textContent = totalProfitPct !== null
+        ? `${formatSignedPct(totalProfitPct, 2)} sobre o investido`
+        : '';
+    }
     const profitCard = document.getElementById('investmentsProfitCard');
     if (profitCard) profitCard.className = `kpi-card ${totalProfit < 0 ? 'red' : 'green'}`;
     document.getElementById('investmentsTargetTotal').textContent = C.formatBRL(totalTarget);
@@ -2136,11 +2339,41 @@
       const current = inv.amountCents || 0;
       const target = inv.targetCents || 0;
       const profit = current - invested;
+      const returnPct = C.calcReturnPct(invested, current);
       const profitClass = profit > 0 ? 'pos' : (profit < 0 ? 'neg' : 'zero');
       const targetPct = target > 0 ? Math.min(100, (current / target) * 100) : 0;
+      const ticker = C.inferTickerFromInvestment(inv);
+      const isVar = C.isVariableIncomeType(inv.type) || Boolean(ticker) || Number(inv.quotePriceCents) > 0;
       const metaParts = [`<span class="investment-type">${C.escapeHtml(typeInfo.emoji)} ${C.escapeHtml(typeInfo.label)}</span>`];
       if (inv.institution) metaParts.push(`Instituição: ${C.escapeHtml(inv.institution)}`);
       metaParts.push(C.escapeHtml(ownerLabel));
+
+      let quoteStripHtml = '';
+      if (isVar) {
+        const quoteParts = [];
+        if (ticker) quoteParts.push(`<span class="inv-ticker-pill">${C.escapeHtml(ticker)}</span>`);
+        if (Number(inv.quantity) > 0) quoteParts.push(`<span>${C.escapeHtml(formatQtyBR(inv.quantity))} ${inv.type === 'fii' ? 'cotas' : (inv.type === 'cripto' ? 'un.' : 'ações/cotas')}</span>`);
+        if (Number(inv.quotePriceCents) > 0) {
+          quoteParts.push(`<span>Cotação: <strong>${C.escapeHtml(C.formatBRL(inv.quotePriceCents))}</strong></span>`);
+          if (inv.quoteChangePct !== null && inv.quoteChangePct !== undefined && Number.isFinite(Number(inv.quoteChangePct))) {
+            quoteParts.push(renderReturnBadge(inv.quoteChangePct, 'hoje'));
+          }
+        }
+        if (inv.quoteUpdatedAt) {
+          const dt = new Date(inv.quoteUpdatedAt);
+          const timeStr = Number.isNaN(dt.getTime()) ? '' : dt.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+          const src = inv.quoteSource ? `${inv.quoteSource}${timeStr ? ` · ${timeStr}` : ''}` : timeStr;
+          if (src) quoteParts.push(`<span>${C.escapeHtml(src)}</span>`);
+        } else if (!ticker || !(Number(inv.quantity) > 0)) {
+          quoteParts.push('<span>Informe ticker e quantidade em Editar para atualizar cotação</span>');
+        }
+        quoteStripHtml = `
+          <div class="inv-quote-strip">
+            <div class="inv-quote-meta">${quoteParts.join(' ')}</div>
+            ${ticker ? `<button type="button" class="btn-sm" data-refresh-inv-quote="${C.escapeHtml(inv.id)}">↻ Cotação</button>` : ''}
+          </div>
+        `;
+      }
       const goalHtml = target > 0 ? `
         <div class="investment-goal">
           <div class="investment-goal-head">
@@ -2208,10 +2441,11 @@
             </div>
             <div>
               <span class="investment-value-label">Rendimento</span>
-              <strong class="serif investment-profit ${profitClass}">${C.escapeHtml(formatSignedBRL(profit))}</strong>
+              <strong class="serif investment-profit ${profitClass}" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${C.escapeHtml(formatSignedBRL(profit))} ${renderReturnBadge(returnPct)}</strong>
             </div>
           </div>
 
+          ${quoteStripHtml}
           ${goalHtml}
           <div class="goal-actions" style="margin-top:10px;">
             <button type="button" class="btn" data-inv-move="${C.escapeHtml(inv.id)}:deposit">+ Aportar</button>
@@ -5685,6 +5919,16 @@
     syncChipSelect(sel);
   }
 
+  function syncInvestmentVarFields() {
+    const box = document.getElementById('investmentVarFields');
+    if (!box) return;
+    const typeVal = document.getElementById('investmentType')?.value || '';
+    const tickerVal = document.getElementById('investmentTicker')?.value?.trim() || '';
+    const qtyVal = document.getElementById('investmentQuantity')?.value?.trim() || '';
+    const show = C.isVariableIncomeType(typeVal) || Boolean(tickerVal) || Boolean(qtyVal);
+    box.classList.toggle('hidden', !show);
+  }
+
   function openInvestmentModal(investment) {
     const errEl = document.getElementById('investmentFormError');
     errEl.classList.add('hidden');
@@ -5694,6 +5938,8 @@
       document.getElementById('investmentEditId').value = investment.id;
       document.getElementById('investmentName').value = investment.name || '';
       document.getElementById('investmentInstitution').value = investment.institution || '';
+      document.getElementById('investmentTicker').value = investment.ticker || C.inferTickerFromInvestment(investment) || '';
+      document.getElementById('investmentQuantity').value = Number(investment.quantity) > 0 ? formatQtyBR(investment.quantity) : '';
       document.getElementById('investmentInvested').value = ((investment.investedCents || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       document.getElementById('investmentCurrent').value = ((investment.amountCents || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       document.getElementById('investmentTarget').value = investment.targetCents > 0
@@ -5705,11 +5951,14 @@
       document.getElementById('investmentEditId').value = '';
       document.getElementById('investmentName').value = '';
       document.getElementById('investmentInstitution').value = '';
+      document.getElementById('investmentTicker').value = '';
+      document.getElementById('investmentQuantity').value = '';
       document.getElementById('investmentInvested').value = '';
       document.getElementById('investmentCurrent').value = '';
       document.getElementById('investmentTarget').value = '';
       ui.investmentOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
     }
+    syncInvestmentVarFields();
     document.querySelectorAll('[data-investment-owner]').forEach((b) => b.classList.toggle('active', b.dataset.investmentOwner === ui.investmentOwner));
     document.getElementById('investmentModal').classList.remove('hidden');
     document.getElementById('investmentName').focus();
@@ -7306,6 +7555,11 @@
         renderInvestments();
         return;
       }
+      const refreshInvQuote = e.target.closest('[data-refresh-inv-quote]');
+      if (refreshInvQuote) {
+        refreshInvestmentQuotes(refreshInvQuote.dataset.refreshInvQuote);
+        return;
+      }
       const editInvestment = e.target.closest('[data-edit-investment]');
       if (editInvestment) {
         const inv = (state.investments || []).find((x) => x.id === editInvestment.dataset.editInvestment);
@@ -8169,6 +8423,10 @@
 
     // Modal de investimento
     document.getElementById('btnOpenNewInvestment').addEventListener('click', () => openInvestmentModal(null));
+    const btnRefreshQuotes = document.getElementById('btnRefreshQuotes');
+    if (btnRefreshQuotes) btnRefreshQuotes.addEventListener('click', () => refreshInvestmentQuotes(null));
+    const invTypeSel = document.getElementById('investmentType');
+    if (invTypeSel) invTypeSel.addEventListener('change', syncInvestmentVarFields);
     document.getElementById('btnCloseInvestmentModal').addEventListener('click', () => document.getElementById('investmentModal').classList.add('hidden'));
     document.getElementById('investmentModal').addEventListener('click', (e) => {
       if (e.target.id === 'investmentModal') document.getElementById('investmentModal').classList.add('hidden');
@@ -8185,9 +8443,13 @@
       const name = document.getElementById('investmentName').value.trim().slice(0, 80);
       const type = C.getInvestmentType(document.getElementById('investmentType').value).id;
       const institution = document.getElementById('investmentInstitution').value.trim().slice(0, 80);
+      const rawTicker = document.getElementById('investmentTicker').value.trim();
+      const ticker = C.normalizeTicker(rawTicker) || C.inferTickerFromInvestment({ name, type });
+      const rawQty = document.getElementById('investmentQuantity').value.trim();
+      const parsedQty = rawQty ? parseDecimalQty(rawQty) : 0;
       const investedCents = C.parseBRL(document.getElementById('investmentInvested').value);
       const rawCurrent = document.getElementById('investmentCurrent').value.trim();
-      const currentCents = rawCurrent ? C.parseBRL(rawCurrent) : investedCents;
+      let currentCents = rawCurrent ? C.parseBRL(rawCurrent) : investedCents;
       const rawTarget = document.getElementById('investmentTarget').value.trim();
       const cleanedTarget = rawTarget.replace(/R\$\s*/gi, '').replace(/\s+/g, '');
       const targetCents = !rawTarget
@@ -8201,6 +8463,11 @@
       }
       if (!institution) {
         errEl.textContent = 'Informe a instituição financeira.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (rawQty && parsedQty === null) {
+        errEl.textContent = 'Quantidade inválida. Informe um número positivo (ex.: 10 ou 0,05).';
         errEl.classList.remove('hidden');
         return;
       }
@@ -8221,7 +8488,7 @@
       }
 
       const todayISO = C.localDateISO(new Date());
-      const appendInvSnapshot = (prevHistory, prevCreatedAt, prevInvested, prevAmount) => {
+      const appendInvSnapshot = (prevHistory, prevCreatedAt, prevInvested, prevAmount, nextAmt) => {
         const list = Array.isArray(prevHistory) ? prevHistory.slice() : [];
         if (!list.length && Number.isFinite(prevCreatedAt) && prevAmount > 0) {
           const origISO = C.localDateISO(new Date(prevCreatedAt));
@@ -8230,7 +8497,7 @@
           }
         }
         const existingIdx = list.findIndex((p) => p && p.date === todayISO);
-        const point = { date: todayISO, investedCents, amountCents: currentCents };
+        const point = { date: todayISO, investedCents, amountCents: nextAmt };
         if (existingIdx !== -1) list[existingIdx] = point;
         else list.push(point);
         return list.slice(-120);
@@ -8243,7 +8510,11 @@
         const idx = state.investments.findIndex((inv) => inv.id === editId);
         if (idx !== -1) {
           const prev = state.investments[idx];
-          state.investments[idx] = {
+          const sameTicker = Boolean(ticker && prev.ticker && ticker === prev.ticker);
+          if (!rawCurrent && sameTicker && prev.quotePriceCents > 0 && parsedQty > 0) {
+            currentCents = Math.max(1, Math.round(parsedQty * prev.quotePriceCents));
+          }
+          const updatedInv = {
             ...prev,
             name,
             type,
@@ -8252,11 +8523,22 @@
             amountCents: currentCents,
             targetCents,
             owner,
-            history: appendInvSnapshot(prev.history, prev.createdAt, prev.investedCents, prev.amountCents)
+            history: appendInvSnapshot(prev.history, prev.createdAt, prev.investedCents, prev.amountCents, currentCents)
           };
+          if (ticker) updatedInv.ticker = ticker;
+          else delete updatedInv.ticker;
+          if (parsedQty > 0) updatedInv.quantity = parsedQty;
+          else delete updatedInv.quantity;
+          if (!sameTicker) {
+            delete updatedInv.quotePriceCents;
+            delete updatedInv.quoteChangePct;
+            delete updatedInv.quoteUpdatedAt;
+            delete updatedInv.quoteSource;
+          }
+          state.investments[idx] = updatedInv;
         }
       } else {
-        state.investments.push({
+        const newInv = {
           id: 'inv_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
           name,
           type,
@@ -8267,7 +8549,10 @@
           owner,
           history: [{ date: todayISO, investedCents, amountCents: currentCents }],
           createdAt: Date.now()
-        });
+        };
+        if (ticker) newInv.ticker = ticker;
+        if (parsedQty > 0) newInv.quantity = parsedQty;
+        state.investments.push(newInv);
       }
       saveState();
       document.getElementById('investmentModal').classList.add('hidden');

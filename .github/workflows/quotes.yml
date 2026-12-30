@@ -1,0 +1,52 @@
+name: Atualizar Cotações (Google Finance)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: 'Tickers extras separados por vírgula (ex.: PETR4,MXRF11,HGLG11)'
+        required: false
+        default: ''
+  schedule:
+    # Segunda a sexta às 11h05, 14h30 e 18h15 BRT (UTC-3)
+    - cron: '5 14 * * 1-5'
+    - cron: '30 17 * * 1-5'
+    - cron: '15 21 * * 1-5'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: financas-quotes
+  cancel-in-progress: true
+
+jobs:
+  update-quotes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Buscar cotações (Google Finance / Mercado)
+        env:
+          FINANCAS_APPS_SCRIPT_URL: ${{ secrets.FINANCAS_APPS_SCRIPT_URL }}
+          FINANCAS_APPS_SCRIPT_TOKEN: ${{ secrets.FINANCAS_APPS_SCRIPT_TOKEN }}
+          QUOTES_TICKERS: ${{ inputs.tickers }}
+        run: node scripts/fetch-quotes.mjs
+
+      - name: Salvar data/quotes.json se houve alteração
+        run: |
+          if git diff --quiet -- data/quotes.json; then
+            echo "Sem alterações em data/quotes.json."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/quotes.json
+          git commit -m "chore(quotes): atualiza cotações de ações e FIIs"
+          git push

@@ -8,6 +8,19 @@
 
 ---
 
+## [2026-12-30 15:18] - Cotações de renda variável (Google Finance + GitHub Actions) e ganho/perda % em Investimentos (`financas-pwa-v52`)
+
+### Alterações
+- **Cotações de ações, FIIs, fundos e cripto (`apps_script.gs`, `scripts/fetch-quotes.mjs`, `.github/workflows/quotes.yml`, `data/quotes.json`):**
+  - Criado workflow do GitHub Actions (`.github/workflows/quotes.yml`) com gatilho manual (`workflow_dispatch` aceitando `tickers` opcionais) e agenda automática em dias úteis (11:05, 14:30 e 18:15 BRT), rodando `scripts/fetch-quotes.mjs` para atualizar `data/quotes.json` no repositório.
+  - Adicionada ação `action: 'fetchQuotes'` em `apps_script.gs` usando a fórmula oficial `=GOOGLEFINANCE(...)` na aba oculta `_Cotacoes_GF` (mapeando B3 para `BVMF:<TICKER>` e criptos como `BTC` para `CURRENCY:BTCBRL`), com fallback via Yahoo Finance v8 JSON no workflow caso os secrets `FINANCAS_APPS_SCRIPT_URL` / `FINANCAS_APPS_SCRIPT_TOKEN` ainda não estejam configurados no GitHub.
+  - No modal de investimento (`#investmentModal`), ao escolher `Ações`, `FIIs`, `Fundos` ou `Cripto`, aparecem os campos **Ticker** e **Quantidade (cotas/ações)**; os botões **`↻ Atualizar cotações`** (no topo) e **`↻ Cotação`** (por card) consultam Google Finance ao vivo (via Apps Script) e `data/quotes.json` (via GitHub Actions, servido em modo *network-first* no `sw.js`), recalculando `Valor atual = quantidade × cotação` e registrando snapshot no histórico (`C.applyQuoteToInvestment`).
+- **Porcentagem de ganho/perda (`+X,X%` / `−X,X%`) em toda a aba Investimentos (`core.js`, `app.js`, `index.html`):**
+  - Exibida no KPI superior **Rendimento** (`#investmentsProfitPct`), em cada card de investimento (rendimento total + variação do dia na barra de cotação), no rodapé da **Evolução patrimonial**, na legenda da rosca de **Alocação** (por Banco, Tipo e Titular via `C.calcInvestmentDistribution`) e nas barras horizontais de **Participação por ativo**.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v52` (com `network-first` para `/data/quotes.json`); **51/51 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 14:49] - Card Investido no mês (com + Aportar), detalhamento de A pagar e performance (`financas-pwa-v51`)
 
 ### Alterações

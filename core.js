@@ -313,6 +313,94 @@
     return list.find((c) => c.id === categoryId) || list[0];
   }
 
+  const VARIABLE_INCOME_TYPES = ['acoes', 'fii', 'fundo', 'cripto'];
+
+  function isVariableIncomeType(typeId) {
+    return VARIABLE_INCOME_TYPES.includes(String(typeId || ''));
+  }
+
+  function normalizeTicker(raw) {
+    const cleaned = String(raw || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '')
+      .replace(/^BVMF:/, '')
+      .replace(/\.SA$/, '')
+      .replace(/[^A-Z0-9.:_-]/g, '');
+    if (cleaned.length < 2 || cleaned.length > 20) return '';
+    return cleaned;
+  }
+
+  function inferTickerFromInvestment(inv) {
+    if (!inv || typeof inv !== 'object') return '';
+    const explicit = normalizeTicker(inv.ticker);
+    if (explicit) return explicit;
+    const name = String(inv.name || '').toUpperCase();
+    const b3Match = name.match(/\b([A-Z]{4}(?:3|4|5|6|11|32|33|34|35|39))\b/);
+    if (b3Match) return b3Match[1];
+    if (inv.type === 'cripto') {
+      const cryptoMatch = name.match(/\b(BTC|ETH|SOL|USDT|USDC|BNB|XRP|ADA|DOGE|MATIC|LTC)\b/);
+      if (cryptoMatch) return cryptoMatch[1];
+      if (/BITCOIN/i.test(name)) return 'BTC';
+      if (/ETHEREUM/i.test(name)) return 'ETH';
+      if (/SOLANA/i.test(name)) return 'SOL';
+    }
+    return '';
+  }
+
+  function calcReturnPct(investedCents, currentCents) {
+    const inv = Number(investedCents);
+    const cur = Number(currentCents);
+    if (!Number.isFinite(inv) || inv <= 0 || !Number.isFinite(cur)) return null;
+    return ((cur - inv) / inv) * 100;
+  }
+
+  function applyQuoteToInvestment(inv, quote, todayISO) {
+    if (!inv || typeof inv !== 'object' || !quote || typeof quote !== 'object') {
+      return { updated: false, recalculatedValue: false, investment: inv };
+    }
+    const priceCents = Number.isInteger(quote.priceCents) && quote.priceCents > 0
+      ? quote.priceCents
+      : (Number.isFinite(Number(quote.price)) && Number(quote.price) > 0
+        ? Math.round(Number(quote.price) * 100)
+        : 0);
+    if (priceCents <= 0 || priceCents > MAX_AMOUNT_CENTS) {
+      return { updated: false, recalculatedValue: false, investment: inv };
+    }
+    const next = { ...inv };
+    const inferred = inferTickerFromInvestment(inv);
+    if (!next.ticker && inferred) next.ticker = inferred;
+    next.quotePriceCents = priceCents;
+    if (quote.changePct !== null && quote.changePct !== undefined && Number.isFinite(Number(quote.changePct))) {
+      next.quoteChangePct = Math.round(Number(quote.changePct) * 100) / 100;
+    }
+    next.quoteUpdatedAt = String(quote.updatedAt || new Date().toISOString()).slice(0, 40);
+    next.quoteSource = String(quote.source || 'Google Finance').slice(0, 40);
+
+    const qty = Number(inv.quantity);
+    let recalculatedValue = false;
+    if (Number.isFinite(qty) && qty > 0) {
+      const newAmountCents = Math.max(1, Math.min(MAX_AMOUNT_CENTS, Math.round(qty * priceCents)));
+      const iso = isValidDateISO(todayISO) ? todayISO : localDateISO(new Date());
+      const list = Array.isArray(inv.history) ? inv.history.slice() : [];
+      if (!list.length && Number.isFinite(inv.createdAt) && inv.amountCents > 0) {
+        const origISO = localDateISO(new Date(inv.createdAt));
+        if (origISO < iso) {
+          list.push({ date: origISO, investedCents: inv.investedCents || inv.amountCents, amountCents: inv.amountCents });
+        }
+      }
+      const pt = { date: iso, investedCents: inv.investedCents || newAmountCents, amountCents: newAmountCents };
+      const existingIdx = list.findIndex((p) => p && p.date === iso);
+      if (existingIdx !== -1) list[existingIdx] = pt;
+      else list.push(pt);
+      list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      next.amountCents = newAmountCents;
+      next.history = list.slice(-120);
+      recalculatedValue = true;
+    }
+    return { updated: true, recalculatedValue, investment: next };
+  }
+
   function getInvestmentType(typeId) {
     return INVESTMENT_TYPES.find((t) => t.id === typeId) || INVESTMENT_TYPES[INVESTMENT_TYPES.length - 1];
   }
@@ -971,7 +1059,7 @@
       if (metaMode === 'without_target' && Number(inv.targetCents) > 0) return false;
       if (q) {
         const typeInfo = getInvestmentType(inv.type);
-        const hay = normSearchText(`${inv.name || ''} ${inv.institution || ''} ${typeInfo.label || ''}`);
+        const hay = normSearchText(`${inv.name || ''} ${inv.ticker || ''} ${inv.institution || ''} ${typeInfo.label || ''}`);
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1023,6 +1111,8 @@
       .sort((a, b) => b.amountCents - a.amountCents || a.label.localeCompare(b.label, 'pt-BR'))
       .map((item, idx) => ({
         ...item,
+        profitCents: item.amountCents - item.investedCents,
+        returnPct: calcReturnPct(item.investedCents, item.amountCents),
         pct: totalCurrent > 0 ? (item.amountCents / totalCurrent) * 100 : 0,
         color: CHART_PALETTE[idx % CHART_PALETTE.length]
       }));
@@ -1759,6 +1849,27 @@
       };
       if (history.length) cleanInv.history = history;
       if (contributions.length) cleanInv.contributions = contributions;
+      const ticker = normalizeTicker(inv.ticker);
+      if (ticker) cleanInv.ticker = ticker;
+      const qtyNum = Number(inv.quantity);
+      if (Number.isFinite(qtyNum) && qtyNum > 0 && qtyNum <= 1000000000) {
+        cleanInv.quantity = Math.round(qtyNum * 100000000) / 100000000;
+      }
+      if (Number.isInteger(inv.quotePriceCents) && inv.quotePriceCents > 0 && inv.quotePriceCents <= MAX_AMOUNT_CENTS) {
+        cleanInv.quotePriceCents = inv.quotePriceCents;
+      }
+      if (inv.quoteChangePct !== null && inv.quoteChangePct !== undefined && Number.isFinite(Number(inv.quoteChangePct))) {
+        const pct = Number(inv.quoteChangePct);
+        if (pct >= -1000 && pct <= 100000) {
+          cleanInv.quoteChangePct = Math.round(pct * 100) / 100;
+        }
+      }
+      if (typeof inv.quoteUpdatedAt === 'string' && inv.quoteUpdatedAt.trim()) {
+        cleanInv.quoteUpdatedAt = inv.quoteUpdatedAt.trim().slice(0, 40);
+      }
+      if (typeof inv.quoteSource === 'string' && inv.quoteSource.trim()) {
+        cleanInv.quoteSource = inv.quoteSource.trim().slice(0, 40);
+      }
       safe.push(cleanInv);
     }
     return safe;
@@ -2298,6 +2409,7 @@
     EXPENSE_CATEGORIES,
     INCOME_CATEGORIES,
     INVESTMENT_TYPES,
+    VARIABLE_INCOME_TYPES,
     OWNERS,
     PAYMENT_METHODS_TX,
     BILL_PRESETS,
@@ -2321,6 +2433,11 @@
     getCategoryInfo,
     mapFaturaCategoryToExpenseId,
     getInvestmentType,
+    isVariableIncomeType,
+    normalizeTicker,
+    inferTickerFromInvestment,
+    calcReturnPct,
+    applyQuoteToInvestment,
     getMonthKey,
     filterTransactions,
     calcRemainingDays,

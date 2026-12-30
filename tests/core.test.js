@@ -1689,3 +1689,80 @@ test('Investido no mês e A pagar detalhado: soma aportes em ativos, categoria i
   assert.equal(reloaded.state.investments[0].contributions.length, 1);
   assert.equal(reloaded.state.investments[0].contributions[0].amountCents, 30000);
 });
+
+test('Renda variável: cotações Google Finance / GitHub Actions, ganho/perda % e sanitização', () => {
+  const vm = require('node:vm');
+  assert.equal(C.isVariableIncomeType('acoes'), true);
+  assert.equal(C.isVariableIncomeType('fii'), true);
+  assert.equal(C.isVariableIncomeType('cripto'), true);
+  assert.equal(C.isVariableIncomeType('cdb'), false);
+
+  assert.equal(C.normalizeTicker(' bvmf:petr4 '), 'PETR4');
+  assert.equal(C.normalizeTicker('mxrf11.sa'), 'MXRF11');
+  assert.equal(C.inferTickerFromInvestment({ name: 'Petrobras PETR4', type: 'acoes' }), 'PETR4');
+  assert.equal(C.inferTickerFromInvestment({ name: 'Maxi Renda MXRF11', type: 'fii' }), 'MXRF11');
+  assert.equal(C.inferTickerFromInvestment({ name: 'Bitcoin', type: 'cripto' }), 'BTC');
+
+  assert.equal(Math.round(C.calcReturnPct(100000, 125000) * 10) / 10, 25);
+  assert.equal(Math.round(C.calcReturnPct(100000, 90000) * 10) / 10, -10);
+  assert.equal(C.calcReturnPct(0, 10000), null);
+
+  const inv = {
+    id: 'inv_petr',
+    name: 'Petrobras',
+    type: 'acoes',
+    institution: 'XP',
+    ticker: 'PETR4',
+    quantity: 100,
+    investedCents: 350000,
+    amountCents: 350000,
+    targetCents: 0,
+    owner: 'matheus',
+    createdAt: Date.now()
+  };
+  const applied = C.applyQuoteToInvestment(inv, {
+    price: 41.7,
+    changePct: 1.25,
+    updatedAt: '2026-12-30T18:00:00.000Z',
+    source: 'Google Finance'
+  }, '2026-12-30');
+  assert.equal(applied.updated, true);
+  assert.equal(applied.recalculatedValue, true);
+  assert.equal(applied.investment.amountCents, 417000);
+  assert.equal(applied.investment.quotePriceCents, 4170);
+  assert.equal(applied.investment.quoteChangePct, 1.25);
+  assert.equal(applied.investment.quoteSource, 'Google Finance');
+  assert.equal(applied.investment.history.at(-1).amountCents, 417000);
+
+  // calcInvestmentDistribution calcula returnPct por banco, tipo e titular
+  const dist = C.calcInvestmentDistribution([applied.investment]);
+  assert.ok(Math.abs(dist.byInstitution[0].returnPct - 19.142857) < 0.01);
+  assert.ok(Math.abs(dist.byType[0].returnPct - 19.142857) < 0.01);
+  assert.ok(Math.abs(dist.byOwner[0].returnPct - 19.142857) < 0.01);
+
+  // Backup preserva ticker, quantity e metadados de cotação
+  const st = C.createEmptyState();
+  st.investments = [applied.investment];
+  const reloaded = C.validateBackupPayload(JSON.stringify(st));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.investments[0].ticker, 'PETR4');
+  assert.equal(reloaded.state.investments[0].quantity, 100);
+  assert.equal(reloaded.state.investments[0].quotePriceCents, 4170);
+  assert.equal(reloaded.state.investments[0].quoteChangePct, 1.25);
+
+  // apps_script.gs converte corretamente B3 e cripto para símbolos do Google Finance
+  const root = path.resolve(__dirname, '..');
+  const gsSrc = fs.readFileSync(path.join(root, 'apps_script.gs'), 'utf8');
+  const gsCtx = vm.createContext({});
+  vm.runInContext(gsSrc, gsCtx);
+  assert.equal(gsCtx.toGoogleFinanceSymbol_('PETR4'), 'BVMF:PETR4');
+  assert.equal(gsCtx.toGoogleFinanceSymbol_('MXRF11'), 'BVMF:MXRF11');
+  assert.equal(gsCtx.toGoogleFinanceSymbol_('BTC'), 'CURRENCY:BTCBRL');
+  assert.equal(gsCtx.toGoogleFinanceSymbol_('NASDAQ:AAPL'), 'NASDAQ:AAPL');
+
+  // Workflow GitHub Actions e script de cotações existem e têm workflow_dispatch
+  const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'quotes.yml'), 'utf8');
+  assert.match(wf, /workflow_dispatch:/);
+  assert.match(wf, /scripts\/fetch-quotes\.mjs/);
+  assert.equal(fs.existsSync(path.join(root, 'scripts', 'fetch-quotes.mjs')), true);
+});

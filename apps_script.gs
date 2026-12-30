@@ -510,6 +510,94 @@ function ativarAlertasDiarios() {
   return 'OK';
 }
 
+function toGoogleFinanceSymbol_(ticker) {
+  var t = String(ticker || '').trim().toUpperCase().replace(/[^A-Z0-9.:-]/g, '');
+  if (!t) return '';
+  if (t.indexOf(':') !== -1) return t;
+  if (/^[A-Z]{2,6}-BRL$/.test(t)) return 'CURRENCY:' + t.replace('-', '');
+  if (/^(BTC|ETH|SOL|BNB|XRP|ADA|DOGE|USDT|USDC|LTC|MATIC)$/.test(t)) return 'CURRENCY:' + t + 'BRL';
+  if (/^[A-Z]{4}\d{1,2}[A-Z]?$/.test(t)) return 'BVMF:' + t;
+  return t;
+}
+
+function fetchGoogleFinanceQuotes_(rawTickers) {
+  var list = Array.isArray(rawTickers) ? rawTickers : [];
+  var clean = [];
+  var seen = {};
+  for (var i = 0; i < list.length && clean.length < 30; i++) {
+    var t = String(list[i] || '').trim().toUpperCase().replace(/[^A-Z0-9.:-]/g, '').slice(0, 20);
+    if (!t || seen[t]) continue;
+    seen[t] = true;
+    clean.push(t);
+  }
+  if (!clean.length) return { ok: false, error: 'Nenhum ticker informado.' };
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var shName = '_Cotacoes_GF';
+  var sh = ss.getSheetByName(shName);
+  if (!sh) {
+    sh = ss.insertSheet(shName);
+    try { sh.hideSheet(); } catch (e) {}
+  }
+
+  var rows = [['Ticker', 'Symbol', 'Price', 'PrevClose', 'ChangePct']];
+  for (var j = 0; j < clean.length; j++) {
+    var sym = toGoogleFinanceSymbol_(clean[j]);
+    var safeSym = sym.replace(/"/g, '');
+    rows.push([
+      clean[j],
+      sym,
+      '=IFERROR(GOOGLEFINANCE("' + safeSym + '","price"),"")',
+      '=IFERROR(GOOGLEFINANCE("' + safeSym + '","closeyest"),"")',
+      '=IFERROR(GOOGLEFINANCE("' + safeSym + '","changepct"),"")'
+    ]);
+  }
+  sh.clearContents();
+  sh.getRange(1, 1, rows.length, 5).setValues(rows);
+  SpreadsheetApp.flush();
+
+  var values = sh.getRange(2, 1, clean.length, 5).getValues();
+  var needsWait = values.some(function (r) {
+    return r[2] === '' || String(r[2]).indexOf('Loading') !== -1 || String(r[2]).indexOf('#N/A') !== -1;
+  });
+  if (needsWait) {
+    Utilities.sleep(1800);
+    SpreadsheetApp.flush();
+    values = sh.getRange(2, 1, clean.length, 5).getValues();
+  }
+
+  var quotes = {};
+  var nowIso = new Date().toISOString();
+  for (var k = 0; k < values.length; k++) {
+    var tk = String(values[k][0] || '');
+    var symOut = String(values[k][1] || '');
+    var price = Number(values[k][2]);
+    var prev = Number(values[k][3]);
+    var chg = Number(values[k][4]);
+    if (isFinite(price) && price > 0) {
+      var rPrice = Math.round(price * 100) / 100;
+      var rPrev = isFinite(prev) && prev > 0 ? Math.round(prev * 100) / 100 : null;
+      var rChg = isFinite(chg)
+        ? Math.round(chg * 100) / 100
+        : (rPrev ? Math.round(((rPrice - rPrev) / rPrev) * 10000) / 100 : 0);
+      quotes[tk] = {
+        ticker: tk,
+        symbol: symOut,
+        ok: true,
+        price: rPrice,
+        prevClose: rPrev,
+        changePct: rChg,
+        currency: symOut.indexOf('BVMF:') === 0 || symOut.indexOf('BRL') !== -1 ? 'BRL' : 'USD',
+        updatedAt: nowIso,
+        source: 'Google Finance'
+      };
+    } else {
+      quotes[tk] = { ticker: tk, symbol: symOut, ok: false, error: 'Cotação indisponível no Google Finance.' };
+    }
+  }
+  return { ok: true, source: 'Google Finance', updatedAt: nowIso, quotes: quotes };
+}
+
 function getBackupSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(SHEET_NAME);
@@ -665,6 +753,11 @@ function doPost(e) {
       const full = readBackupSheet_(sh);
       if (!full.hasData) return jsonOut_({ ok: true, payload: { version: 1, transactions: [] }, updatedAt: '', hash: full.hash });
       return jsonOut_({ ok: true, payload: stripProto_(JSON.parse(full.jsonStr)), updatedAt: full.updatedAt, hash: full.hash, size: full.size });
+    }
+
+    if (body.action === 'fetchQuotes') {
+      const qRes = fetchGoogleFinanceQuotes_(body.tickers);
+      return jsonOut_(qRes);
     }
 
     if (body.action === 'sendBillAlertTest') {
