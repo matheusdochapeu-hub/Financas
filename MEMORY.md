@@ -8,6 +8,15 @@
 
 ---
 
+## [2026-12-30 14:16] - Filtros em Metas e Investimentos (`financas-pwa-v47`)
+
+### Alterações
+- **Investimentos (`index.html`, `app.js`, `core.js`):** adicionada barra de filtros `#investmentsFiltersCard` com chips de **Titular** (`Todos`, `Casal`, `Matheus`, `Scarlet`), **Banco / Instituição** (gerados dinamicamente e deduplicados com contagem via `C.getInvestmentInstitutions`), **Tipo de investimento** (dinâmicos com emoji e contagem), **Meta específica** (`Todos`, `Com meta`, `Sem meta`), busca textual por nome/banco/tipo e botão **Limpar filtros**; todos os KPIs do resumo (Valor atual, Total investido, Rendimento e Progresso das metas) recalculam automaticamente conforme o filtro ativo.
+- **Metas (`index.html`, `app.js`, `core.js`):** adicionada barra de filtros `#goalsFiltersCard` com chips de **Titular** (`Todos`, `Casal`, `Matheus`, `Scarlet`), **Situação** (`Todas`, `Em andamento`, `Concluídas`), busca por nome e botão **Limpar filtros**.
+- **Core, Cache & Testes:** funções puras `C.filterGoals`, `C.getInvestmentInstitutions` e `C.filterInvestments` em `core.js`; `sw.js` atualizado para `financas-pwa-v47`; **46/46 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 14:10] - Dias úteis (ex.: 4º dia útil), receitas em Contas e antecipação de fim de semana (`financas-pwa-v46`)
 
 ### Alterações

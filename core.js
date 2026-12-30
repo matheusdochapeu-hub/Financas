@@ -818,6 +818,76 @@
     return { savedCents, targetCents, remainingCents, pct, plan, pace };
   }
 
+  function normSearchText(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function filterGoals(goals, filters, refDate) {
+    const f = filters || {};
+    const owner = f.owner || 'todos';
+    const status = f.status || 'all';
+    const q = normSearchText(f.search || '');
+    return (Array.isArray(goals) ? goals : []).filter((g) => {
+      if (!g) return false;
+      if (owner !== 'todos' && (g.owner || 'casal') !== owner) return false;
+      if (status !== 'all') {
+        const m = calcGoalMetrics(g, refDate);
+        const isDone = m.remainingCents === 0;
+        if (status === 'done' && !isDone) return false;
+        if (status === 'active' && isDone) return false;
+      }
+      if (q) {
+        const hay = normSearchText(g.name || '');
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function getInvestmentInstitutions(investments) {
+    const map = new Map();
+    for (const inv of Array.isArray(investments) ? investments : []) {
+      if (!inv) continue;
+      const raw = String(inv.institution || '').replace(/\s+/g, ' ').trim();
+      if (!raw) continue;
+      const key = normSearchText(raw);
+      if (!key) continue;
+      const prev = map.get(key);
+      if (prev) prev.count += 1;
+      else map.set(key, { key, label: raw, count: 1 });
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+  }
+
+  function filterInvestments(investments, filters) {
+    const f = filters || {};
+    const owner = f.owner || 'todos';
+    const inst = f.institution && f.institution !== 'all' ? normSearchText(f.institution) : '';
+    const type = f.type && f.type !== 'all' ? String(f.type) : '';
+    const metaMode = f.metaMode || 'all';
+    const q = normSearchText(f.search || '');
+
+    return (Array.isArray(investments) ? investments : []).filter((inv) => {
+      if (!inv) return false;
+      if (owner !== 'todos' && (inv.owner || 'casal') !== owner) return false;
+      if (inst && normSearchText(inv.institution || '') !== inst) return false;
+      if (type && (inv.type || 'outros') !== type) return false;
+      if (metaMode === 'with_target' && !(Number(inv.targetCents) > 0)) return false;
+      if (metaMode === 'without_target' && Number(inv.targetCents) > 0) return false;
+      if (q) {
+        const typeInfo = getInvestmentType(inv.type);
+        const hay = normSearchText(`${inv.name || ''} ${inv.institution || ''} ${typeInfo.label || ''}`);
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
   function getEasterDate(year) {
     const a = year % 19;
     const b = Math.floor(year / 100);
@@ -1909,6 +1979,9 @@
     isExpenseItemUncategorized,
     getMonthUncategorizedItems,
     calcGoalMetrics,
+    filterGoals,
+    getInvestmentInstitutions,
+    filterInvestments,
     getNationalBankingHolidays,
     getNthBusinessDayOfMonth,
     resolveFixedDateAnticipateWeekend,

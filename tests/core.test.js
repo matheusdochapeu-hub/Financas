@@ -1481,3 +1481,43 @@ test('Contas e lançamentos: contagem de dias úteis (4º dia útil), receitas e
   assert.equal(ctx.resolveBillDueISO_({ dueRule: 'fixed', dueDay: 14 }, 2027, 1), '2027-02-12');
   assert.equal(ctx.resolveBillDueISO_({ dueRule: 'fixed', dueDay: 1 }, 2027, 4), '2027-04-30');
 });
+
+test('Metas e Investimentos: filtros por instituição/banco, titular (Casal/Matheus/Scarlet), tipo, meta e busca', () => {
+  const investments = [
+    { id: 'i1', name: 'Tesouro Renda+ 2055', type: 'tesouro', institution: 'XP', investedCents: 168672, amountCents: 168672, targetCents: 150000000, owner: 'matheus' },
+    { id: 'i2', name: 'Caixinha Reserva', type: 'cdb', institution: 'Nubank', investedCents: 50000, amountCents: 52000, targetCents: 300000, owner: 'casal' },
+    { id: 'i3', name: 'Tesouro Selic', type: 'tesouro', institution: 'xp', investedCents: 30000, amountCents: 31000, targetCents: 0, owner: 'scarlet' },
+    { id: 'i4', name: 'CDB Liquidez Diária', type: 'cdb', institution: 'Inter', investedCents: 7000, amountCents: 7000, targetCents: 0, owner: 'scarlet' }
+  ];
+
+  // Instituições únicas deduplicadas (XP e xp viram uma só com count 2)
+  const insts = C.getInvestmentInstitutions(investments);
+  assert.equal(insts.length, 3);
+  assert.equal(insts.find((x) => x.key === 'xp').count, 2);
+
+  // Filtro por instituição/banco (XP)
+  assert.deepEqual(C.filterInvestments(investments, { institution: 'xp' }).map((i) => i.id), ['i1', 'i3']);
+  // Filtro por titular (Scarlet)
+  assert.deepEqual(C.filterInvestments(investments, { owner: 'scarlet' }).map((i) => i.id), ['i3', 'i4']);
+  // Filtro combinado: Scarlet + XP
+  assert.deepEqual(C.filterInvestments(investments, { owner: 'scarlet', institution: 'xp' }).map((i) => i.id), ['i3']);
+  // Filtro por tipo (CDB) + Casal
+  assert.deepEqual(C.filterInvestments(investments, { type: 'cdb', owner: 'casal' }).map((i) => i.id), ['i2']);
+  // Filtro por meta específica (com / sem meta)
+  assert.deepEqual(C.filterInvestments(investments, { metaMode: 'with_target' }).map((i) => i.id), ['i1', 'i2']);
+  assert.deepEqual(C.filterInvestments(investments, { metaMode: 'without_target' }).map((i) => i.id), ['i3', 'i4']);
+  // Busca por texto (nome, banco ou tipo)
+  assert.deepEqual(C.filterInvestments(investments, { search: 'nubank' }).map((i) => i.id), ['i2']);
+  assert.deepEqual(C.filterInvestments(investments, { search: 'renda' }).map((i) => i.id), ['i1']);
+
+  // Filtros de Metas (titular, situação e busca)
+  const goals = [
+    { id: 'g1', name: 'Viagem Europa', targetCents: 1000000, initialCents: 200000, targetDate: '2027-12-01', owner: 'casal', history: [] },
+    { id: 'g2', name: 'Notebook Novo', targetCents: 500000, initialCents: 500000, targetDate: '2027-06-01', owner: 'matheus', history: [] },
+    { id: 'g3', name: 'Consultório', targetCents: 800000, initialCents: 100000, targetDate: '2027-10-01', owner: 'scarlet', history: [] }
+  ];
+  assert.deepEqual(C.filterGoals(goals, { owner: 'scarlet' }).map((g) => g.id), ['g3']);
+  assert.deepEqual(C.filterGoals(goals, { status: 'done' }).map((g) => g.id), ['g2']);
+  assert.deepEqual(C.filterGoals(goals, { status: 'active', owner: 'casal' }).map((g) => g.id), ['g1']);
+  assert.deepEqual(C.filterGoals(goals, { search: 'consul' }).map((g) => g.id), ['g3']);
+});

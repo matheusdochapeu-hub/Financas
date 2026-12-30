@@ -126,6 +126,14 @@
     fisioError: '',
     faturaSubTab: 'faturas',
     goalsSubTab: 'metas',
+    goalsOwnerFilter: 'todos',
+    goalsStatusFilter: 'all',
+    goalsSearch: '',
+    invOwnerFilter: 'todos',
+    invInstitutionFilter: 'all',
+    invTypeFilter: 'all',
+    invMetaFilter: 'all',
+    invSearch: '',
     faturaFilter: 'open',
     expandedFaturaMonths: null,
     selectedComboIndices: new Set(),
@@ -1495,11 +1503,59 @@
     `;
   }
 
+  function hasActiveGoalsFilters() {
+    return ui.goalsOwnerFilter !== 'todos' || ui.goalsStatusFilter !== 'all' || Boolean((ui.goalsSearch || '').trim());
+  }
+
+  function hasActiveInvestmentFilters() {
+    return ui.invOwnerFilter !== 'todos'
+      || ui.invInstitutionFilter !== 'all'
+      || ui.invTypeFilter !== 'all'
+      || ui.invMetaFilter !== 'all'
+      || Boolean((ui.invSearch || '').trim());
+  }
+
   function renderGoals() {
     const box = document.getElementById('goalsList');
-    const goals = (state.goals || []).filter((g) => ui.ownerFilter === 'todos' || (g.owner || 'casal') === ui.ownerFilter);
-    if (!goals.length) {
+    const allGoals = state.goals || [];
+    const filterCard = document.getElementById('goalsFiltersCard');
+    if (filterCard) filterCard.classList.toggle('hidden', !allGoals.length);
+
+    document.querySelectorAll('[data-goal-filter-owner]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.goalFilterOwner === ui.goalsOwnerFilter);
+    });
+    document.querySelectorAll('[data-goal-filter-status]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.goalFilterStatus === ui.goalsStatusFilter);
+    });
+    const searchEl = document.getElementById('goalsSearchInput');
+    if (searchEl && document.activeElement !== searchEl) searchEl.value = ui.goalsSearch || '';
+    const activeFilters = hasActiveGoalsFilters();
+    const clearBtn = document.getElementById('btnClearGoalsFilters');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !activeFilters);
+
+    const goals = C.filterGoals(allGoals, {
+      owner: ui.goalsOwnerFilter,
+      status: ui.goalsStatusFilter,
+      search: ui.goalsSearch
+    });
+
+    const infoEl = document.getElementById('goalsFilterInfo');
+    if (infoEl) {
+      if (activeFilters && allGoals.length) {
+        infoEl.textContent = `Mostrando ${goals.length} de ${allGoals.length} meta${allGoals.length === 1 ? '' : 's'}.`;
+        infoEl.classList.remove('hidden');
+      } else {
+        infoEl.textContent = '';
+        infoEl.classList.add('hidden');
+      }
+    }
+
+    if (!allGoals.length) {
       box.innerHTML = '<div class="card"><div class="empty-txt">Nenhuma meta criada ainda. Toque em "Nova meta" para começar.</div></div>';
+      return;
+    }
+    if (!goals.length) {
+      box.innerHTML = '<div class="card"><div class="empty-txt">Nenhuma meta encontrada com os filtros atuais. <button type="button" class="btn-sm" data-clear-goals-filters="1" style="margin-left:6px;">Limpar filtros</button></div></div>';
       return;
     }
 
@@ -1598,14 +1654,96 @@
   function renderInvestments() {
     const summaryShell = document.getElementById('investmentsSummaryShell');
     const list = document.getElementById('investmentsList');
-    const investments = (state.investments || [])
-      .filter((inv) => ui.ownerFilter === 'todos' || (inv.owner || 'casal') === ui.ownerFilter)
-      .slice()
-      .sort((a, b) => (b.amountCents || 0) - (a.amountCents || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+    const allInvestments = (state.investments || []).slice();
+    const filterCard = document.getElementById('investmentsFiltersCard');
+    if (filterCard) filterCard.classList.toggle('hidden', !allInvestments.length);
+
+    // Popula chips dinâmicos de Bancos / Instituições e Tipos presentes
+    const instList = C.getInvestmentInstitutions ? C.getInvestmentInstitutions(allInvestments) : [];
+    if (ui.invInstitutionFilter !== 'all' && !instList.some((x) => x.key === ui.invInstitutionFilter)) {
+      ui.invInstitutionFilter = 'all';
+    }
+    const instRow = document.getElementById('invInstitutionsFilterRow');
+    if (instRow) {
+      if (instList.length) {
+        instRow.classList.remove('hidden');
+        instRow.innerHTML = '<span class="mi-filter-lbl">Banco / Instituição</span>'
+          + `<button type="button" class="mi-chip${ui.invInstitutionFilter === 'all' ? ' active' : ''}" data-inv-filter-inst="all">Todas</button>`
+          + instList.map((inst) =>
+            `<button type="button" class="mi-chip${ui.invInstitutionFilter === inst.key ? ' active' : ''}" data-inv-filter-inst="${C.escapeHtml(inst.key)}">${C.escapeHtml(inst.label)} (${inst.count})</button>`
+          ).join('');
+      } else {
+        instRow.classList.add('hidden');
+        instRow.innerHTML = '';
+      }
+    }
+
+    const presentTypesMap = new Map();
+    for (const inv of allInvestments) {
+      const tid = inv.type || 'outros';
+      presentTypesMap.set(tid, (presentTypesMap.get(tid) || 0) + 1);
+    }
+    const presentTypes = Array.from(presentTypesMap.entries())
+      .map(([id, count]) => ({ ...C.getInvestmentType(id), count }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+    if (ui.invTypeFilter !== 'all' && !presentTypesMap.has(ui.invTypeFilter)) {
+      ui.invTypeFilter = 'all';
+    }
+    const typesRow = document.getElementById('invTypesFilterRow');
+    if (typesRow) {
+      if (presentTypes.length) {
+        typesRow.classList.remove('hidden');
+        typesRow.innerHTML = '<span class="mi-filter-lbl">Tipo</span>'
+          + `<button type="button" class="mi-chip${ui.invTypeFilter === 'all' ? ' active' : ''}" data-inv-filter-type="all">Todos</button>`
+          + presentTypes.map((tp) =>
+            `<button type="button" class="mi-chip${ui.invTypeFilter === tp.id ? ' active' : ''}" data-inv-filter-type="${C.escapeHtml(tp.id)}">${C.escapeHtml(tp.emoji)} ${C.escapeHtml(tp.label)} (${tp.count})</button>`
+          ).join('');
+      } else {
+        typesRow.classList.add('hidden');
+        typesRow.innerHTML = '';
+      }
+    }
+
+    document.querySelectorAll('[data-inv-filter-owner]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.invFilterOwner === ui.invOwnerFilter);
+    });
+    document.querySelectorAll('[data-inv-filter-meta]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.invFilterMeta === ui.invMetaFilter);
+    });
+    const searchEl = document.getElementById('investmentsSearchInput');
+    if (searchEl && document.activeElement !== searchEl) searchEl.value = ui.invSearch || '';
+    const activeFilters = hasActiveInvestmentFilters();
+    const clearBtn = document.getElementById('btnClearInvestmentsFilters');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !activeFilters);
+
+    const investments = C.filterInvestments(allInvestments, {
+      owner: ui.invOwnerFilter,
+      institution: ui.invInstitutionFilter,
+      type: ui.invTypeFilter,
+      metaMode: ui.invMetaFilter,
+      search: ui.invSearch
+    }).slice().sort((a, b) => (b.amountCents || 0) - (a.amountCents || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+
+    const infoEl = document.getElementById('investmentsFilterInfo');
+    if (infoEl) {
+      if (activeFilters && allInvestments.length) {
+        infoEl.textContent = `Mostrando ${investments.length} de ${allInvestments.length} investimento${allInvestments.length === 1 ? '' : 's'} (totais abaixo refletem o filtro).`;
+        infoEl.classList.remove('hidden');
+      } else {
+        infoEl.textContent = '';
+        infoEl.classList.add('hidden');
+      }
+    }
+
+    if (!allInvestments.length) {
+      if (summaryShell) summaryShell.classList.add('hidden');
+      list.innerHTML = '<div class="card"><div class="empty-txt">Nenhum investimento cadastrado ainda. Toque em "Novo investimento" para começar.</div></div>';
+      return;
+    }
 
     if (!investments.length) {
       if (summaryShell) summaryShell.classList.add('hidden');
-      list.innerHTML = '<div class="card"><div class="empty-txt">Nenhum investimento cadastrado ainda. Toque em "Novo investimento" para começar.</div></div>';
+      list.innerHTML = '<div class="card"><div class="empty-txt">Nenhum investimento encontrado com os filtros atuais. <button type="button" class="btn-sm" data-clear-inv-filters="1" style="margin-left:6px;">Limpar filtros</button></div></div>';
       return;
     }
 
@@ -6366,6 +6504,58 @@
         }
         return;
       }
+      const goalOwnerChip = e.target.closest('[data-goal-filter-owner]');
+      if (goalOwnerChip) {
+        ui.goalsOwnerFilter = goalOwnerChip.dataset.goalFilterOwner || 'todos';
+        renderGoals();
+        return;
+      }
+      const goalStatusChip = e.target.closest('[data-goal-filter-status]');
+      if (goalStatusChip) {
+        ui.goalsStatusFilter = goalStatusChip.dataset.goalFilterStatus || 'all';
+        renderGoals();
+        return;
+      }
+      if (e.target.closest('[data-clear-goals-filters]') || e.target.id === 'btnClearGoalsFilters') {
+        ui.goalsOwnerFilter = 'todos';
+        ui.goalsStatusFilter = 'all';
+        ui.goalsSearch = '';
+        renderGoals();
+        return;
+      }
+      const invOwnerChip = e.target.closest('[data-inv-filter-owner]');
+      if (invOwnerChip) {
+        ui.invOwnerFilter = invOwnerChip.dataset.invFilterOwner || 'todos';
+        renderInvestments();
+        return;
+      }
+      const invInstChip = e.target.closest('[data-inv-filter-inst]');
+      if (invInstChip) {
+        ui.invInstitutionFilter = invInstChip.dataset.invFilterInst || 'all';
+        renderInvestments();
+        return;
+      }
+      const invTypeChip = e.target.closest('[data-inv-filter-type]');
+      if (invTypeChip) {
+        ui.invTypeFilter = invTypeChip.dataset.invFilterType || 'all';
+        renderInvestments();
+        return;
+      }
+      const invMetaChip = e.target.closest('[data-inv-filter-meta]');
+      if (invMetaChip) {
+        ui.invMetaFilter = invMetaChip.dataset.invFilterMeta || 'all';
+        renderInvestments();
+        return;
+      }
+      if (e.target.closest('[data-clear-inv-filters]') || e.target.id === 'btnClearInvestmentsFilters') {
+        ui.invOwnerFilter = 'todos';
+        ui.invInstitutionFilter = 'all';
+        ui.invTypeFilter = 'all';
+        ui.invMetaFilter = 'all';
+        ui.invSearch = '';
+        renderInvestments();
+        return;
+      }
       const editInvestment = e.target.closest('[data-edit-investment]');
       if (editInvestment) {
         const inv = (state.investments || []).find((x) => x.id === editInvestment.dataset.editInvestment);
@@ -7146,6 +7336,21 @@
       document.getElementById('budgetModal').classList.add('hidden');
       render();
     });
+
+    const goalsSearchEl = document.getElementById('goalsSearchInput');
+    if (goalsSearchEl) {
+      goalsSearchEl.addEventListener('input', (e) => {
+        ui.goalsSearch = e.target.value || '';
+        renderGoals();
+      });
+    }
+    const invSearchEl = document.getElementById('investmentsSearchInput');
+    if (invSearchEl) {
+      invSearchEl.addEventListener('input', (e) => {
+        ui.invSearch = e.target.value || '';
+        renderInvestments();
+      });
+    }
 
     // Modal Meta
     document.getElementById('btnOpenNewGoal').addEventListener('click', () => openGoalModal(null));

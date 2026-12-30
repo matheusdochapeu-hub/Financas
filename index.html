@@ -783,6 +783,59 @@
       font-size: 12px;
       line-height: 1.4;
     }
+    .mi-filter-card {
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .mi-filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .mi-filter-row:last-child { margin-bottom: 0; }
+    .mi-filter-lbl {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-right: 4px;
+      white-space: nowrap;
+    }
+    .mi-chip {
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 30px;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .mi-chip:hover { border-color: var(--accent); }
+    .mi-chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .mi-filter-search-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .mi-filter-search-row .input {
+      flex: 1;
+      min-width: 170px;
+      padding: 7px 11px;
+      font-size: 13px;
+    }
     .preset-grid { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
     .preset-btn {
       font-family: inherit;
@@ -1435,6 +1488,26 @@
               <h2 class="card-title serif" style="margin:0;">Minhas metas</h2>
               <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
             </div>
+            <div class="card mi-filter-card" id="goalsFiltersCard">
+              <div class="mi-filter-row" role="group" aria-label="Filtrar metas por titular">
+                <span class="mi-filter-lbl">Titular</span>
+                <button type="button" class="mi-chip active" data-goal-filter-owner="todos">Todos</button>
+                <button type="button" class="mi-chip" data-goal-filter-owner="casal">Casal</button>
+                <button type="button" class="mi-chip" data-goal-filter-owner="matheus">Matheus</button>
+                <button type="button" class="mi-chip" data-goal-filter-owner="scarlet">Scarlet</button>
+              </div>
+              <div class="mi-filter-row" role="group" aria-label="Filtrar metas por situação">
+                <span class="mi-filter-lbl">Situação</span>
+                <button type="button" class="mi-chip active" data-goal-filter-status="all">Todas</button>
+                <button type="button" class="mi-chip" data-goal-filter-status="active">Em andamento</button>
+                <button type="button" class="mi-chip" data-goal-filter-status="done">Concluídas</button>
+              </div>
+              <div class="mi-filter-search-row">
+                <input id="goalsSearchInput" class="input" type="search" placeholder="Buscar meta por nome…">
+                <button type="button" class="btn-sm hidden" id="btnClearGoalsFilters">Limpar filtros</button>
+              </div>
+              <div id="goalsFilterInfo" class="page-sub hidden" style="margin:6px 0 0;"></div>
+            </div>
             <div id="goalsList"></div>
           </div>
 
@@ -1442,6 +1515,29 @@
             <div class="subtab-actions">
               <h2 class="card-title serif" style="margin:0;">Meus investimentos</h2>
               <button type="button" class="btn" id="btnOpenNewInvestment">Novo investimento</button>
+            </div>
+
+            <div class="card mi-filter-card" id="investmentsFiltersCard">
+              <div class="mi-filter-row" role="group" aria-label="Filtrar investimentos por titular">
+                <span class="mi-filter-lbl">Titular</span>
+                <button type="button" class="mi-chip active" data-inv-filter-owner="todos">Todos</button>
+                <button type="button" class="mi-chip" data-inv-filter-owner="casal">Casal</button>
+                <button type="button" class="mi-chip" data-inv-filter-owner="matheus">Matheus</button>
+                <button type="button" class="mi-chip" data-inv-filter-owner="scarlet">Scarlet</button>
+              </div>
+              <div class="mi-filter-row" id="invInstitutionsFilterRow" role="group" aria-label="Filtrar por banco ou instituição"></div>
+              <div class="mi-filter-row" id="invTypesFilterRow" role="group" aria-label="Filtrar por tipo de investimento"></div>
+              <div class="mi-filter-row" role="group" aria-label="Filtrar por meta específica">
+                <span class="mi-filter-lbl">Meta</span>
+                <button type="button" class="mi-chip active" data-inv-filter-meta="all">Todos</button>
+                <button type="button" class="mi-chip" data-inv-filter-meta="with_target">Com meta</button>
+                <button type="button" class="mi-chip" data-inv-filter-meta="without_target">Sem meta</button>
+              </div>
+              <div class="mi-filter-search-row">
+                <input id="investmentsSearchInput" class="input" type="search" placeholder="Buscar por nome, banco ou tipo…">
+                <button type="button" class="btn-sm hidden" id="btnClearInvestmentsFilters">Limpar filtros</button>
+              </div>
+              <div id="investmentsFilterInfo" class="page-sub hidden" style="margin:6px 0 0;"></div>
             </div>
 
             <div id="investmentsSummaryShell" class="summary-shell hidden">
