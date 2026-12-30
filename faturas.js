@@ -412,7 +412,9 @@
 
   function getCategoryById(faturas, id) {
     const list = getAllCategories(faturas);
-    return list.find((c) => c.id === id) || DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
+    return list.find((c) => c.id === id)
+      || list.find((c) => c.coreCat === id)
+      || DEFAULT_CATEGORIES[DEFAULT_CATEGORIES.length - 1];
   }
 
   function getItemCategory(faturas, desc, scopeKey, fallbackCoreCat) {

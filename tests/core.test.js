@@ -820,3 +820,77 @@ test('orçamento soma gastos do cartão de crédito por categoria e ignora simul
   assert.equal(alimMatheus.cardCents, 0);
   assert.equal(alimMatheus.spentCents, 0);
 });
+
+test('orçamento soma VA/VR, lista itens por descrição e aceita emoji/categoria customizada unificada', () => {
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  state.customCategories = [
+    { id: 'uc_viagem', label: 'Viagens', type: 'expense', color: '#2E6F40', emoji: '✈️' }
+  ];
+  state.categoryEdits = { casa: { label: 'Nosso Lar', emoji: '🏡', color: '#B5542E' } };
+  state.transactions.push({
+    id: 'tx_aluguel',
+    type: 'expense',
+    amountCents: 180000,
+    category: 'casa',
+    owner: 'casal',
+    description: 'Aluguel Dezembro',
+    date: '2026-12-05',
+    paymentMethod: 'pix',
+    createdAt: 1
+  });
+  f.extraItems = [
+    { desc: 'Passagem Aérea', val: 350.00, de: 3, ate: 3, tag: 'extra', isExtra: true }
+  ];
+  F.reclassifyItem(f, 'Passagem Aérea', F.overKey('Passagem Aérea', 3), 'uc_viagem', true);
+  state.purchases = [
+    {
+      id: 'nfe_merc_1',
+      marketName: 'Savegnago',
+      date: '2026-12-12',
+      monthKey: '2026-12',
+      total: 220.50,
+      paymentMethod: 'va',
+      category: 'alimentacao',
+      notes: 'Compras da semana',
+      items: []
+    },
+    {
+      id: 'nfe_pet_vr',
+      marketName: 'Petlove Loja',
+      date: '2026-12-14',
+      monthKey: '2026-12',
+      total: 80.00,
+      paymentMethod: 'vr',
+      category: 'pets',
+      items: []
+    }
+  ];
+
+  const list = C.calcBudgetStatusList(state, 2026, 11, 'todos', F);
+  const casa = list.find((x) => x.id === 'casa');
+  assert.equal(casa.label, 'Nosso Lar');
+  assert.equal(casa.emoji, '🏡');
+  assert.ok(casa.items.some((i) => i.desc === 'Aluguel Dezembro' && i.amountCents === 180000));
+
+  const alim = list.find((x) => x.id === 'alimentacao');
+  assert.equal(alim.benefitsCents, 22050);
+  assert.equal(alim.items[0].sourceLabel, 'VA');
+  assert.ok(alim.items[0].desc.includes('Savegnago'));
+
+  const pets = list.find((x) => x.id === 'pets');
+  assert.equal(pets.benefitsCents, 8000);
+  assert.equal(pets.items[0].desc, 'Petlove Loja');
+
+  const viagem = list.find((x) => x.id === 'uc_viagem');
+  assert.ok(viagem);
+  assert.equal(viagem.emoji, '✈️');
+  assert.equal(viagem.cardCents, 35000);
+  assert.equal(viagem.items[0].desc, 'Passagem Aérea');
+
+  const backupRes = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(backupRes.ok, true);
+  assert.equal(backupRes.state.customCategories[0].emoji, '✈️');
+  assert.equal(backupRes.state.categoryEdits.casa.emoji, '🏡');
+  assert.equal(backupRes.state.purchases[1].category, 'pets');
+});

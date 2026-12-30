@@ -17,19 +17,19 @@
   ];
 
   const EXPENSE_CATEGORIES = [
-    { id: 'casa', label: 'Casa', color: '#B5542E' },
-    { id: 'carro', label: 'Carro', color: '#1565C0' },
-    { id: 'pets', label: 'Pets', color: '#D84315' },
-    { id: 'alimentacao', label: 'Alimentação', color: '#2E7D32' },
-    { id: 'lazer', label: 'Lazer', color: '#EF6C00' },
-    { id: 'saude', label: 'Saúde', color: '#C62828' },
-    { id: 'investimentos', label: 'Investimentos', color: '#00695C' }
+    { id: 'casa', label: 'Casa', color: '#B5542E', emoji: '🏠' },
+    { id: 'carro', label: 'Carro', color: '#1565C0', emoji: '🚗' },
+    { id: 'pets', label: 'Pets', color: '#D84315', emoji: '🐾' },
+    { id: 'alimentacao', label: 'Alimentação', color: '#2E7D32', emoji: '🍽️' },
+    { id: 'lazer', label: 'Lazer', color: '#EF6C00', emoji: '🛍️' },
+    { id: 'saude', label: 'Saúde', color: '#C62828', emoji: '🩺' },
+    { id: 'investimentos', label: 'Investimentos', color: '#00695C', emoji: '📈' }
   ];
 
   const INCOME_CATEGORIES = [
-    { id: 'salario_matheus', label: 'Salário de Matheus', color: '#1B7F3B' },
-    { id: 'fisio_scarlet', label: 'Atendimentos Fisio da Scarlet', color: '#00897B' },
-    { id: 'outras_rendas', label: 'Outras Rendas', color: '#689F38' }
+    { id: 'salario_matheus', label: 'Salário de Matheus', color: '#1B7F3B', emoji: '💼' },
+    { id: 'fisio_scarlet', label: 'Atendimentos Fisio da Scarlet', color: '#00897B', emoji: '🩺' },
+    { id: 'outras_rendas', label: 'Outras Rendas', color: '#689F38', emoji: '💰' }
   ];
 
   const INVESTMENT_TYPES = [
@@ -140,10 +140,12 @@
       if (!entry || typeof entry !== 'object') continue;
       const label = String(entry.label || '').replace(/\s+/g, ' ').trim().slice(0, 40);
       const color = /^#[0-9a-fA-F]{3,8}$/.test(String(entry.color || '')) ? String(entry.color) : '';
-      if (!label && !color) continue;
+      const emoji = String(entry.emoji || '').trim().slice(0, 8);
+      if (!label && !color && !emoji) continue;
       out[id] = {};
       if (label) out[id].label = label;
       if (color) out[id].color = color;
+      if (emoji) out[id].emoji = emoji;
     }
     return out;
   }
@@ -165,7 +167,8 @@
         id,
         label,
         type: c.type,
-        color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || '')) ? String(c.color) : '#B5542E'
+        color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || '')) ? String(c.color) : '#B5542E',
+        emoji: String(c.emoji || '').trim().slice(0, 8) || '🏷️'
       });
     }
     return out;
@@ -179,11 +182,23 @@
     const baseWithEdits = base.map((c) => {
       const e = edits[c.id];
       if (!e) return { ...c };
-      return { ...c, label: e.label || c.label, color: e.color || c.color, edited: true };
+      return {
+        ...c,
+        label: e.label || c.label,
+        color: e.color || c.color,
+        emoji: e.emoji || c.emoji || '🏷️',
+        edited: true
+      };
     });
     const custom = (state && Array.isArray(state.customCategories) ? state.customCategories : [])
       .filter((c) => c && c.type === type)
-      .map((c) => ({ id: c.id, label: c.label, color: c.color, custom: true }));
+      .map((c) => ({
+        id: c.id,
+        label: c.label,
+        color: c.color,
+        emoji: c.emoji || '🏷️',
+        custom: true
+      }));
     return baseWithEdits.concat(custom);
   }
 
@@ -451,18 +466,61 @@
     return validIds.has('casa') ? 'casa' : ((expenseCategories[0] && expenseCategories[0].id) || 'casa');
   }
 
+  function resolveItemCatId(state, expenseCategories, validIds, fatApi, desc, scopeKey, fallbackId, explicitId) {
+    if (explicitId && validIds.has(explicitId)) return explicitId;
+    const f = state && state.faturas;
+    const sDesc = String(desc || '').trim();
+    const map = (f && f.itemCatMap) || {};
+    if (sDesc) {
+      if (scopeKey != null && map[`${scopeKey}::${sDesc}`] && validIds.has(map[`${scopeKey}::${sDesc}`])) {
+        return map[`${scopeKey}::${sDesc}`];
+      }
+      if (map[sDesc] && validIds.has(map[sDesc])) {
+        return map[sDesc];
+      }
+      const low = sDesc.toLowerCase();
+      for (const r of (f && f.userCatRules) || []) {
+        if (r && r.match && validIds.has(r.cat) && low.includes(String(r.match).toLowerCase().trim())) {
+          return r.cat;
+        }
+      }
+    }
+    if (fatApi && typeof fatApi.getItemCategory === 'function') {
+      const fCat = fatApi.getItemCategory(f || {}, sDesc, scopeKey, fallbackId);
+      return mapFaturaCategoryToExpenseId(fCat, expenseCategories);
+    }
+    return validIds.has(fallbackId) ? fallbackId : ((expenseCategories[0] && expenseCategories[0].id) || 'casa');
+  }
+
   function calcBudgetStatusList(state, year, month, ownerFilter, faturasApi) {
     const expenseCategories = getCategories(state, 'expense');
+    const validIds = new Set(expenseCategories.map((c) => c.id));
+    const catLabelMap = new Map(expenseCategories.map((c) => [c.id, c.label]));
+    const monthKey = getMonthKey(year, month);
     const list = filterTransactions(state.transactions, year, month, ownerFilter);
     const extratoByCat = new Map();
+    const itemsByCat = new Map();
+    const pushItem = (catId, item) => {
+      if (!itemsByCat.has(catId)) itemsByCat.set(catId, []);
+      itemsByCat.get(catId).push(item);
+    };
+
     for (const tx of list) {
-      if (tx.type === 'expense') {
-        extratoByCat.set(tx.category, (extratoByCat.get(tx.category) || 0) + tx.amountCents);
-      }
+      if (tx.type !== 'expense') continue;
+      extratoByCat.set(tx.category, (extratoByCat.get(tx.category) || 0) + tx.amountCents);
+      const pmInfo = PAYMENT_METHODS_TX.find((m) => m.id === (tx.paymentMethod || 'debito'));
+      pushItem(tx.category, {
+        desc: tx.description || catLabelMap.get(tx.category) || 'Despesa',
+        amountCents: tx.amountCents,
+        source: 'extrato',
+        sourceLabel: tx.billId ? 'Conta fixa' : (pmInfo ? pmInfo.label : 'Extrato'),
+        date: tx.date || ''
+      });
     }
 
     const cardByCat = new Map();
-    const includeSharedCard = !ownerFilter || ownerFilter === 'todos' || ownerFilter === 'casal';
+    const benefitsByCat = new Map();
+    const includeShared = !ownerFilter || ownerFilter === 'todos' || ownerFilter === 'casal';
     let fatApi = faturasApi || (root && root.FinancasFaturas) || null;
     if (!fatApi && typeof module !== 'undefined' && module.exports && typeof require === 'function') {
       try {
@@ -471,26 +529,61 @@
         fatApi = null;
       }
     }
-    if (includeSharedCard && state && state.faturas && fatApi && typeof fatApi.getMonthItems === 'function') {
-      const mIdx = fatApi.monthKeyToMIdx(getMonthKey(year, month));
+
+    if (includeShared && state && state.faturas && fatApi && typeof fatApi.getMonthItems === 'function') {
+      const mIdx = fatApi.monthKeyToMIdx(monthKey);
       const items = fatApi.getMonthItems(state.faturas, mIdx);
       for (const it of items) {
         if (!it || it.isSimul) continue;
         const cents = Math.round((Number(it.val) || 0) * 100);
         if (cents <= 0) continue;
         const scopeKey = typeof fatApi.overKey === 'function' ? fatApi.overKey(it.desc, mIdx) : `${it.desc}__${mIdx}`;
-        const fCat = typeof fatApi.getItemCategory === 'function'
-          ? fatApi.getItemCategory(state.faturas, it.desc, scopeKey)
-          : null;
-        const targetId = mapFaturaCategoryToExpenseId(fCat, expenseCategories);
+        const targetId = resolveItemCatId(state, expenseCategories, validIds, fatApi, it.desc, scopeKey, 'casa', null);
         cardByCat.set(targetId, (cardByCat.get(targetId) || 0) + cents);
+        pushItem(targetId, {
+          desc: it.desc,
+          amountCents: cents,
+          source: 'faturas',
+          sourceLabel: 'Cartão',
+          date: `${monthKey}-10`
+        });
+      }
+    }
+
+    if (includeShared && state && Array.isArray(state.purchases)) {
+      const methodNames = { va: 'VA', vr: 'VR', pix: 'PIX', credito: 'Crédito', debito: 'Débito', dinheiro: 'Dinheiro', outro: 'Outro' };
+      for (const p of state.purchases) {
+        if (!p) continue;
+        const pMk = p.monthKey || String(p.date || '').slice(0, 7);
+        if (pMk !== monthKey) continue;
+        const cents = Math.round((Number(p.total) || 0) * 100);
+        if (cents <= 0) continue;
+        const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
+        const scopeKey = `nfe_${p.id}`;
+        const targetId = resolveItemCatId(state, expenseCategories, validIds, fatApi, desc, scopeKey, 'alimentacao', p.category);
+        benefitsByCat.set(targetId, (benefitsByCat.get(targetId) || 0) + cents);
+        const pmKey = String(p.paymentMethod || 'va').toLowerCase();
+        const pmLabel = p.splitPayment && p.splitPayment.enabled
+          ? `${methodNames[p.splitPayment.method1] || 'VA'} + ${methodNames[p.splitPayment.method2] || 'Outro'}`
+          : (methodNames[pmKey] || pmKey.toUpperCase());
+        pushItem(targetId, {
+          desc,
+          amountCents: cents,
+          source: 'beneficios',
+          sourceLabel: pmLabel,
+          date: p.date || ''
+        });
       }
     }
 
     return expenseCategories.map((cat) => {
       const extratoCents = extratoByCat.get(cat.id) || 0;
       const cardCents = cardByCat.get(cat.id) || 0;
-      const spentCents = extratoCents + cardCents;
+      const benefitsCents = benefitsByCat.get(cat.id) || 0;
+      const spentCents = extratoCents + cardCents + benefitsCents;
+      const items = (itemsByCat.get(cat.id) || []).slice().sort((a, b) =>
+        (b.amountCents - a.amountCents) || String(b.date || '').localeCompare(String(a.date || ''))
+      );
       const limitCents = getEffectiveBudgetCents(state.budgets, cat.id, year, month);
       if (limitCents <= 0) {
         return {
@@ -498,6 +591,8 @@
           spentCents,
           extratoCents,
           cardCents,
+          benefitsCents,
+          items,
           limitCents: 0,
           pct: 0,
           status: 'none',
@@ -514,7 +609,7 @@
         status = 'warn';
         statusLabel = 'Quase no limite';
       }
-      return { ...cat, spentCents, extratoCents, cardCents, limitCents, pct, status, statusLabel };
+      return { ...cat, spentCents, extratoCents, cardCents, benefitsCents, items, limitCents, pct, status, statusLabel };
     });
   }
 
@@ -820,6 +915,9 @@
         items,
         createdAt: String(p.createdAt || new Date().toISOString())
       };
+      if (typeof p.category === 'string' && p.category.trim()) {
+        rec.category = p.category.trim().slice(0, 40);
+      }
       if (p.splitPayment && typeof p.splitPayment === 'object' && p.splitPayment.enabled) {
         rec.splitPayment = {
           enabled: true,
@@ -1294,6 +1392,7 @@
     addDaysISO,
     formatDateBR,
     getCategoryInfo,
+    mapFaturaCategoryToExpenseId,
     getInvestmentType,
     getMonthKey,
     filterTransactions,

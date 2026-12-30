@@ -100,6 +100,7 @@
     notesScope: 'cycle',
     purchaseSearch: '',
     expandedPurchaseIds: new Set(),
+    expandedBudgetCats: new Set(),
     pendingPurchaseItems: [],
     qrStream: null,
     qrInterval: null,
@@ -166,12 +167,38 @@
   C.setHideValues(ui.hideValues);
   if (B) B.setHideValues(ui.hideValues);
 
+  function syncLegacyCustomCategories(targetState) {
+    const f = targetState && targetState.faturas;
+    const legacyList = f && Array.isArray(f.userCategories) ? f.userCategories : [];
+    if (!legacyList.length) return;
+    targetState.customCategories = Array.isArray(targetState.customCategories) ? targetState.customCategories : [];
+    const existingIds = new Set(targetState.customCategories.map((c) => c.id));
+    const existingLabels = new Set(targetState.customCategories.map((c) => String(c.label || '').trim().toLowerCase()));
+    legacyList.forEach((uc) => {
+      if (!uc || !uc.id) return;
+      const lbl = String(uc.label || uc.name || '').trim().slice(0, 40);
+      if (!lbl) return;
+      if (existingIds.has(uc.id) || existingLabels.has(lbl.toLowerCase())) return;
+      existingIds.add(uc.id);
+      existingLabels.add(lbl.toLowerCase());
+      targetState.customCategories.push({
+        id: uc.id,
+        label: lbl,
+        type: 'expense',
+        color: /^#[0-9a-fA-F]{3,8}$/.test(String(uc.color || '')) ? uc.color : '#B5542E',
+        emoji: String(uc.emoji || '').trim().slice(0, 8) || '🏷️'
+      });
+    });
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(DATA_KEY);
       if (!raw) return C.createEmptyState();
       const res = C.validateBackupPayload(raw);
-      return res.ok ? res.state : C.createEmptyState();
+      const loaded = res.ok ? res.state : C.createEmptyState();
+      syncLegacyCustomCategories(loaded);
+      return loaded;
     } catch {
       ui.storageBlocked = true;
       return C.createEmptyState();
@@ -416,36 +443,14 @@
     refreshPayBadgeStyles();
   }
 
-  function getMoreTabIds() {
-    return ui.tabOrder.slice(5);
-  }
-
-  function renderMoreTabs() {
-    const container = document.getElementById('moreTabLinks');
-    const moreBtn = document.getElementById('btnNavMore');
-    const moreTabs = getMoreTabIds();
-    if (container) {
-      container.innerHTML = moreTabs.map((id) =>
-        `<button type="button" class="more-link" data-more-tab="${C.escapeHtml(id)}">${C.escapeHtml(TAB_LABELS[id] || id)}</button>`).join('');
-    }
-    if (moreBtn) {
-      moreBtn.classList.toggle('hidden', moreTabs.length === 0);
-      moreBtn.classList.toggle('active', moreTabs.includes(ui.tab));
-    }
-  }
-
   function applyTabNavigation() {
     const nav = document.querySelector('.side-nav');
-    const moreBtn = document.getElementById('btnNavMore');
-    if (!nav || !moreBtn) return;
-    const mobileMain = ui.tabOrder.slice(0, 5);
+    if (!nav) return;
     ui.tabOrder.forEach((id) => {
       const btn = nav.querySelector(`.nav-btn[data-tab="${id}"]`);
       if (!btn) return;
-      nav.insertBefore(btn, moreBtn);
-      btn.classList.toggle('nav-mobile-main', mobileMain.includes(id));
+      nav.appendChild(btn);
     });
-    renderMoreTabs();
   }
 
   function setSettingsStatus(message, isError, autoHideMs) {
@@ -1157,8 +1162,8 @@
       const pmInfo = tx.paymentMethod
         ? (C.PAYMENT_METHODS_TX || []).find((m) => m.id === tx.paymentMethod)
         : null;
-      const fCat = tx.type === 'expense' && F
-        ? F.getItemCategory(F.ensureFaturasState(state), tx.description || cat.label, 'tx_' + tx.id, tx.spendCat || tx.category)
+      const fCat = tx.type === 'expense'
+        ? resolveStandardExpenseCat(F ? F.ensureFaturasState(state) : null, tx.description || cat.label, 'tx_' + tx.id, tx.category, tx.category)
         : null;
       const linkedBill = tx.billId ? (state.bills || []).find((b) => b.id === tx.billId) : null;
       const actionsHtml = showActions ? `
@@ -1199,27 +1204,58 @@
       const barWidth = item.limitCents > 0 ? Math.min(100, item.pct).toFixed(1) : '0';
       const limitTxt = item.limitCents > 0 ? C.formatBRL(item.limitCents) : 'Sem limite';
       const pctTxt = item.limitCents > 0 ? `${item.pct.toFixed(0)}%` : '—';
-      const breakdownHtml = item.cardCents > 0
-        ? `<div class="budget-sub">Extrato: ${C.escapeHtml(C.formatBRL(item.extratoCents))} · Cartão: ${C.escapeHtml(C.formatBRL(item.cardCents))}</div>`
+      const expanded = ui.expandedBudgetCats.has(item.id);
+      const parts = [];
+      if (item.extratoCents > 0) parts.push(`Extrato: ${C.formatBRL(item.extratoCents)}`);
+      if (item.cardCents > 0) parts.push(`Cartão: ${C.formatBRL(item.cardCents)}`);
+      if (item.benefitsCents > 0) parts.push(`VA & VR: ${C.formatBRL(item.benefitsCents)}`);
+      const breakdownHtml = (item.cardCents > 0 || item.benefitsCents > 0)
+        ? `<div class="budget-sub">${C.escapeHtml(parts.join(' · '))}</div>`
         : '';
+      const catItems = Array.isArray(item.items) ? item.items : [];
+      const detailsHtml = expanded ? `
+        <div class="budget-detail-list">
+          ${catItems.length
+            ? catItems.map((entry) => {
+              const dateBr = entry.date ? C.formatDateBR(entry.date) : '';
+              return `<div class="budget-detail-row">
+                <div class="budget-detail-main">
+                  <div class="budget-detail-desc">${C.escapeHtml(cleanUiText(entry.desc || item.label))}</div>
+                  <div class="budget-detail-meta">
+                    ${entry.sourceLabel ? `<span>${C.escapeHtml(entry.sourceLabel)}</span>` : ''}
+                    ${dateBr ? `<span>· ${C.escapeHtml(dateBr)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="budget-detail-amt">${C.escapeHtml(C.formatBRL(entry.amountCents))}</div>
+              </div>`;
+            }).join('')
+            : '<div class="empty-txt" style="padding:4px 0;">Nenhum gasto nesta categoria neste mês.</div>'}
+        </div>
+      ` : '';
 
       return `
         <div class="budget-item">
           <div class="budget-top">
-            <span class="cat-tag"><span class="dot" style="background:${item.color}"></span>${C.escapeHtml(item.label)}</span>
+            <button type="button" class="budget-toggle-btn" data-toggle-budget-cat="${C.escapeHtml(item.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
+              <span class="cat-tag"><span class="dot" style="background:${item.color}"></span>${C.escapeHtml(item.label)}</span>
+              <span class="budget-chevron">${expanded ? '▾' : '▸'}</span>
+            </button>
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="status-badge ${item.status}">${C.escapeHtml(item.statusLabel)}</span>
               <button type="button" class="btn-sm" data-edit-budget="${C.escapeHtml(item.id)}">${item.limitCents > 0 ? 'Alterar' : 'Definir'}</button>
             </div>
           </div>
-          <div class="budget-vals">
-            <span>Gasto: <strong>${C.escapeHtml(C.formatBRL(item.spentCents))}</strong></span>
-            <span>Limite: <strong>${C.escapeHtml(limitTxt)}</strong> · ${pctTxt}</span>
-          </div>
-          ${breakdownHtml}
-          <div class="bar-track">
-            <div class="bar-fill" style="width:${barWidth}%;background:${barColor}"></div>
-          </div>
+          <button type="button" class="budget-summary-btn" data-toggle-budget-cat="${C.escapeHtml(item.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
+            <div class="budget-vals">
+              <span>Gasto: <strong>${C.escapeHtml(C.formatBRL(item.spentCents))}</strong></span>
+              <span>Limite: <strong>${C.escapeHtml(limitTxt)}</strong> · ${pctTxt}</span>
+            </div>
+            ${breakdownHtml}
+            <div class="bar-track">
+              <div class="bar-fill" style="width:${barWidth}%;background:${barColor}"></div>
+            </div>
+          </button>
+          ${detailsHtml}
         </div>
       `;
     }).join('');
@@ -1738,12 +1774,15 @@
       return;
     }
 
+    const fState = F ? F.ensureFaturasState(state) : null;
     listBox.innerHTML = '<div class="tx-list">' + filtered.map((p) => {
       const splits = B.getPurchasePayments(p);
       const badges = splits.map((s) => {
         const info = B.getPaymentMethodInfo(s.method);
         return `<span class="pay-badge" data-pay-method="${C.escapeHtml(s.method)}" style="${payBadgeStyle(info)}">${C.escapeHtml(info.label)}${splits.length > 1 ? ' ' + C.escapeHtml(B.formatCurrencyBRL(s.amount)) : ''}</span>`;
       }).join(' ');
+      const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
+      const cat = resolveStandardExpenseCat(fState, desc, 'nfe_' + p.id, 'alimentacao', p.category);
       const items = Array.isArray(p.items) ? p.items : [];
       const expanded = ui.expandedPurchaseIds.has(p.id);
       const itemsHtml = items.length && expanded ? `
@@ -1759,6 +1798,7 @@
             <div class="tx-meta">
               <span>${C.escapeHtml(C.formatDateBR(p.date))}</span>
               ${badges}
+              <button type="button" class="cat-chip" data-open-gasto-cat="beneficios" data-cat-id="${C.escapeHtml(p.id)}" data-cat-desc="${C.escapeHtml(desc)}" data-cat-scope="nfe_${C.escapeHtml(p.id)}" style="${categoryChipStyle(cat.color)}">${C.escapeHtml(cat.emoji || '🏷️')} ${C.escapeHtml(cat.label)} ▾</button>
               ${items.length ? `<button type="button" class="btn-sm" data-toggle-items="${C.escapeHtml(p.id)}" style="min-height:30px;padding:3px 9px;">${expanded ? 'Ocultar' : (items.length === 1 ? '1 item' : items.length + ' itens')}</button>` : ''}
             </div>
             ${p.notes ? `<div class="page-sub" style="margin-top:2px;">${C.escapeHtml(p.notes)}</div>` : ''}
@@ -1892,12 +1932,44 @@
     render();
   }
 
+  function resolveStandardExpenseCat(f, desc, scopeKey, fallbackCoreCat, explicitId) {
+    const expenseCats = C.getCategories(state, 'expense');
+    const byId = new Map(expenseCats.map((c) => [c.id, c]));
+    const withEmoji = (cat) => ({ ...cat, emoji: cat.emoji || '🏷️' });
+
+    if (explicitId && byId.has(explicitId)) return withEmoji(byId.get(explicitId));
+    const sDesc = String(desc || '').trim();
+    const map = (f && f.itemCatMap) || {};
+    if (sDesc) {
+      if (scopeKey != null && map[`${scopeKey}::${sDesc}`] && byId.has(map[`${scopeKey}::${sDesc}`])) {
+        return withEmoji(byId.get(map[`${scopeKey}::${sDesc}`]));
+      }
+      if (map[sDesc] && byId.has(map[sDesc])) {
+        return withEmoji(byId.get(map[sDesc]));
+      }
+      const low = sDesc.toLowerCase();
+      for (const r of (f && f.userCatRules) || []) {
+        if (r && r.match && byId.has(r.cat) && low.includes(String(r.match).toLowerCase().trim())) {
+          return withEmoji(byId.get(r.cat));
+        }
+      }
+    }
+    if (F) {
+      const fCat = F.getItemCategory(f || {}, sDesc, scopeKey, fallbackCoreCat);
+      const mappedId = C.mapFaturaCategoryToExpenseId(fCat, expenseCats);
+      if (byId.has(mappedId)) return withEmoji(byId.get(mappedId));
+    }
+    if (fallbackCoreCat && byId.has(fallbackCoreCat)) return withEmoji(byId.get(fallbackCoreCat));
+    return withEmoji(expenseCats[0] || { id: 'casa', label: 'Casa', color: '#B5542E', emoji: '🏠' });
+  }
+
   function mapFaturaCatToCore(catId) {
-    if (catId === 'alim') return 'alimentacao';
-    if (catId === 'transp') return 'carro';
-    if (catId === 'compras' || catId === 'moda') return 'lazer';
+    if (catId === 'alim' || catId === 'alimentacao') return 'alimentacao';
+    if (catId === 'transp' || catId === 'carro') return 'carro';
+    if (catId === 'compras' || catId === 'moda' || catId === 'lazer') return 'lazer';
     if (['casa', 'pets', 'saude'].includes(catId)) return catId;
-    if (catId === 'invest') return 'investimentos';
+    if (catId === 'invest' || catId === 'investimentos') return 'investimentos';
+    if (catId === 'servicos' || catId === 'outros') return 'casa';
     return null;
   }
 
@@ -1912,7 +1984,7 @@
       items.forEach((it) => {
         if (it.isSimul) return;
         const scopeKey = F.overKey(it.desc, m);
-        const catObj = F.getItemCategory(f, it.desc, scopeKey);
+        const catObj = resolveStandardExpenseCat(f, it.desc, scopeKey, 'casa', null);
         const note = F.getItemNote(f, it.desc, m, it.val);
         out.push({
           sourceType: 'faturas',
@@ -1938,9 +2010,7 @@
       const coreLabel = C.getCategoryInfo('expense', tx.category, state).label;
       const desc = tx.description || coreLabel;
       const scopeKey = 'tx_' + tx.id;
-      const catObj = tx.spendCat
-        ? F.getCategoryById(f, tx.spendCat)
-        : F.getItemCategory(f, desc, scopeKey, tx.category);
+      const catObj = resolveStandardExpenseCat(f, desc, scopeKey, tx.category, tx.category);
       out.push({
         sourceType: 'extrato',
         sourceId: tx.id,
@@ -1961,7 +2031,7 @@
       const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
       const scopeKey = 'nfe_' + p.id;
       const pm = B ? B.getPaymentMethodInfo(p.paymentMethod) : { label: p.paymentMethod || 'VA' };
-      const catObj = F.getItemCategory(f, desc, scopeKey, 'alimentacao');
+      const catObj = resolveStandardExpenseCat(f, desc, scopeKey, 'alimentacao', p.category);
       out.push({
         sourceType: 'beneficios',
         sourceId: p.id,
@@ -2051,7 +2121,7 @@
           </div>
           ${items.length ? '<div class="tx-list">' + items.map((it) => {
             const scopeKey = F.overKey(it.desc, m);
-            const cat = F.getItemCategory(f, it.desc, scopeKey);
+            const cat = resolveStandardExpenseCat(f, it.desc, scopeKey, 'casa', null);
             const note = F.getItemNote(f, it.desc, m, it.val);
             const fin = F.isItemFinishing(it, m).finishing;
             return `
@@ -2905,11 +2975,11 @@
     ui.gastosMonth = mSel.value || 'all';
     rebuildChipSelect(mSel);
 
-    const allCats = F.getAllCategories(f);
+    const allCats = C.getCategories(state, 'expense');
     const cSel = document.getElementById('gastosCatSelect');
     const prevC = ui.gastosCat;
     cSel.innerHTML = '<option value="all">Todas as categorias</option>' + allCats.map((c) =>
-      `<option value="${c.id}"${c.id === prevC ? ' selected' : ''}>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</option>`
+      `<option value="${c.id}"${c.id === prevC ? ' selected' : ''}>${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label)}</option>`
     ).join('');
     ui.gastosCat = cSel.value || 'all';
     rebuildChipSelect(cSel);
@@ -2945,7 +3015,10 @@
     let off = 0;
     const selectedCatId = ui.gastosCat !== 'all' ? ui.gastosCat : '';
     const catList = Array.from(catTotals.entries())
-      .map(([id, val]) => ({ ...F.getCategoryById(f, id), val }))
+      .map(([id, val]) => {
+        const info = C.getCategoryInfo('expense', id, state);
+        return { ...info, emoji: info.emoji || '🏷️', val };
+      })
       .sort((a, b) => b.val - a.val);
 
     const slices = grandTotal > 0 ? catList.map((c) => {
@@ -3470,6 +3543,7 @@
   }
 
   function render() {
+    syncLegacyCustomCategories(state);
     if (ymIndex(ui.year, ui.month) < PERIOD_FLOOR) {
       ui.year = 2026;
       ui.month = 8;
@@ -3533,8 +3607,6 @@
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.tab);
     });
-    document.getElementById('btnNavMore').classList.toggle('active', getMoreTabIds().includes(ui.tab));
-    document.getElementById('moreModal').classList.add('hidden');
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${ui.tab}`);
     });
@@ -3600,6 +3672,18 @@
     rebuildChipSelect(sel);
   }
 
+  function populatePurchaseCategories(selectedId) {
+    const sel = document.getElementById('purchaseCategory');
+    if (!sel) return;
+    const list = C.getCategories(state, 'expense');
+    sel.innerHTML = list
+      .map((c) => `<option value="${c.id}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label)}</option>`)
+      .join('');
+    if (selectedId && list.some((c) => c.id === selectedId)) sel.value = selectedId;
+    else if (list.some((c) => c.id === 'alimentacao')) sel.value = 'alimentacao';
+    rebuildChipSelect(sel);
+  }
+
   function findCategoryById(type, id) {
     return C.getCategories(state, type).find((c) => c.id === id) || null;
   }
@@ -3610,28 +3694,34 @@
     const editing = editId ? findCategoryById(safeType, editId) : null;
     const titleEl = document.getElementById('categoryModalTitle');
     const nameEl = document.getElementById('categoryModalName');
+    const emojiEl = document.getElementById('categoryModalEmoji');
     const colorEl = document.getElementById('categoryModalColor');
     const resetBtn = document.getElementById('btnResetCategory');
+    const deleteBtn = document.getElementById('btnDeleteCustomCategory');
     document.getElementById('categoryModalEditId').value = editing ? editing.id : '';
     if (editing) {
       titleEl.textContent = 'Editar categoria';
       nameEl.value = editing.label;
+      if (emojiEl) emojiEl.value = editing.emoji || '🏷️';
       colorEl.value = editing.color || (safeType === 'income' ? '#2E6F40' : '#B5542E');
       const isCustom = Boolean(editing.custom);
       const hasOverride = Boolean(state.categoryEdits && state.categoryEdits[editing.id]);
       resetBtn.classList.toggle('hidden', isCustom || !hasOverride);
+      if (deleteBtn) deleteBtn.classList.toggle('hidden', !isCustom);
     } else {
       titleEl.textContent = safeType === 'income' ? 'Nova categoria de receita' : 'Nova categoria de gasto';
       nameEl.value = '';
+      if (emojiEl) emojiEl.value = '🏷️';
       colorEl.value = safeType === 'income' ? '#2E6F40' : '#B5542E';
       resetBtn.classList.add('hidden');
+      if (deleteBtn) deleteBtn.classList.add('hidden');
     }
     document.getElementById('categoryModalError').classList.add('hidden');
     document.getElementById('categoryModal').classList.remove('hidden');
     nameEl.focus();
   }
 
-  function addCustomCategory(rawName, type, color) {
+  function addCustomCategory(rawName, type, color, emoji) {
     const label = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!label) return null;
     state.customCategories = Array.isArray(state.customCategories) ? state.customCategories : [];
@@ -3641,28 +3731,66 @@
       id: 'uc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       label,
       type,
-      color: /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : (type === 'income' ? '#2E6F40' : '#B5542E')
+      color: /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : (type === 'income' ? '#2E6F40' : '#B5542E'),
+      emoji: String(emoji || '').trim().slice(0, 8) || '🏷️'
     };
     state.customCategories.push(cat);
     return cat;
   }
 
-  function updateCategory(type, id, rawName, color) {
+  function updateCategory(type, id, rawName, color, emoji) {
     const label = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
     if (!label) return null;
     const cat = findCategoryById(type, id);
     if (!cat) return null;
     const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : (cat.color || '#B5542E');
+    const safeEmoji = String(emoji || '').trim().slice(0, 8) || cat.emoji || '🏷️';
     if (cat.custom) {
       const target = (state.customCategories || []).find((c) => c.id === id);
       if (!target) return null;
       target.label = label;
       target.color = safeColor;
+      target.emoji = safeEmoji;
+      if (state.faturas && Array.isArray(state.faturas.userCategories)) {
+        const legacy = state.faturas.userCategories.find((u) => u && u.id === id);
+        if (legacy) {
+          legacy.label = label;
+          legacy.name = label;
+          legacy.color = safeColor;
+          legacy.emoji = safeEmoji;
+        }
+      }
     } else {
       state.categoryEdits = state.categoryEdits && typeof state.categoryEdits === 'object' ? state.categoryEdits : {};
-      state.categoryEdits[id] = { label, color: safeColor };
+      state.categoryEdits[id] = { label, color: safeColor, emoji: safeEmoji };
     }
-    return { ...cat, label, color: safeColor };
+    return { ...cat, label, color: safeColor, emoji: safeEmoji };
+  }
+
+  function deleteCustomCategory(type, id) {
+    const cat = findCategoryById(type, id);
+    if (!cat || !cat.custom) return false;
+    state.customCategories = (state.customCategories || []).filter((c) => c.id !== id);
+    if (state.faturas && Array.isArray(state.faturas.userCategories)) {
+      state.faturas.userCategories = state.faturas.userCategories.filter((c) => c.id !== id);
+    }
+    const fallbackId = type === 'income' ? 'outras_rendas' : 'casa';
+    (state.transactions || []).forEach((tx) => {
+      if (tx.category === id) tx.category = fallbackId;
+      if (tx.spendCat === id) delete tx.spendCat;
+    });
+    if (type === 'expense') {
+      (state.bills || []).forEach((b) => { if (b.category === id) b.category = fallbackId; });
+      (state.purchases || []).forEach((p) => { if (p.category === id) p.category = 'alimentacao'; });
+      if (state.budgets && state.budgets[id]) delete state.budgets[id];
+      if (state.faturas) {
+        Object.keys(state.faturas.itemCatMap || {}).forEach((k) => {
+          if (state.faturas.itemCatMap[k] === id) delete state.faturas.itemCatMap[k];
+        });
+        state.faturas.userCatRules = (state.faturas.userCatRules || []).filter((r) => r.cat !== id);
+      }
+    }
+    return true;
   }
 
   function renderCategoryManager() {
@@ -3679,7 +3807,7 @@
     box.innerHTML = list.map((cat) => {
       const edited = !cat.custom && state.categoryEdits && state.categoryEdits[cat.id];
       return `<div class="category-manage-row">
-        <span class="cat-tag" style="min-width:0;"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>
+        <span class="cat-tag" style="min-width:0;"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.emoji ? cat.emoji + ' ' : '')}${C.escapeHtml(cat.label)}</span>
         <div class="tx-actions">
           ${cat.custom ? '<span class="status-badge warn">Personalizada</span>' : (edited ? '<span class="status-badge ok">Editada</span>' : '')}
           <button type="button" class="btn-sm" data-edit-category="${C.escapeHtml(cat.id)}" data-category-type="${type}">Editar</button>
@@ -3703,6 +3831,11 @@
     const billModal = document.getElementById('billModal');
     if (billModal && !billModal.classList.contains('hidden')) {
       populateBillCategories(document.getElementById('billCategory').value);
+    }
+    const purModal = document.getElementById('purchaseModal');
+    if (purModal && !purModal.classList.contains('hidden')) {
+      const pSel = document.getElementById('purchaseCategory');
+      populatePurchaseCategories(pSel ? pSel.value : 'alimentacao');
     }
   }
 
@@ -3741,13 +3874,12 @@
       return;
     }
     const f = F.ensureFaturasState(state);
-    const fCat = F.getItemCategory(f, desc, 'preview_' + desc);
-    const mappedCore = mapFaturaCatToCore(fCat.id);
-    if (!ui.txCategoryManual && mappedCore) {
-      document.getElementById('txCategory').value = mappedCore;
+    const stdCat = resolveStandardExpenseCat(f, desc, 'preview_' + desc, 'casa', null);
+    if (!ui.txCategoryManual && stdCat && stdCat.id) {
+      document.getElementById('txCategory').value = stdCat.id;
       syncChipSelect(document.getElementById('txCategory'));
     }
-    hint.textContent = `Categoria inteligente: ${fCat.emoji} ${fCat.label}`;
+    hint.textContent = `Categoria inteligente: ${stdCat.emoji || '🏷️'} ${stdCat.label}`;
     hint.classList.remove('hidden');
   }
 
@@ -4320,6 +4452,10 @@
         ? Number(sp.amount1).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : '';
       if (sp && sp.method2) document.getElementById('purchaseSplitMethod2').value = sp.method2;
+      const fState = F ? F.ensureFaturasState(state) : null;
+      const pDesc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
+      const detCat = resolveStandardExpenseCat(fState, pDesc, p.id ? 'nfe_' + p.id : null, 'alimentacao', p.category);
+      populatePurchaseCategories(detCat ? detCat.id : 'alimentacao');
     } else {
       document.getElementById('purchaseModalTitle').textContent = 'Lançar compra / nota';
       document.getElementById('purchaseEditId').value = '';
@@ -4332,6 +4468,7 @@
       document.getElementById('purchaseNotes').value = '';
       document.getElementById('purchaseSplitToggle').checked = false;
       document.getElementById('purchaseSplitAmt1').value = '';
+      populatePurchaseCategories('alimentacao');
     }
     updatePurchaseSefazBox();
     renderPurchaseItemsPreview();
@@ -4737,10 +4874,19 @@
     openTxModal(null);
   }
 
+  function scrollActiveNavIntoView(instant) {
+    if (window.innerWidth >= 768) return;
+    const activeBtn = document.querySelector('.side-nav .nav-btn.active');
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: instant ? 'auto' : 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }
+
   function switchTab(nextTab) {
     if (!ui.tabOrder.includes(nextTab) || nextTab === ui.tab) {
       ui.tab = nextTab;
       render();
+      scrollActiveNavIntoView();
       return;
     }
     const prevIdx = ui.tabOrder.indexOf(ui.tab);
@@ -4748,6 +4894,7 @@
     const cls = nextIdx > prevIdx ? 'slide-from-right' : 'slide-from-left';
     ui.tab = nextTab;
     render();
+    scrollActiveNavIntoView();
     const el = document.getElementById(`view-${nextTab}`);
     if (el) {
       el.classList.remove('slide-from-right', 'slide-from-left');
@@ -4931,16 +5078,6 @@
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
-    document.getElementById('btnNavMore').addEventListener('click', () => document.getElementById('moreModal').classList.remove('hidden'));
-    document.getElementById('btnCloseMore').addEventListener('click', () => document.getElementById('moreModal').classList.add('hidden'));
-    document.getElementById('moreModal').addEventListener('click', (e) => {
-      const link = e.target.closest('[data-more-tab]');
-      if (link) {
-        switchTab(link.dataset.moreTab);
-      } else if (e.target.id === 'moreModal') {
-        e.currentTarget.classList.add('hidden');
-      }
-    });
 
     // Gesto de carrossel (swipe horizontal no celular) para trocar de aba
     let touchStartX = 0;
@@ -5120,6 +5257,14 @@
       const delTx = e.target.closest('[data-del-tx]');
       if (delTx) {
         deleteTransaction(delTx.dataset.delTx);
+        return;
+      }
+      const toggleBudgetCat = e.target.closest('[data-toggle-budget-cat]');
+      if (toggleBudgetCat) {
+        const catId = toggleBudgetCat.dataset.toggleBudgetCat;
+        if (ui.expandedBudgetCats.has(catId)) ui.expandedBudgetCats.delete(catId);
+        else ui.expandedBudgetCats.add(catId);
+        renderBudgets();
         return;
       }
       const editBudget = e.target.closest('[data-edit-budget]');
@@ -5402,8 +5547,8 @@
         document.getElementById('faturaCatDesc').value = catChip.dataset.catDesc || '';
         document.getElementById('faturaCatScope').value = catChip.dataset.catScope || '';
         document.getElementById('faturaCatItemLabel').textContent = cleanUiText(catChip.dataset.catDesc || '');
-        document.getElementById('faturaCatChoices').innerHTML = F.getAllCategories(f).map((c) =>
-          `<button type="button" class="preset-btn" data-pick-gasto-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</button>`
+        document.getElementById('faturaCatChoices').innerHTML = C.getCategories(state, 'expense').map((c) =>
+          `<button type="button" class="preset-btn" data-pick-gasto-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label)}</button>`
         ).join('');
         document.getElementById('faturaCatModal').classList.remove('hidden');
         return;
@@ -5424,8 +5569,15 @@
             const d = tx.description || C.getCategoryInfo('expense', tx.category, state).label;
             if (tx.id === sId || (applyAll && F.normalizeDesc(d) === normTarget)) {
               tx.spendCat = newCatId;
-              const mapped = mapFaturaCatToCore(newCatId);
-              if (mapped) tx.category = mapped;
+              tx.category = newCatId;
+            }
+          });
+        } else if (sType === 'beneficios') {
+          const normTarget = F.normalizeDesc(desc);
+          (state.purchases || []).forEach((p) => {
+            const d = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
+            if (p.id === sId || (applyAll && F.normalizeDesc(d) === normTarget)) {
+              p.category = newCatId;
             }
           });
         }
@@ -5727,6 +5879,14 @@
     document.getElementById('btnTxManageCategories').addEventListener('click', () => openCategoryManager(ui.modalType));
     document.getElementById('btnBillManageCategories').addEventListener('click', () => openCategoryManager('expense'));
     document.getElementById('btnNewCategoryContas').addEventListener('click', () => openCategoryManager('expense'));
+    const orcManageBtn = document.getElementById('btnOrcamentoManageCategories');
+    if (orcManageBtn) orcManageBtn.addEventListener('click', () => openCategoryManager('expense'));
+    const purManageBtn = document.getElementById('btnPurchaseManageCategories');
+    if (purManageBtn) purManageBtn.addEventListener('click', () => openCategoryManager('expense'));
+    const purNewBtn = document.getElementById('btnPurchaseNewCategory');
+    if (purNewBtn) purNewBtn.addEventListener('click', () => openCategoryModal('expense', 'purchase'));
+    const fatCatManageBtn = document.getElementById('btnFaturaCatManage');
+    if (fatCatManageBtn) fatCatManageBtn.addEventListener('click', () => openCategoryManager('expense'));
     document.getElementById('btnCloseCategoryModal').addEventListener('click', () => document.getElementById('categoryModal').classList.add('hidden'));
     document.getElementById('btnCloseCategoryManager').addEventListener('click', () => document.getElementById('categoryManagerModal').classList.add('hidden'));
     document.getElementById('categoryManagerModal').addEventListener('click', (e) => {
@@ -5764,6 +5924,8 @@
       e.preventDefault();
       const errEl = document.getElementById('categoryModalError');
       const name = document.getElementById('categoryModalName').value.trim();
+      const emojiEl = document.getElementById('categoryModalEmoji');
+      const emoji = emojiEl ? (emojiEl.value.trim() || '🏷️') : '🏷️';
       const color = document.getElementById('categoryModalColor').value;
       const ctx = ui.categoryModalContext || { type: 'expense', target: 'contas' };
       const editId = document.getElementById('categoryModalEditId').value;
@@ -5772,7 +5934,7 @@
         errEl.classList.remove('hidden');
         return;
       }
-      const cat = editId ? updateCategory(ctx.type, editId, name, color) : addCustomCategory(name, ctx.type, color);
+      const cat = editId ? updateCategory(ctx.type, editId, name, color, emoji) : addCustomCategory(name, ctx.type, color, emoji);
       if (!cat) {
         errEl.textContent = editId ? 'Não foi possível editar a categoria.' : 'Não foi possível criar a categoria.';
         errEl.classList.remove('hidden');
@@ -5786,10 +5948,18 @@
         ui.txCategoryManual = true;
       } else if (ctx.target === 'bill') {
         populateBillCategories(cat.id);
+      } else if (ctx.target === 'purchase') {
+        populatePurchaseCategories(cat.id);
+      }
+      const fatCatModal = document.getElementById('faturaCatModal');
+      if (fatCatModal && !fatCatModal.classList.contains('hidden')) {
+        document.getElementById('faturaCatChoices').innerHTML = C.getCategories(state, 'expense').map((c) =>
+          `<button type="button" class="preset-btn" data-pick-gasto-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label)}</button>`
+        ).join('');
       }
       render();
       refreshOpenCategorySelects();
-      if (ctx.target === 'manager' && !document.getElementById('categoryManagerModal').classList.contains('hidden')) {
+      if (!document.getElementById('categoryManagerModal').classList.contains('hidden')) {
         renderCategoryManager();
       }
     });
@@ -5805,10 +5975,27 @@
       document.getElementById('categoryModal').classList.add('hidden');
       render();
       refreshOpenCategorySelects();
-      if (ctx.target === 'manager' && !document.getElementById('categoryManagerModal').classList.contains('hidden')) {
+      if (!document.getElementById('categoryManagerModal').classList.contains('hidden')) {
         renderCategoryManager();
       }
     });
+    const delCustomCatBtn = document.getElementById('btnDeleteCustomCategory');
+    if (delCustomCatBtn) {
+      delCustomCatBtn.addEventListener('click', () => {
+        const id = document.getElementById('categoryModalEditId').value;
+        const ctx = ui.categoryModalContext || {};
+        if (!id || !ctx.type) return;
+        if (deleteCustomCategory(ctx.type, id)) {
+          saveState();
+          document.getElementById('categoryModal').classList.add('hidden');
+          render();
+          refreshOpenCategorySelects();
+          if (!document.getElementById('categoryManagerModal').classList.contains('hidden')) {
+            renderCategoryManager();
+          }
+        }
+      });
+    }
 
     // Modal Orçamento
     document.getElementById('btnCloseBudgetModal').addEventListener('click', () => document.getElementById('budgetModal').classList.add('hidden'));
@@ -6254,8 +6441,6 @@
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
     if (isStandalone) {
       document.getElementById('btnInstallPwa').classList.add('hidden');
-      const moreInst = document.getElementById('btnMoreInstall');
-      if (moreInst) moreInst.classList.add('hidden');
     }
 
     async function handleInstallClick() {
@@ -6265,7 +6450,6 @@
         ui.deferredInstallPrompt = null;
         return;
       }
-      document.getElementById('moreModal').classList.add('hidden');
       document.getElementById('installHelpModal').classList.remove('hidden');
     }
 
@@ -6277,11 +6461,8 @@
     window.addEventListener('appinstalled', () => {
       ui.deferredInstallPrompt = null;
       document.getElementById('btnInstallPwa').classList.add('hidden');
-      const moreInst = document.getElementById('btnMoreInstall');
-      if (moreInst) moreInst.classList.add('hidden');
     });
     document.getElementById('btnInstallPwa').addEventListener('click', handleInstallClick);
-    document.getElementById('btnMoreInstall').addEventListener('click', handleInstallClick);
     document.getElementById('btnCloseInstallHelp').addEventListener('click', () => {
       document.getElementById('installHelpModal').classList.add('hidden');
     });
@@ -6363,6 +6544,8 @@
       const existingByKey = !editId && nfeKey ? state.purchases.find((x) => x.nfeKey === nfeKey) : null;
       const targetId = editId || (existingByKey && existingByKey.id);
 
+      const purchaseCatEl = document.getElementById('purchaseCategory');
+      const purchaseCategory = purchaseCatEl && purchaseCatEl.value ? purchaseCatEl.value : 'alimentacao';
       const rec = {
         id: targetId || ('nfe_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)),
         marketName,
@@ -6370,6 +6553,7 @@
         monthKey: date.slice(0, 7),
         total: Math.round(totalCents) / 100,
         paymentMethod,
+        category: purchaseCategory,
         splitPayment,
         items: ui.pendingPurchaseItems.slice(),
         nfeKey,
@@ -6699,8 +6883,8 @@
         labelEl.focus();
       }
 
-      document.getElementById('btnFaturaNewCat').addEventListener('click', () => openFaturaNewCatModal(''));
-      document.getElementById('btnEditGastosCategories').addEventListener('click', () => openFaturaNewCatModal(''));
+      document.getElementById('btnFaturaNewCat').addEventListener('click', () => openCategoryModal('expense', 'relatorios'));
+      document.getElementById('btnEditGastosCategories').addEventListener('click', () => openCategoryManager('expense'));
       document.getElementById('faturaNewCatExisting').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-edit-fatura-cat]');
         if (btn) openFaturaNewCatModal(btn.dataset.editFaturaCat);
@@ -6714,38 +6898,19 @@
         const color = document.getElementById('newCatColor').value || '#B5542E';
         const editId = document.getElementById('faturaNewCatEditId').value;
         if (editId) {
-          const existing = F.getAllCategories(f).find((c) => c.id === editId);
-          if (existing && existing.isDefault) {
-            f.categoryEdits = f.categoryEdits && typeof f.categoryEdits === 'object' ? f.categoryEdits : {};
-            f.categoryEdits[editId] = { label, emoji, color };
-          } else {
-            const target = (f.userCategories || []).find((c) => c.id === editId);
-            if (target) {
-              target.label = label;
-              target.name = label;
-              target.emoji = emoji;
-              target.color = color;
-            }
-          }
+          updateCategory('expense', editId, label, color, emoji);
         } else {
-          f.userCategories.push({
-            id: 'uc_' + Date.now().toString(36),
-            label,
-            name: label,
-            emoji,
-            color
-          });
+          addCustomCategory(label, 'expense', color, emoji);
         }
         saveState();
         document.getElementById('faturaNewCatModal').classList.add('hidden');
-        renderGastosCategorization(f);
+        render();
       });
 
       document.getElementById('btnCloseFaturaRule').addEventListener('click', () => document.getElementById('faturaRuleModal').classList.add('hidden'));
       document.getElementById('btnFaturaNewRule').addEventListener('click', () => {
-        const f = F.ensureFaturasState(state);
-        document.getElementById('newRuleCat').innerHTML = F.getAllCategories(f).map((c) =>
-          `<option value="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</option>`
+        document.getElementById('newRuleCat').innerHTML = C.getCategories(state, 'expense').map((c) =>
+          `<option value="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji || '🏷️')} ${C.escapeHtml(c.label)}</option>`
         ).join('');
         rebuildChipSelect(document.getElementById('newRuleCat'));
         document.getElementById('faturaRuleModal').classList.remove('hidden');
@@ -6952,6 +7117,7 @@
   initModalBackGuard();
   applyPrivacyFlags();
   render();
+  scrollActiveNavIntoView(true);
   registerSW();
   updatePrivacyButtons();
   autoSyncOnOpen();
