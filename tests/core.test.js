@@ -5,6 +5,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('../core.js');
+const B = require('../benefits.js');
+const F = require('../faturas.js');
+const S = require('../fisio.js');
 
 test('parseBRL aceita formatos brasileiros, decimais e rejeita inválidos', () => {
   assert.equal(C.parseBRL('1.234,56'), 123456);
@@ -230,4 +233,238 @@ test('regras de segurança /blindar e ausência de alert/confirm no código', ()
   assert.match(html, /script-src 'self'/);
   assert.doesNotMatch(html, /\bonclick=/i);
   assert.doesNotMatch(app, /(?<!\.)\b(alert|confirm|prompt|eval)\s*\(/);
+});
+
+test('VA e VR: 4º dia útil, rollover, split payment e não mistura na pecúnia', () => {
+  const ref = new Date(2026, 10, 10); // 10/11/2026 (ciclo 2026-11 ativo, crédito 06/11)
+  const state = C.createEmptyState();
+  state.purchases = [
+    {
+      id: 'p1',
+      marketName: 'Savegnago',
+      date: '2026-11-08',
+      total: 100.00,
+      paymentMethod: 'va',
+      splitPayment: { enabled: true, method1: 'va', amount1: 80.00, method2: 'credito', amount2: 20.00 }
+    },
+    {
+      id: 'p2',
+      marketName: 'Restaurante',
+      date: '2026-11-09',
+      total: 50.00,
+      paymentMethod: 'vr'
+    },
+    {
+      // Antes de 06/11/2026 -> cai no ciclo 2026-10
+      id: 'p0',
+      marketName: 'Padaria',
+      date: '2026-11-04',
+      total: 30.00,
+      paymentMethod: 'vr'
+    }
+  ];
+
+  const ben = B.getMonthlyBenefitDetails(state, '2026-11', ref);
+  assert.equal(ben.vaTotal, 2059.84); // 2050 + 9.84 rollover
+  assert.equal(ben.vaSpent, 80.00);   // apenas a parte VA do split
+  assert.equal(ben.vaBalance, 1979.84);
+  assert.equal(ben.vrTotal, 1105.16); // 17 * 65 + 0.16 rollover
+  assert.equal(ben.vrSpent, 50.00);
+  assert.equal(ben.vrBalance, 1055.16);
+
+  // Não entra em Entrou/Saiu de dinheiro do Início
+  const cashSummary = C.calcMonthSummary(state, 2026, 10, 'todos', ref);
+  assert.equal(cashSummary.entrouCents, 0);
+  assert.equal(cashSummary.saiuCents, 0);
+});
+
+test('NFC-e QR Code parser e importação de backup do Maracaju preservam dados do Finanças', () => {
+  const qr = B.parseNfceQrCodeText('https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx?p=35261145543915028000650110001615001748865489|2|1|1|AABBCCDDEEFF');
+  assert.equal(qr.marketName, 'Carrefour');
+  assert.equal(qr.total, 280.66);
+  assert.equal(qr.items.length, 18);
+
+  const cur = C.createEmptyState();
+  cur.transactions.push({ id: 'tx_keep', type: 'income', amountCents: 500000, category: 'salario_matheus', owner: 'matheus', description: 'Salário', date: '2026-12-04' });
+  const maracajuJson = JSON.stringify({
+    comprasRegistros: [
+      { id: 'nfe_m1', marketName: 'Atacadão', date: '2026-12-12', total: '264,33', paymentMethod: 'va', items: [] }
+    ],
+    settings: { benefits: { vaFixedAmount: 2050, vrDailyAmount: 65, monthlyDays: { '2026-12': 20 } } },
+    deletedIds: { comprasRegistros: { nfe_deleted: 1700000000000 } }
+  });
+  const merged = C.mergeMaracajuBackupPayload(cur, maracajuJson);
+  assert.equal(merged.ok, true);
+  assert.equal(merged.state.transactions.length, 1); // preservado
+  assert.equal(merged.state.purchases.length, 1);
+  assert.equal(merged.state.purchases[0].total, 264.33);
+  assert.equal(merged.state.benefits.monthlyDays['2026-12'], 20);
+  assert.ok(merged.state.deletedPurchaseIds.nfe_deleted);
+});
+
+test('Faturas: histórico completo, calculadora NPV, combo e parcelas finalizando', () => {
+  const f = F.createEmptyFaturasData();
+  assert.equal(F.BASE_ITEMS.length, 90);
+  const out2026 = F.getMonthItems(f, 1);
+  assert.ok(out2026.length > 0);
+  assert.equal(F.getMonthTotal(f, 1), 3418.03);
+
+  // Comparação À vista vs Parcelado
+  const comp = F.calculateComparison(f, {
+    cashRaw: 1800,
+    discPct: 0,
+    instRaw: 2000,
+    maxN: 10,
+    mOff: 1,
+    ar: 0.1211,
+    cashMethod: 'pix',
+    useMiles: true,
+    useBudget: true
+  });
+  assert.equal(comp.opts.length, 10);
+  assert.ok(comp.best && comp.best.n >= 1);
+
+  // Entrada + boletos
+  const pvBol = F.entradaPV(500, 3, 500, 30, 0.01);
+  assert.ok(pvBol > 1900 && pvBol < 2000);
+
+  // Compra combinada
+  const combo = F.buildComboPlan(
+    [{ name: 'TV', cashPrice: 2000, instTotal: 2400 }, { name: 'Sofá', cashPrice: 3000, instTotal: 3000 }],
+    { 0: 4, 1: 3 },
+    2
+  );
+  assert.equal(combo.grandTotal, 5400);
+  assert.equal(combo.months[0].sum, 1600);
+  assert.equal(combo.months[3].sum, 600);
+});
+
+test('Faturas: CSV/OFX parser, categorização universal (Cartão, PIX, Débito, VA/VR) e backup merge', () => {
+  const csv = 'Data;Descrição;Valor\n15/09/2026;Savegnago (01/03);150,00\n16/09/2026;Uber Trip;29,90';
+  const parsed = F.parseFaturaData(csv);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].val, 150);
+  assert.equal(parsed[1].val, 29.9);
+
+  const f = F.createEmptyFaturasData();
+  // Regra automática para PIX/Débito/Extrato e Cartão
+  assert.equal(F.getItemCategory(f, 'Savegnago Maracaju', 'tx_1', 'casa').id, 'alim');
+  assert.equal(F.getItemCategory(f, 'Uber Trip Centro', 'tx_2', 'lazer').id, 'transp');
+
+  // Reclassificação individual vs global
+  F.reclassifyItem(f, 'Item Avulso', 'tx_avulso', 'saude', false);
+  assert.equal(F.getItemCategory(f, 'Item Avulso', 'tx_avulso').id, 'saude');
+  assert.equal(F.getItemCategory(f, 'Loja Diferente', 'tx_4').id, 'outros');
+  F.reclassifyItem(f, 'Loja Diferente', 'tx_4', 'pets', true);
+  assert.equal(F.getItemCategory(f, 'Loja Diferente', 'tx_5').id, 'pets');
+
+  // Persistência de paymentMethod + spendCat + faturas em validateBackupPayload
+  const state = C.createEmptyState();
+  state.transactions.push({
+    id: 'tx_pix_1',
+    type: 'expense',
+    amountCents: 4500,
+    category: 'alimentacao',
+    paymentMethod: 'pix',
+    spendCat: 'alim',
+    owner: 'casal',
+    description: 'Padaria PIX',
+    date: '2026-12-29'
+  });
+  state.faturas = f;
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.transactions[0].paymentMethod, 'pix');
+  assert.equal(reloaded.state.transactions[0].spendCat, 'alim');
+  assert.equal(reloaded.state.faturas.itemCatMap['tx_avulso::Item Avulso'], 'saude');
+  assert.equal(reloaded.state.faturas.itemCatMap['Loja Diferente'], 'pets');
+
+  // Merge de backup vindo do app Faturas preserva lançamentos do Finanças
+  const fatBackup = JSON.stringify({
+    extraItems: [{ desc: 'Farmácia Extra', val: 89.9, de: 2, ate: 2 }],
+    purchHist: [{ name: 'Geladeira', cashPrice: 3000, instTot: 3200, maxN: 10, bestN: 10, date: '2026-10-01' }],
+    userCategories: [{ id: 'uc_viagem', label: 'Viagens', color: '#2E6F40', emoji: '✈️' }]
+  });
+  const merged = F.mergeFaturasBackupPayload(reloaded.state, fatBackup);
+  assert.equal(merged.ok, true);
+  assert.equal(merged.state.transactions.length, 1);
+  assert.equal(merged.state.faturas.extraItems.length, 1);
+  assert.equal(merged.state.faturas.purchHist.length, 1);
+  assert.equal(F.getCategoryById(merged.state.faturas, 'uc_viagem').label, 'Viagens');
+});
+
+test('App Fisio (Scarlet): competência M-1 aparece no mês seguinte (Dez->Jan, Jan->Fev) sem alterar receita real', () => {
+  assert.equal(S.getPrevYearMonth(2027, 0), '2026-12'); // Janeiro/2027 lê Dezembro/2026
+  assert.equal(S.getPrevYearMonth(2027, 1), '2027-01'); // Fevereiro/2027 lê Janeiro/2027
+
+  const rawPayload = {
+    pacientes: [
+      { ID: 'p1', Nome: 'Maria Paciente', ValorPadrao: 120, FrequenciaSemanal: '2x', Arquivado: false },
+      { ID: 'p2', Nome: 'João Inativo', ValorPadrao: 100, FrequenciaSemanal: '1x', Arquivado: 'Sim' }
+    ],
+    atendimentos: [
+      { ID: 'a1', Paciente: 'Maria Paciente', Data: '2026-12-10', Valor: 120, Status: 'Pago' },
+      { ID: 'a2', Paciente: 'Maria Paciente', Data: '2026-12-17', Valor: 120, Status: 'A receber' },
+      { ID: 'a3', Paciente: 'Maria Paciente', Data: '2026-12-20', Valor: 120, Status: 'Cancelado' },
+      { ID: 'a4', Paciente: 'Maria Paciente', Data: '2027-01-07', Valor: 120, Status: 'Pago' }
+    ],
+    agendamentos: [
+      // Mesmo dia/paciente de a1 -> já realizado, não deve duplicar
+      { ID: 'ag1', PacienteID: 'p1', Data: '2026-12-10', Valor: 120, Status: 'Agendado' },
+      // Sessão futura prevista em Dezembro sem Valor -> puxa ValorPadrao (120)
+      { ID: 'ag2', PacienteID: 'p1', Data: '2026-12-30', Status: 'Agendado' }
+    ]
+  };
+
+  const ref = new Date(2026, 11, 29); // Dez/2026 ativo
+  const fisio = S.processFisioData(rawPayload, ref);
+  assert.equal(fisio.pacientesAtivos, 1);
+  assert.equal(fisio.capacidadeMensalRecorrente, 960); // 120 * 2 * 4
+  assert.equal(fisio.ganhosPorMes['2026-12'].realizado, 120);
+  assert.equal(fisio.ganhosPorMes['2026-12'].aReceber, 120);
+  assert.equal(fisio.ganhosPorMes['2026-12'].previsto, 120);
+  assert.equal(fisio.ganhosPorMes['2026-12'].ganhoPossivel, 360);
+  // Nenhuma PII de paciente guardada no resumo financeiro
+  assert.equal(JSON.stringify(fisio).includes('Maria Paciente'), false);
+
+  // Em Janeiro/2027 exibe os ganhos de Dezembro/2026
+  const janView = S.resolveFisioCaixaMes(fisio, 2027, 0, ref);
+  assert.equal(janView.prevYm, '2026-12');
+  assert.equal(janView.valor, 360);
+  assert.equal(janView.fonte, 'real_mais_previsto');
+
+  // Em Fevereiro/2027: Janeiro/2027 só tem 120 (< 50% de 960), então projeta carteira recorrente (960)
+  const febView = S.resolveFisioCaixaMes(fisio, 2027, 1, ref);
+  assert.equal(febView.prevYm, '2027-01');
+  assert.equal(febView.valor, 960);
+  assert.equal(febView.fonte, 'projecao_recorrente');
+
+  // Valor previsto NÃO entra automaticamente em Entrou / Livre para gastar (lançamento real é manual)
+  const state = C.createEmptyState();
+  state.scarletFisio = fisio;
+  const reloaded = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.scarletFisio.ganhosPorMes['2026-12'].ganhoPossivel, 360);
+
+  const janSummary = C.calcMonthSummary(reloaded.state, 2027, 0, 'todos', new Date(2027, 0, 5));
+  assert.equal(janSummary.entrouCents, 0);
+  assert.equal(janSummary.livreCents, 0);
+});
+
+test('formas de recebimento/pagamento: receita aceita PIX/transferência e despesa aceita boleto; inválidas são descartadas', () => {
+  const state = C.createEmptyState();
+  state.transactions.push(
+    { id: 'tx_in_1', type: 'income', amountCents: 250000, category: 'fisio_scarlet', owner: 'scarlet', description: 'Atendimentos Fisio', date: '2027-01-20', paymentMethod: 'transferencia' },
+    { id: 'tx_out_1', type: 'expense', amountCents: 9000, category: 'casa', owner: 'casal', description: 'Condomínio', date: '2027-01-10', paymentMethod: 'boleto' },
+    { id: 'tx_out_2', type: 'expense', amountCents: 1000, category: 'casa', owner: 'casal', description: 'Teste', date: '2027-01-11', paymentMethod: 'cheque-invalido' }
+  );
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.transactions[0].paymentMethod, 'transferencia');
+  assert.equal(res.state.transactions[1].paymentMethod, 'boleto');
+  assert.equal(res.state.transactions[2].paymentMethod, undefined);
+
+  // Receita real lançada manualmente em Jan/2027 entra em Entrou; previsão do Fisio não
+  const sum = C.calcMonthSummary(res.state, 2027, 0, 'todos', new Date(2027, 0, 25));
+  assert.equal(sum.entrouCents, 250000);
 });

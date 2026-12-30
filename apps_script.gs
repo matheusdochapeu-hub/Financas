@@ -1,10 +1,11 @@
-// Google Apps Script — Backup rápido e seguro para Finanças (Scarlet & Matheus)
+// Google Apps Script — Backup rápido, seguro e ponte SEFAZ NFC-e para Finanças (Scarlet & Matheus)
 // Configure em: Configurações do projeto -> Propriedades do Script -> SHEETS_SECRET_TOKEN
+// Se usar leitura automática de NFC-e, execute "autorizarNfce" uma vez no editor para conceder permissão externa.
 
 const SHEET_NAME = 'Financas_Backup';
-const MAX_PAYLOAD_CHARS = 450000;
+const MAX_PAYLOAD_CHARS = 900000;
 const CHUNK_SIZE = 45000;
-const RATE_LIMIT_MAX = 30;
+const RATE_LIMIT_MAX = 40;
 const RATE_LIMIT_WINDOW_SEC = 300;
 
 function jsonOut_(obj) {
@@ -24,11 +25,6 @@ function stripProto_(obj) {
   return out;
 }
 
-function sanitizeCell_(val) {
-  const s = String(val == null ? '' : val);
-  return /^[\t\r\n ]*[=+\-@]/.test(s) ? "'" + s : s;
-}
-
 function checkRateLimit_() {
   const cache = CacheService.getScriptCache();
   const key = 'financas_rl_count';
@@ -45,6 +41,62 @@ function isAuthorized_(token) {
     diff |= secret.charCodeAt(i) ^ token.charCodeAt(i);
   }
   return diff === 0;
+}
+
+function isAllowedNfceUrl_(url) {
+  let normalized = String(url || '').trim();
+  if (/^http:\/\//i.test(normalized)) normalized = normalized.replace(/^http:\/\//i, 'https://');
+  const m = normalized.match(/^https:\/\/([^\/?#]+)(?:[\/?#]|$)/i);
+  if (!m) return false;
+  const host = m[1].toLowerCase().replace(/:\d+$/, '');
+  if (!host || host === 'localhost' || host === '127.0.0.1' || host.indexOf('@') !== -1) return false;
+  return /(^|\.)gov\.br$/.test(host);
+}
+
+function fetchNfcePageHtml_(targetUrl) {
+  let normalized = String(targetUrl || '').trim().replace(/\|/g, '%7C').replace(/ /g, '%20');
+  if (!normalized) throw new Error('URL da NFC-e não fornecida.');
+  if (/^http:\/\//i.test(normalized)) normalized = normalized.replace(/^http:\/\//i, 'https://');
+  if (!isAllowedNfceUrl_(normalized)) throw new Error('Apenas URLs oficiais (.gov.br) são permitidas.');
+
+  let currentUrl = normalized;
+  let resp = null;
+  for (let hop = 0; hop < 4; hop++) {
+    resp = UrlFetchApp.fetch(currentUrl, {
+      muteHttpExceptions: true,
+      followRedirects: false,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml'
+      }
+    });
+    const code = resp.getResponseCode();
+    if (code >= 300 && code < 400) {
+      const hs = resp.getHeaders() || {};
+      let next = String(hs.Location || hs.location || '');
+      if (!next) break;
+      if (!/^https?:\/\//i.test(next)) {
+        const bm = currentUrl.match(/^https:\/\/[^\/]+/i);
+        if (!bm) break;
+        next = bm[0] + (next.charAt(0) === '/' ? '' : '/') + next;
+      }
+      if (/^http:\/\//i.test(next)) next = next.replace(/^http:\/\//i, 'https://');
+      if (!isAllowedNfceUrl_(next)) throw new Error('Redirecionamento não permitido.');
+      currentUrl = next;
+      continue;
+    }
+    break;
+  }
+  const finalCode = resp.getResponseCode();
+  const text = resp.getContentText('UTF-8');
+  if (finalCode >= 300) throw new Error('Falha HTTP ' + finalCode);
+  return text;
+}
+
+function autorizarNfce() {
+  const html = fetchNfcePageHtml_('https://www.gov.br');
+  Logger.log('OK: ' + html.length);
+  return 'OK';
 }
 
 function getBackupSheet_() {
@@ -72,6 +124,15 @@ function doPost(e) {
     const body = stripProto_(JSON.parse(rawBody));
     if (!isAuthorized_(body.token)) {
       return jsonOut_({ ok: false, error: 'Não autorizado.' });
+    }
+
+    if (body.action === 'fetchNfce') {
+      try {
+        return jsonOut_({ ok: true, html: fetchNfcePageHtml_(body.url) });
+      } catch (nfceErr) {
+        Logger.log(nfceErr);
+        return jsonOut_({ ok: false, error: 'Não foi possível buscar a NFC-e na SEFAZ.' });
+      }
     }
 
     const sh = getBackupSheet_();

@@ -2,6 +2,9 @@
 
 (function () {
   const C = window.FinancasCore;
+  const B = window.FinancasBenefits;
+  const F = window.FinancasFaturas;
+  const S = window.FinancasFisio;
   const DATA_KEY = 'financas_ms_data_v1';
   const CLOUD_KEY = 'financas_ms_cloud_v1';
 
@@ -17,6 +20,13 @@
     goalOwner: 'casal',
     billOwner: 'casal',
     moveType: 'deposit',
+    benefitsCycle: null,
+    notesScope: 'cycle',
+    purchaseSearch: '',
+    expandedPurchaseIds: new Set(),
+    pendingPurchaseItems: [],
+    qrStream: null,
+    qrInterval: null,
     storageBlocked: false,
     pendingRestoreState: null,
     pendingCloudState: null,
@@ -25,7 +35,19 @@
     lastUndo: null,
     undoTimer: null,
     deferredInstallPrompt: null,
-    waitingWorker: null
+    waitingWorker: null,
+    fisioSyncing: false,
+    fisioError: '',
+    faturaSubTab: 'faturas',
+    faturaFilter: 'open',
+    expandedFaturaMonths: null,
+    selectedComboIndices: new Set(),
+    gastosOrigin: 'all',
+    gastosMonth: 'all',
+    gastosCat: 'all',
+    gastosSearch: '',
+    pendingCsvItems: [],
+    txCategoryManual: false
   };
 
   let state = loadState();
@@ -61,30 +83,85 @@
     }
   }
 
-  function saveCloudConfig(url, token) {
+  function saveCloudPatch(patch) {
     try {
-      localStorage.setItem(CLOUD_KEY, JSON.stringify({ url, token }));
+      const current = loadCloudConfig();
+      localStorage.setItem(CLOUD_KEY, JSON.stringify({ ...current, ...patch }));
     } catch {
       // Silencioso; aviso principal já aparece no storageAlert
     }
   }
 
-  function getYearOptions() {
-    const years = new Set([now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, ui.year]);
-    for (const tx of state.transactions) {
-      const y = Number(String(tx.date || '').slice(0, 4));
-      if (y >= 2000 && y <= 2100) years.add(y);
+  function saveCloudConfig(url, token) {
+    saveCloudPatch({ url, token });
+  }
+
+  // Per\u00edodo vis\u00edvel: do primeiro m\u00eas com lan\u00e7amentos (extrato, contas, metas, notas, faturas, Fisio da Scarlet) at\u00e9 12 meses \u00e0 frente.
+  function ymIndex(year, monthIdx) {
+    return year * 12 + monthIdx;
+  }
+
+  function getPeriodBounds() {
+    const cur = ymIndex(now.getFullYear(), now.getMonth());
+    let min = cur;
+    let max = cur + 24;
+    const feed = (key) => {
+      const m = /^(\d{4})-(\d{2})$/.exec(String(key || ''));
+      if (!m) return;
+      const v = ymIndex(Number(m[1]), Number(m[2]) - 1);
+      if (v < min) min = v;
+      if (v > max) max = v;
+    };
+    (state.transactions || []).forEach((tx) => feed(String(tx.date || '').slice(0, 7)));
+    (state.bills || []).forEach((b) => feed(b.startMonth));
+    Object.keys(state.billPayments || {}).forEach(feed);
+    (state.goals || []).forEach((g) => (g.history || []).forEach((h) => feed(String(h.date || '').slice(0, 7))));
+    (state.purchases || []).forEach((p) => feed(p.monthKey || String(p.date || '').slice(0, 7)));
+    if (F) {
+      const f = F.ensureFaturasState(state);
+      const lastM = F.getMaxActiveMonth(f);
+      for (let m = 1; m <= lastM; m++) {
+        if (F.getMonthItems(f, m).length) feed(F.mIdxToMonthKey(m));
+      }
     }
-    return Array.from(years).sort((a, b) => a - b);
+    if (state.scarletFisio && state.scarletFisio.ganhosPorMes) {
+      Object.keys(state.scarletFisio.ganhosPorMes).forEach((ym) => {
+        const g = state.scarletFisio.ganhosPorMes[ym];
+        const m = /^(\d{4})-(\d{2})$/.exec(ym);
+        if (m && g && (g.ganhoPossivel > 0 || g.total > 0)) {
+          const next = ymIndex(Number(m[1]), Number(m[2])); // m\u00eas seguinte (M-1 -> M)
+          feed(`${Math.floor(next / 12)}-${String((next % 12) + 1).padStart(2, '0')}`);
+        }
+      });
+    }
+    return { min, max };
+  }
+
+  function clampPeriod() {
+    const { min } = getPeriodBounds();
+    if (ymIndex(ui.year, ui.month) < min) {
+      ui.year = Math.floor(min / 12);
+      ui.month = min % 12;
+    }
+  }
+
+  function getYearOptions() {
+    const { min, max } = getPeriodBounds();
+    const years = [];
+    for (let y = Math.floor(min / 12); y <= Math.floor(max / 12); y++) years.push(y);
+    if (!years.includes(ui.year)) years.push(ui.year);
+    return years.sort((a, b) => a - b);
   }
 
   function renderPeriodBar() {
     const years = getYearOptions();
+    const periodMin = getPeriodBounds().min;
     const yearOpts = years
       .map((y) => `<option value="${y}"${y === ui.year ? ' selected' : ''}>${y}</option>`)
       .join('');
 
     const monthBtns = C.MONTHS.map((m) => {
+      if (ymIndex(ui.year, m.idx) < periodMin) return '';
       const active = m.idx === ui.month ? ' active' : '';
       return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${m.tint}">${m.short}</button>`;
     }).join('');
@@ -153,6 +230,12 @@
       const dateBr = C.formatDateBR(tx.date);
       const sign = tx.type === 'income' ? '+' : '−';
       const title = tx.description ? C.escapeHtml(tx.description) : C.escapeHtml(cat.label);
+      const pmInfo = tx.paymentMethod
+        ? (C.PAYMENT_METHODS_TX || []).find((m) => m.id === tx.paymentMethod)
+        : null;
+      const fCat = tx.type === 'expense' && F
+        ? F.getItemCategory(F.ensureFaturasState(state), tx.description || cat.label, 'tx_' + tx.id, tx.spendCat || tx.category)
+        : null;
       const actionsHtml = showActions ? `
         <div class="tx-actions">
           <button type="button" class="btn-sm" data-edit-tx="${C.escapeHtml(tx.id)}">Editar</button>
@@ -166,6 +249,8 @@
             <div class="tx-desc">${title}</div>
             <div class="tx-meta">
               <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
+              ${pmInfo ? `<span class="owner-tag">${C.escapeHtml(pmInfo.label)}</span>` : ''}
+              ${fCat ? `<button type="button" class="cat-chip" data-open-gasto-cat="extrato" data-cat-id="${C.escapeHtml(tx.id)}" data-cat-desc="${C.escapeHtml(tx.description || cat.label)}" data-cat-scope="tx_${C.escapeHtml(tx.id)}" style="background:${fCat.color}18;color:${fCat.color};border-color:${fCat.color}40">${C.escapeHtml(fCat.emoji)} ${C.escapeHtml(fCat.label)}</button>` : ''}
               <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
               <span>${C.escapeHtml(dateBr)}</span>
             </div>
@@ -440,7 +525,817 @@
     }
   }
 
+  function renderBenefitsAndPurchases() {
+    if (!B) return;
+    const activeCycle = ui.benefitsCycle || B.getCurrentBenefitCycleKey(state);
+    const ben = B.getMonthlyBenefitDetails(state, activeCycle);
+    const history = B.getBenefitsHistory(state);
+
+    // Resumo compacto na tela Início (não soma na pecúnia)
+    const curBen = B.getMonthlyBenefitDetails(state, B.getCurrentBenefitCycleKey(state));
+    document.getElementById('homeBenefitsBox').innerHTML = `
+      <div class="kpi-grid" style="grid-template-columns:1fr 1fr;">
+        <div class="kpi-card green">
+          <div class="kpi-lbl">VA disponível</div>
+          <div class="kpi-val serif">${C.escapeHtml(B.formatCurrencyBRL(curBen.vaBalance))}</div>
+          <div class="kpi-sub">${C.escapeHtml(curBen.cycleLabel)}</div>
+        </div>
+        <div class="kpi-card orange">
+          <div class="kpi-lbl">VR disponível</div>
+          <div class="kpi-val serif">${C.escapeHtml(B.formatCurrencyBRL(curBen.vrBalance))}</div>
+          <div class="kpi-sub">${curBen.vrDays} dias úteis</div>
+        </div>
+      </div>
+    `;
+
+    // Tela VA & VR
+    document.getElementById('benefitsSubtitle').textContent = `${ben.cycleLabel} (${ben.cycleRange}) · Crédito 4º dia útil (${ben.creditDateFormatted})`;
+    document.getElementById('benefitsCyclePills').innerHTML = history.slice(0, 4).map((c) => {
+      const active = c.cycleKey === ben.cycleKey ? ' active' : '';
+      return `<button type="button" class="pill-btn${active}" data-ben-cycle="${C.escapeHtml(c.cycleKey)}" style="border:1px solid var(--line);">${C.escapeHtml(c.cycleLabel)}</button>`;
+    }).join('');
+
+    document.getElementById('benefitsCycleNotice').textContent = ben.isCurrentCycle
+      ? `Ciclo ativo · Total disponível no ciclo: ${B.formatCurrencyBRL(ben.totalBenefit)}`
+      : (ben.isPastCycle ? 'Ciclo encerrado · Sobra transferida para o ciclo seguinte.' : `Ciclo futuro · Crédito previsto em ${ben.creditDateFormatted}.`);
+
+    document.getElementById('vaTagInfo').textContent = ben.vaRollover > 0 ? `+ ${B.formatCurrencyBRL(ben.vaRollover)} sobra` : 'Fixo';
+    document.getElementById('vaBalanceVal').textContent = B.formatCurrencyBRL(ben.vaBalance);
+    document.getElementById('vaMetaText').textContent = `Gasto: ${B.formatCurrencyBRL(ben.vaSpent)} · Total: ${B.formatCurrencyBRL(ben.vaTotal)}`;
+    document.getElementById('vaBarFill').style.width = `${ben.vaUsagePercent}%`;
+
+    document.getElementById('vrTagInfo').textContent = ben.vrRollover > 0 ? `+ ${B.formatCurrencyBRL(ben.vrRollover)} sobra` : `${ben.vrDays}d × ${B.formatCurrencyBRL(ben.vrDaily)}`;
+    document.getElementById('vrBalanceVal').textContent = B.formatCurrencyBRL(ben.vrBalance);
+    document.getElementById('vrMetaText').textContent = `Gasto: ${B.formatCurrencyBRL(ben.vrSpent)} · Total: ${B.formatCurrencyBRL(ben.vrTotal)}`;
+    document.getElementById('vrBarFill').style.width = `${ben.vrUsagePercent}%`;
+
+    // Notas e resumo de mercados
+    const allPurchases = (state.purchases || []).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    const scoped = ui.notesScope === 'cycle' ? ben.purchases : allPurchases;
+    const query = ui.purchaseSearch.trim().toLowerCase();
+    const filtered = !query ? scoped : scoped.filter((p) => {
+      const inMarket = (p.marketName || '').toLowerCase().includes(query);
+      const inNotes = (p.notes || '').toLowerCase().includes(query);
+      const inItems = (p.items || []).some((it) => (it.name || '').toLowerCase().includes(query));
+      return inMarket || inNotes || inItems;
+    });
+
+    // Analytics por forma de pagamento & mercados recorrentes
+    const payTotals = { va: 0, vr: 0, pix: 0, credito: 0, debito: 0, dinheiro: 0, outro: 0 };
+    const marketMap = new Map();
+    let scopeSum = 0;
+    for (const p of scoped) {
+      scopeSum += Number(p.total) || 0;
+      const mName = (p.marketName || 'Supermercado').trim();
+      const prev = marketMap.get(mName) || { name: mName, total: 0, count: 0 };
+      prev.total += Number(p.total) || 0;
+      prev.count += 1;
+      marketMap.set(mName, prev);
+      for (const s of B.getPurchasePayments(p)) {
+        payTotals[s.method] = (payTotals[s.method] || 0) + s.amount;
+      }
+    }
+
+    const payBadges = Object.entries(payTotals)
+      .filter(([, val]) => val > 0)
+      .map(([mId, val]) => {
+        const info = B.getPaymentMethodInfo(mId);
+        return `<span class="pay-badge" style="background:${info.bg};color:${info.color}">${C.escapeHtml(info.label)}: ${C.escapeHtml(B.formatCurrencyBRL(val))}</span>`;
+      }).join(' ');
+
+    const topMarkets = Array.from(marketMap.values()).sort((a, b) => b.total - a.total).slice(0, 4);
+    const marketsHtml = topMarkets.map((m) =>
+      `<div class="legend-row"><span>${C.escapeHtml(m.name)} (${m.count}x)</span><strong>${C.escapeHtml(B.formatCurrencyBRL(m.total))}</strong></div>`
+    ).join('');
+
+    document.getElementById('marketAnalyticsBox').innerHTML = scoped.length ? `
+      <div style="margin-bottom:8px;font-size:13px;">Total no período: <strong>${C.escapeHtml(B.formatCurrencyBRL(scopeSum))}</strong> (${scoped.length} notas)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">${payBadges}</div>
+      <div class="legend-list">${marketsHtml}</div>
+    ` : '<div class="empty-txt">Nenhuma compra registrada neste período.</div>';
+
+    document.querySelectorAll('[data-notes-scope]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.notesScope === ui.notesScope);
+    });
+
+    const listBox = document.getElementById('purchasesListBox');
+    if (!filtered.length) {
+      listBox.innerHTML = '<div class="empty-txt">Nenhuma nota encontrada. Use "Ler QR Code", "Lançar compra" ou "Recuperar notas".</div>';
+      return;
+    }
+
+    listBox.innerHTML = '<div class="tx-list">' + filtered.map((p) => {
+      const splits = B.getPurchasePayments(p);
+      const badges = splits.map((s) => {
+        const info = B.getPaymentMethodInfo(s.method);
+        return `<span class="pay-badge" style="background:${info.bg};color:${info.color}">${C.escapeHtml(info.label)}${splits.length > 1 ? ' ' + C.escapeHtml(B.formatCurrencyBRL(s.amount)) : ''}</span>`;
+      }).join(' ');
+      const items = Array.isArray(p.items) ? p.items : [];
+      const expanded = ui.expandedPurchaseIds.has(p.id);
+      const itemsHtml = items.length && expanded ? `
+        <div class="items-mini" style="width:100%;">
+          ${items.map((it) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:2px 0;"><span>${C.escapeHtml(it.name)} (${it.quantity} ${C.escapeHtml(it.unit || 'UN')})</span><strong>${C.escapeHtml(B.formatCurrencyBRL(it.totalPrice))}</strong></div>`).join('')}
+        </div>
+      ` : '';
+
+      return `
+        <div class="tx-row" style="flex-wrap:wrap;">
+          <div class="tx-main">
+            <div class="tx-desc">${C.escapeHtml(p.marketName || 'Supermercado')}</div>
+            <div class="tx-meta">
+              <span>${C.escapeHtml(C.formatDateBR(p.date))}</span>
+              ${badges}
+              ${items.length ? `<button type="button" class="btn-sm" data-toggle-items="${C.escapeHtml(p.id)}" style="min-height:24px;padding:2px 7px;">${expanded ? 'Ocultar' : items.length + ' itens'}</button>` : ''}
+            </div>
+            ${p.notes ? `<div class="page-sub" style="margin-top:2px;">${C.escapeHtml(p.notes)}</div>` : ''}
+          </div>
+          <div class="tx-right">
+            <div class="tx-amt">${C.escapeHtml(B.formatCurrencyBRL(p.total))}</div>
+            <div class="tx-actions">
+              <button type="button" class="btn-sm" data-edit-purchase="${C.escapeHtml(p.id)}">Editar</button>
+              <button type="button" class="btn-sm danger" data-del-purchase="${C.escapeHtml(p.id)}">Excluir</button>
+            </div>
+          </div>
+          ${itemsHtml}
+        </div>
+      `;
+    }).join('') + '</div>';
+  }
+
+  function formatBRLNumber(val) {
+    return (Number(val) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  }
+
+  function mapFaturaCatToCore(catId) {
+    if (catId === 'alim') return 'alimentacao';
+    if (catId === 'transp') return 'carro';
+    if (catId === 'compras' || catId === 'moda') return 'lazer';
+    if (['casa', 'pets', 'saude'].includes(catId)) return catId;
+    if (catId === 'invest') return 'investimentos';
+    return null;
+  }
+
+  function getUnifiedExpenses(f) {
+    const out = [];
+    const curM = F.getCurrentMonthIndex();
+    const maxM = F.getMaxActiveMonth(f);
+
+    for (let m = 1; m <= maxM; m++) {
+      const mKey = F.mIdxToMonthKey(m);
+      const items = F.getMonthItems(f, m);
+      items.forEach((it) => {
+        if (it.isSimul) return;
+        const scopeKey = F.overKey(it.desc, m);
+        const catObj = F.getItemCategory(f, it.desc, scopeKey);
+        const note = F.getItemNote(f, it.desc, m, it.val);
+        out.push({
+          sourceType: 'faturas',
+          sourceId: it.isBase ? it.key : String(it.extraIdx),
+          scopeKey,
+          desc: it.desc,
+          monthKey: mKey,
+          mIdx: m,
+          date: mKey + '-10',
+          valBRL: it.val,
+          methodLabel: 'Cartão',
+          origin: 'faturas',
+          catObj,
+          note,
+          isPast: m < curM
+        });
+      });
+    }
+
+    (state.transactions || []).forEach((tx) => {
+      if (tx.type !== 'expense') return;
+      const pmInfo = (C.PAYMENT_METHODS_TX || []).find((m) => m.id === (tx.paymentMethod || 'debito'));
+      const coreLabel = C.getCategoryInfo('expense', tx.category).label;
+      const desc = tx.description || coreLabel;
+      const scopeKey = 'tx_' + tx.id;
+      const catObj = tx.spendCat
+        ? F.getCategoryById(f, tx.spendCat)
+        : F.getItemCategory(f, desc, scopeKey, tx.category);
+      out.push({
+        sourceType: 'extrato',
+        sourceId: tx.id,
+        scopeKey,
+        desc,
+        monthKey: String(tx.date || '').slice(0, 7),
+        mIdx: F.monthKeyToMIdx(String(tx.date || '').slice(0, 7)),
+        date: tx.date || '',
+        valBRL: (tx.amountCents || 0) / 100,
+        methodLabel: tx.billId ? 'Conta fixa' : (pmInfo ? pmInfo.label : 'Débito/Conta'),
+        origin: 'extrato',
+        catObj,
+        note: ''
+      });
+    });
+
+    (state.purchases || []).forEach((p) => {
+      const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
+      const scopeKey = 'nfe_' + p.id;
+      const pm = B ? B.getPaymentMethodInfo(p.paymentMethod) : { label: p.paymentMethod || 'VA' };
+      const catObj = F.getItemCategory(f, desc, scopeKey, 'alimentacao');
+      out.push({
+        sourceType: 'beneficios',
+        sourceId: p.id,
+        scopeKey,
+        desc,
+        monthKey: p.monthKey || String(p.date || '').slice(0, 7),
+        mIdx: F.monthKeyToMIdx(p.monthKey || String(p.date || '').slice(0, 7)),
+        date: p.date || '',
+        valBRL: Number(p.total) || 0,
+        methodLabel: pm.label,
+        origin: 'beneficios',
+        catObj,
+        note: p.notes || ''
+      });
+    });
+
+    return out;
+  }
+
+  function buildMonthOptionsHtml(f, selectedIdx) {
+    const cur = F.getCurrentMonthIndex();
+    const maxM = Math.max(F.getMaxActiveMonth(f), cur + 18);
+    let html = '';
+    for (let m = 1; m <= maxM; m++) {
+      html += `<option value="${m}"${m === selectedIdx ? ' selected' : ''}>${C.escapeHtml(F.getMonthName(m))}</option>`;
+    }
+    return html;
+  }
+
+  function renderFaturasMonths(f) {
+    const curM = F.getCurrentMonthIndex();
+    const firstOpen = F.getFirstOpenMonth(f);
+    const defaultM = F.getDefaultInvoiceMonth(f);
+    if (!ui.expandedFaturaMonths) {
+      ui.expandedFaturaMonths = new Set([curM, firstOpen, defaultM]);
+    }
+    const maxM = F.getMaxActiveMonth(f);
+
+    const curTotal = F.getMonthTotal(f, firstOpen);
+    const nextTotal = F.getMonthTotal(f, firstOpen + 1);
+    const meta = f.profile.meta || 4000;
+    const diffMeta = meta - curTotal;
+    let total12m = 0;
+    for (let m = firstOpen; m < firstOpen + 12; m++) total12m += F.getMonthTotal(f, m);
+
+    const finishingItems = F.getMonthItems(f, firstOpen).filter((it) => F.isItemFinishing(it, firstOpen).finishing);
+    const finishingSum = finishingItems.reduce((s, it) => s + it.val, 0);
+    const estMiles = Math.round(F.miles(curTotal, f.profile));
+    const estMilesVal = F.milesVal(estMiles, f.profile);
+
+    document.getElementById('faturaKpiGrid').innerHTML = `
+      <div class="kpi k-out"><div class="kpi-lbl">Fatura aberta (${C.escapeHtml(F.getMonthName(firstOpen))})</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(curTotal))}</div></div>
+      <div class="kpi ${diffMeta >= 0 ? 'k-in' : 'k-out'}"><div class="kpi-lbl">Meta ${C.escapeHtml(formatBRLNumber(meta))}</div><div class="kpi-val">${C.escapeHtml(diffMeta >= 0 ? 'Livre ' + formatBRLNumber(diffMeta) : 'Passou ' + formatBRLNumber(-diffMeta))}</div></div>
+      <div class="kpi k-pay"><div class="kpi-lbl">Próxima (${C.escapeHtml(F.getMonthName(firstOpen + 1))})</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(nextTotal))}</div></div>
+      <div class="kpi k-save"><div class="kpi-lbl">Comprometido 12m</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(total12m))}</div></div>
+      <div class="kpi k-in"><div class="kpi-lbl">Alívio acabando 🏁</div><div class="kpi-val">${C.escapeHtml(formatBRLNumber(finishingSum))} (${finishingItems.length})</div></div>
+      <div class="kpi k-pay"><div class="kpi-lbl">Milhas na fatura</div><div class="kpi-val">${estMiles} pts (≈${C.escapeHtml(formatBRLNumber(estMilesVal))})</div></div>
+    `;
+
+    document.querySelectorAll('[data-fatura-filter]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.faturaFilter === ui.faturaFilter);
+    });
+
+    const cards = [];
+    for (let m = 1; m <= maxM; m++) {
+      const items = F.getMonthItems(f, m);
+      if (!items.length && m > firstOpen + 3) continue;
+      const ms = (f.monthStatus && f.monthStatus[m]) || (m < firstOpen ? 'fechada' : 'aberta');
+      const isClosed = ms === 'paga' || ms === 'fechada' || m < firstOpen;
+      if (ui.faturaFilter === 'open' && isClosed) continue;
+      if (ui.faturaFilter === 'closed' && !isClosed) continue;
+
+      const total = items.reduce((s, x) => s + x.val, 0);
+      const pctMeta = meta > 0 ? Math.round((total / meta) * 100) : 0;
+      const expanded = ui.expandedFaturaMonths.has(m);
+      const statusBadge = ms === 'paga'
+        ? '<span class="status-badge ok">Paga</span>'
+        : isClosed
+          ? '<span class="status-badge">Fechada</span>'
+          : (pctMeta > 100 ? `<span class="status-badge over">${pctMeta}% da meta</span>` : `<span class="status-badge warn">${pctMeta}% da meta</span>`);
+
+      const rowsHtml = expanded ? `
+        <div class="fatura-month-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-sm" data-fatura-add-m="${m}">+ Item neste mês</button>
+            <button type="button" class="btn-sm" data-fatura-toggle-status="${m}">${ms === 'paga' ? 'Reabrir fatura' : 'Marcar como paga'}</button>
+          </div>
+          ${items.length ? '<div class="tx-list">' + items.map((it) => {
+            const scopeKey = F.overKey(it.desc, m);
+            const cat = F.getItemCategory(f, it.desc, scopeKey);
+            const note = F.getItemNote(f, it.desc, m, it.val);
+            const fin = F.isItemFinishing(it, m).finishing;
+            return `
+              <div class="tx-row">
+                <div class="tx-main">
+                  <div class="tx-desc">${C.escapeHtml(it.desc)} ${fin ? '<span title="Última parcela">🏁</span>' : ''} ${it.isSimul ? '<span class="status-badge warn">Simulado</span>' : ''}</div>
+                  <div class="tx-meta">
+                    <button type="button" class="cat-chip" data-open-gasto-cat="faturas" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(scopeKey)}" style="background:${cat.color}18;color:${cat.color};border-color:${cat.color}40">${C.escapeHtml(cat.emoji)} ${C.escapeHtml(cat.label)}</button>
+                    ${note ? `<span class="page-sub" style="margin:0;">📝 ${C.escapeHtml(note)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="tx-right">
+                  <div class="tx-amt">${C.escapeHtml(formatBRLNumber(it.val))}</div>
+                  <div class="tx-actions">
+                    <button type="button" class="btn-sm" data-fatura-note="${C.escapeHtml(it.desc)}" data-note-m="${m}" data-note-v="${it.val}" title="Anotação">📝</button>
+                    ${it.isSimul ? '' : `<button type="button" class="btn-sm" data-fatura-edit="${m}" data-edit-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-edit-extra="${it.isExtra ? it.extraIdx : ''}">Editar</button>`}
+                    <button type="button" class="btn-sm danger" data-fatura-del="${m}" data-del-desc="${C.escapeHtml(it.desc)}" data-del-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-del-extra="${it.isExtra ? it.extraIdx : ''}" data-del-sim="${it.isSimul ? C.escapeHtml(it.group || it.desc) : ''}">Excluir</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('') + '</div>' : '<div class="empty-txt">Nenhum lançamento nesta fatura.</div>'}
+        </div>
+      ` : '';
+
+      cards.push(`
+        <div class="fatura-month-card">
+          <div class="fatura-month-head" data-fatura-toggle-month="${m}">
+            <div>
+              <strong>${C.escapeHtml(F.getMonthName(m))}</strong>
+              <span class="page-sub" style="margin-left:6px;">(${items.length} itens)</span>
+              ${statusBadge}
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <strong>${C.escapeHtml(formatBRLNumber(total))}</strong>
+              <span style="font-size:12px;color:var(--muted);">${expanded ? '▲' : '▼'}</span>
+            </div>
+          </div>
+          ${rowsHtml}
+        </div>
+      `);
+    }
+
+    document.getElementById('faturasMonthsList').innerHTML = cards.length
+      ? cards.join('')
+      : '<div class="empty-txt">Nenhuma fatura encontrada para este filtro.</div>';
+  }
+
+  function readCalcParams(f) {
+    const cashCents = C.parseBRL(document.getElementById('calcCashPrice').value) || 0;
+    const discPct = parseFloat(String(document.getElementById('calcDiscountPct').value || '0').replace(',', '.')) || 0;
+    const instCents = C.parseBRL(document.getElementById('calcInstTotal').value) || 0;
+    const instRaw = instCents / 100;
+    const cashRaw = cashCents > 0 ? (cashCents / 100) : instRaw;
+    const payType = document.getElementById('calcPayType').value;
+    const cashMethod = payType === 'card1x' ? 'cartao' : (payType === 'boletos' ? 'entrada' : 'pix');
+    document.getElementById('calcBoletosRow').classList.toggle('hidden', payType !== 'boletos');
+    const investRate = parseFloat(String(document.getElementById('calcInvestRate').value || '12.11').replace(',', '.')) || 12.11;
+    const entrada = (C.parseBRL(document.getElementById('calcBoletoEntry').value) || 0) / 100;
+    const boletoInterval = parseInt(document.getElementById('calcBoletoInterval').value, 10) || 30;
+    const maxN = Math.max(2, Math.min(24, parseInt(document.getElementById('calcMaxParc').value, 10) || 10));
+    const mOff = parseInt(document.getElementById('calcStartMonth').value, 10) || F.getDefaultInvoiceMonth(f);
+
+    return {
+      name: document.getElementById('calcItemName').value.trim().slice(0, 80) || 'Compra simulada',
+      cashRaw,
+      discPct: cashCents > 0 ? 0 : discPct,
+      instRaw,
+      maxN,
+      payType,
+      cashMethod,
+      investRate,
+      ar: investRate / 100,
+      entrada,
+      boletos: maxN,
+      boletoInterval,
+      mOff,
+      useMiles: document.getElementById('calcUseMiles').checked,
+      useBudget: document.getElementById('calcUseBudget').checked
+    };
+  }
+
+  function renderFaturaCalcResults(f) {
+    const params = readCalcParams(f);
+    const box = document.getElementById('faturaCalcResults');
+    if (params.cashRaw <= 0 && params.instRaw <= 0) {
+      box.innerHTML = '<div class="empty-txt">Preencha os valores à vista e parcelado para comparar.</div>';
+      return;
+    }
+
+    const res = F.calculateComparison(f, params);
+    const bestIsInst = !res.vistaWins && res.best && res.best.n > 1;
+    const winN = res.best ? res.best.n : 1;
+    const rowsHtml = res.opts.filter((o) => o.n >= 2).map((o) => `
+      <tr${!res.vistaWins && res.best && o.n === res.best.n ? ' style="background:var(--green-bg);font-weight:700;"' : ''}>
+        <td>${o.n}x</td>
+        <td>${C.escapeHtml(formatBRLNumber(o.per))}/mês</td>
+        <td>${C.escapeHtml(formatBRLNumber(o.net))}</td>
+        <td style="color:${o.net <= res.cNet ? 'var(--green-fg)' : 'var(--red-fg)'};">${o.net <= res.cNet ? '+' : '−'}${C.escapeHtml(formatBRLNumber(Math.abs(res.cNet - o.net)))}</td>
+        <td>${o.canAff ? '✓' : '⚠️ Meta'}</td>
+      </tr>
+    `).join('');
+
+    box.innerHTML = `
+      <div class="calc-best-box">
+        <strong>${bestIsInst ? `Melhor: Parcelar em ${winN}x` : 'Melhor: Pagar à vista'}</strong>
+        — economia real de <strong>${C.escapeHtml(formatBRLNumber(res.savings))}</strong> trazida a valor presente (Selic líquida ${params.investRate.toFixed(2)}% a.a.).
+        ${params.useMiles ? ` Milhas à vista: ${C.escapeHtml(formatBRLNumber(res.cMiV))} · Parcelado: ${C.escapeHtml(formatBRLNumber(res.best ? res.best.iMiV : 0))}.` : ''}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <button type="button" class="btn" id="btnSaveCalcToHist">Salvar simulação no histórico</button>
+        <button type="button" class="btn-ghost" id="btnApplyBestToFatura">Lançar nas faturas (${bestIsInst ? winN + 'x' : '1x'})</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="calc-table">
+          <thead><tr><th>Parcelas</th><th>Valor/mês</th><th>VPL Líquido</th><th>Vantagem vs À vista</th><th>Meta</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderFaturaHistory(f) {
+    const hist = f.purchHist || [];
+    const active = [];
+    const archived = [];
+    hist.forEach((h, idx) => {
+      if (h.archived) archived.push({ h, idx });
+      else active.push({ h, idx });
+    });
+
+    document.getElementById('comboSelCount').textContent = String(ui.selectedComboIndices.size);
+    const listEl = document.getElementById('faturaHistList');
+    if (!active.length) {
+      listEl.innerHTML = '<div class="empty-txt">Nenhuma simulação salva ainda.</div>';
+    } else {
+      listEl.innerHTML = '<div class="tx-list">' + active.map(({ h, idx }) => {
+        const checked = ui.selectedComboIndices.has(idx) ? ' checked' : '';
+        return `
+          <div class="tx-row">
+            <div class="tx-main">
+              <label class="check-row" style="font-weight:700;">
+                <input type="checkbox" data-combo-check="${idx}"${checked}>
+                <span>${C.escapeHtml(h.name || 'Compra')}</span>
+              </label>
+              <div class="tx-meta">
+                <span>À vista ${C.escapeHtml(formatBRLNumber(h.cashPrice))} · Parcelado ${h.maxN}x de ${C.escapeHtml(formatBRLNumber((h.instTot || 0) / Math.max(1, h.maxN)))}</span>
+                <span class="status-badge ${h.bestN > 0 ? 'ok' : ''}">${h.bestN > 0 ? h.bestN + 'x melhor' : 'À vista melhor'} (${C.escapeHtml(formatBRLNumber(Math.abs(h.bestDiff || 0)))})</span>
+              </div>
+            </div>
+            <div class="tx-actions">
+              <button type="button" class="btn-sm" data-hist-apply="${idx}">Aplicar</button>
+              <button type="button" class="btn-sm" data-hist-archive="${idx}">Arquivar</button>
+              <button type="button" class="btn-sm danger" data-hist-del="${idx}">Excluir</button>
+            </div>
+          </div>
+        `;
+      }).join('') + '</div>';
+    }
+
+    const archWrap = document.getElementById('faturaArchivedWrap');
+    document.getElementById('faturaArchivedCount').textContent = String(archived.length);
+    archWrap.classList.toggle('hidden', archived.length === 0);
+    document.getElementById('faturaArchivedList').innerHTML = archived.map(({ h, idx }) => `
+      <div class="tx-row">
+        <div class="tx-main">
+          <div class="tx-desc">${C.escapeHtml(h.name || 'Compra')}</div>
+          <div class="tx-meta"><span>${C.escapeHtml(formatBRLNumber(h.instTot || h.cashPrice))}</span></div>
+        </div>
+        <div class="tx-actions">
+          <button type="button" class="btn-sm" data-hist-unarchive="${idx}">Reabrir</button>
+          <button type="button" class="btn-sm danger" data-hist-del="${idx}">Excluir</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderGastosCategorization(f) {
+    const allItems = getUnifiedExpenses(f);
+    const monthsMap = new Map();
+    allItems.forEach((it) => {
+      if (!it.monthKey) return;
+      const mIdx = F.monthKeyToMIdx(it.monthKey);
+      monthsMap.set(it.monthKey, F.getMonthName(mIdx));
+    });
+    const mKeys = Array.from(monthsMap.keys()).sort().reverse();
+    const mSel = document.getElementById('gastosMonthSelect');
+    const prevM = ui.gastosMonth;
+    mSel.innerHTML = '<option value="all">Todos os meses</option>' + mKeys.map((mk) =>
+      `<option value="${mk}"${mk === prevM ? ' selected' : ''}>${C.escapeHtml(monthsMap.get(mk))}</option>`
+    ).join('');
+    ui.gastosMonth = mSel.value || 'all';
+
+    const allCats = F.getAllCategories(f);
+    const cSel = document.getElementById('gastosCatSelect');
+    const prevC = ui.gastosCat;
+    cSel.innerHTML = '<option value="all">Todas as categorias</option>' + allCats.map((c) =>
+      `<option value="${c.id}"${c.id === prevC ? ' selected' : ''}>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</option>`
+    ).join('');
+    ui.gastosCat = cSel.value || 'all';
+
+    const q = ui.gastosSearch.trim().toLowerCase();
+    const filtered = allItems.filter((it) => {
+      if (ui.gastosOrigin !== 'all' && it.origin !== ui.gastosOrigin) return false;
+      if (ui.gastosMonth !== 'all' && it.monthKey !== ui.gastosMonth) return false;
+      if (ui.gastosCat !== 'all' && it.catObj.id !== ui.gastosCat) return false;
+      if (q && !it.desc.toLowerCase().includes(q) && !it.methodLabel.toLowerCase().includes(q)) return false;
+      return true;
+    }).sort((a, b) => b.valBRL - a.valBRL);
+
+    const catTotals = new Map();
+    const monthlyTotals = new Map();
+    let grandTotal = 0;
+    filtered.forEach((it) => {
+      grandTotal += it.valBRL;
+      catTotals.set(it.catObj.id, (catTotals.get(it.catObj.id) || 0) + it.valBRL);
+    });
+    allItems.forEach((it) => {
+      if (ui.gastosOrigin !== 'all' && it.origin !== ui.gastosOrigin) return;
+      if (!it.monthKey) return;
+      monthlyTotals.set(it.monthKey, (monthlyTotals.get(it.monthKey) || 0) + it.valBRL);
+    });
+
+    // Donut SVG + legenda por categoria
+    const r = 52;
+    const circ = 2 * Math.PI * r;
+    let off = 0;
+    const catList = Array.from(catTotals.entries())
+      .map(([id, val]) => ({ ...F.getCategoryById(f, id), val }))
+      .sort((a, b) => b.val - a.val);
+
+    const slices = grandTotal > 0 ? catList.map((c) => {
+      const len = (c.val / grandTotal) * circ;
+      const svg = `<circle cx="72" cy="72" r="${r}" fill="none" stroke="${c.color}" stroke-width="20" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 72 72)" />`;
+      off += len;
+      return svg;
+    }).join('') : '';
+
+    const legendHtml = catList.map((c) => {
+      const pct = grandTotal > 0 ? ((c.val / grandTotal) * 100).toFixed(0) : '0';
+      return `<div class="legend-row"><div class="legend-left"><span class="dot" style="background:${c.color}"></span><span>${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</span></div><span><strong>${C.escapeHtml(formatBRLNumber(c.val))}</strong> (${pct}%)</span></div>`;
+    }).join('');
+
+    // Barras mensais SVG (até 12 meses recentes)
+    const recentMonths = Array.from(monthlyTotals.keys()).sort().slice(-10);
+    const maxMonthVal = Math.max(1, ...recentMonths.map((mk) => monthlyTotals.get(mk) || 0));
+    const barW = 28;
+    const gap = 12;
+    const svgW = Math.max(260, recentMonths.length * (barW + gap) + 16);
+    const barsSvg = recentMonths.length ? `
+      <div class="svg-bars-wrap">
+        <svg width="${svgW}" height="106" viewBox="0 0 ${svgW} 106" role="img" aria-label="Evolução mensal">
+          ${recentMonths.map((mk, idx) => {
+            const val = monthlyTotals.get(mk) || 0;
+            const h = Math.max(4, Math.round((val / maxMonthVal) * 64));
+            const x = 8 + idx * (barW + gap);
+            const y = 78 - h;
+            const lbl = mk.slice(5) + '/' + mk.slice(2, 4);
+            return `<rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="#B5542E" /><text x="${x + barW / 2}" y="95" text-anchor="middle" font-size="9.5" fill="#766257">${C.escapeHtml(lbl)}</text>`;
+          }).join('')}
+        </svg>
+      </div>
+    ` : '';
+
+    document.getElementById('gastosChartsBox').innerHTML = filtered.length ? `
+      <div class="donut-wrap">
+        <svg class="donut-svg" viewBox="0 0 144 144" role="img" aria-label="Gastos por categoria">
+          <circle cx="72" cy="72" r="${r}" fill="none" stroke="#F1E6DE" stroke-width="20" />
+          ${slices}
+          <text x="72" y="69" text-anchor="middle" font-size="10.5" fill="#766257">Total</text>
+          <text x="72" y="85" text-anchor="middle" font-size="12" font-weight="700" fill="#2D201A">${C.escapeHtml(formatBRLNumber(grandTotal))}</text>
+        </svg>
+        <div class="legend-list">${legendHtml}</div>
+      </div>
+      ${barsSvg}
+    ` : '<div class="empty-txt">Nenhum gasto neste filtro.</div>';
+
+    document.getElementById('gastosCountLabel').textContent = String(filtered.length);
+    document.getElementById('gastosTotalLabel').textContent = formatBRLNumber(grandTotal);
+    document.getElementById('gastosItemsList').innerHTML = filtered.length ? '<div class="tx-list">' + filtered.slice(0, 120).map((it) => `
+      <div class="tx-row">
+        <div class="tx-main">
+          <div class="tx-desc">${C.escapeHtml(it.desc)}</div>
+          <div class="tx-meta">
+            <span class="owner-tag">${C.escapeHtml(it.methodLabel)}</span>
+            <span>${C.escapeHtml(it.monthKey)}</span>
+            <button type="button" class="cat-chip" data-open-gasto-cat="${C.escapeHtml(it.sourceType)}" data-cat-id="${C.escapeHtml(it.sourceId)}" data-cat-desc="${C.escapeHtml(it.desc)}" data-cat-scope="${C.escapeHtml(it.scopeKey)}" style="background:${it.catObj.color}18;color:${it.catObj.color};border-color:${it.catObj.color}40">${C.escapeHtml(it.catObj.emoji)} ${C.escapeHtml(it.catObj.label)} ▾</button>
+          </div>
+        </div>
+        <div class="tx-right">
+          <div class="tx-amt">${C.escapeHtml(formatBRLNumber(it.valBRL))}</div>
+        </div>
+      </div>
+    `).join('') + '</div>' : '<div class="empty-txt">Nenhum item encontrado.</div>';
+  }
+
+  function getLaunchedScarletIncomeCents(year, monthIdx) {
+    const mk = C.getMonthKey(year, monthIdx);
+    return (state.transactions || [])
+      .filter((tx) => tx.type === 'income' && tx.category === 'fisio_scarlet' && String(tx.date || '').slice(0, 7) === mk)
+      .reduce((s, tx) => s + (tx.amountCents || 0), 0);
+  }
+
+  function renderScarletFisioCard() {
+    const card = document.getElementById('scarletFisioCard');
+    if (!card || !S) return;
+    if (ui.ownerFilter === 'matheus') {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+
+    const res = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
+    const monthLabel = `${C.MONTHS[ui.month].short}/${ui.year}`;
+    document.getElementById('scarletFisioSub').textContent =
+      `Atendimentos de ${res.prevLabel || 'm\u00eas anterior'} entram em ${monthLabel}. O valor real \u00e9 lan\u00e7ado por voc\u00eas.`;
+
+    const syncBtn = document.getElementById('btnSyncFisioHome');
+    syncBtn.disabled = ui.fisioSyncing;
+    syncBtn.textContent = ui.fisioSyncing ? 'Atualizando\u2026' : '\u21bb Atualizar';
+
+    const launchedCents = getLaunchedScarletIncomeCents(ui.year, ui.month);
+    const errHtml = ui.fisioError
+      ? `<div class="status-msg err" style="margin:0 0 8px;">${C.escapeHtml(ui.fisioError)}</div>`
+      : '';
+    const realRow = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line-soft);">
+        <span style="font-size:13px;">Real lan\u00e7ado em ${C.escapeHtml(monthLabel)}: <strong>${C.escapeHtml(C.formatBRL(launchedCents))}</strong></span>
+        <span class="status-badge ${launchedCents > 0 ? 'ok' : 'warn'}">${launchedCents > 0 ? 'Lan\u00e7ado' : 'Falta lan\u00e7ar'}</span>
+      </div>`;
+
+    const box = document.getElementById('scarletFisioBox');
+    if (!state.scarletFisio) {
+      box.innerHTML = `
+        ${errHtml}
+        <div class="empty-txt" style="padding:4px 0 8px;">Conecte o App Fisio da Scarlet em Backup para ver a previs\u00e3o de ${C.escapeHtml(res.prevLabel || 'm\u00eas anterior')}.</div>
+        <button type="button" class="btn-sm" data-go-fisio-cfg="1" style="margin-bottom:8px;">Configurar conex\u00e3o</button>
+        ${realRow}`;
+      return;
+    }
+
+    const fonteLabel = {
+      real_fechado: 'M\u00eas fechado',
+      real_mais_previsto: 'Realizado + agenda',
+      real_parcial: 'Realizado at\u00e9 agora',
+      agenda_futura: 'Agenda futura',
+      projecao_recorrente: 'Proje\u00e7\u00e3o da carteira',
+      sem_dados: 'Sem atendimentos'
+    }[res.fonte] || 'Sem atendimentos';
+    const det = res.detalhe;
+    const updatedStr = state.scarletFisio.atualizadoEm
+      ? new Date(state.scarletFisio.atualizadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+      : '';
+
+    box.innerHTML = `
+      ${errHtml}
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+        <div>
+          <span class="pill-forecast">Previsto \u00b7 ${C.escapeHtml(res.prevLabel)}</span>
+          <strong class="serif" style="font-size:22px;margin-left:6px;">${C.escapeHtml(formatBRLNumber(res.valor))}</strong>
+        </div>
+        <span class="page-sub" style="margin:0;">${C.escapeHtml(fonteLabel)}</span>
+      </div>
+      <div class="page-sub" style="margin:0 0 8px;">
+        Realizado ${C.escapeHtml(formatBRLNumber(det.realizado))} \u00b7
+        A receber ${C.escapeHtml(formatBRLNumber(det.aReceber))} \u00b7
+        Agendado ${C.escapeHtml(formatBRLNumber(det.previsto))} \u00b7
+        ${det.sessoes} sess\u00f5es${updatedStr ? ` \u00b7 sincronizado ${C.escapeHtml(updatedStr)}` : ''}
+      </div>
+      ${realRow}`;
+  }
+
+  async function requestFisioData(url, token) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'get_data', token })
+      });
+      return await res.json();
+    } catch {
+      // Resposta ileg\u00edvel (HTML/CORS): uma \u00fanica tentativa extra via GET, para n\u00e3o disparar o bloqueio por tokens inv\u00e1lidos
+    }
+    try {
+      const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`);
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
+  async function syncScarletFisio(silent) {
+    if (!S || ui.fisioSyncing) return;
+    const cfg = loadCloudConfig();
+    const urlInput = document.getElementById('fisioUrlInput');
+    const tokInput = document.getElementById('fisioTokenInput');
+    const url = ((urlInput && urlInput.value) || cfg.fisioUrl || '').trim();
+    const token = ((tokInput && tokInput.value) || cfg.fisioToken || '').trim();
+    const status = document.getElementById('fisioImportStatus');
+    const show = (msg, isErr) => {
+      if (!status || (silent && !isErr)) return;
+      status.textContent = msg;
+      status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
+    };
+
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
+      if (!silent) {
+        ui.fisioError = 'Informe a URL (.../exec) e o Token do App Fisio em Backup.';
+        show(ui.fisioError, true);
+        render();
+      }
+      return;
+    }
+
+    ui.fisioSyncing = true;
+    ui.fisioError = '';
+    saveCloudPatch({
+      fisioUrl: url,
+      fisioToken: token,
+      fisioAutoSync: document.getElementById('fisioAutoSyncCheck').checked
+    });
+    show('Consultando atendimentos da Scarlet (somente leitura)...', false);
+    renderScarletFisioCard();
+
+    try {
+      const json = await requestFisioData(url, token);
+      const hasData = Boolean(json) && (Array.isArray(json.atendimentos) || Array.isArray(json.agendamentos));
+      if (!hasData) {
+        const authFail = Boolean(json && (json.authRequired || json.rateLimited));
+        ui.fisioError = (json && json.error) ||
+          'Sem resposta leg\u00edvel do App Fisio. Confirme a URL (/exec) e se a implanta\u00e7\u00e3o est\u00e1 como "Qualquer pessoa".';
+        saveCloudPatch({ fisioAuthBlocked: authFail });
+        show(ui.fisioError, true);
+        return;
+      }
+      state.scarletFisio = S.processFisioData(json);
+      saveCloudPatch({ fisioAuthBlocked: false, fisioLastOk: Date.now() });
+      saveState();
+      const view = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
+      show(`App Fisio sincronizado. Previsto em ${C.MONTHS[ui.month].short}/${ui.year} (comp. ${view.prevLabel}): ${formatBRLNumber(view.valor)}.`, false);
+    } catch {
+      ui.fisioError = 'Erro de conex\u00e3o ao consultar o App Fisio.';
+      show(ui.fisioError, true);
+    } finally {
+      ui.fisioSyncing = false;
+      render();
+    }
+  }
+
+  function openFaturaEditModal(opts) {
+    if (!F) return;
+    const f = F.ensureFaturasState(state);
+    document.getElementById('faturaEditError').classList.add('hidden');
+    const mIdx = opts.mIdx || F.getDefaultInvoiceMonth(f);
+    document.getElementById('faturaItemDe').innerHTML = buildMonthOptionsHtml(f, mIdx);
+    document.getElementById('faturaEditMIdx').value = String(mIdx);
+    if (opts.mode === 'edit' && opts.item) {
+      document.getElementById('faturaEditTitle').textContent = 'Editar item da fatura';
+      document.getElementById('faturaEditMode').value = 'edit';
+      document.getElementById('faturaEditKey').value = opts.item.isBase ? opts.item.key : '';
+      document.getElementById('faturaEditExtraIdx').value = opts.item.isExtra ? String(opts.item.extraIdx) : '';
+      document.getElementById('faturaItemDesc').value = opts.item.desc;
+      document.getElementById('faturaItemVal').value = Number(opts.item.val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('faturaItemParcWrap').classList.add('hidden');
+      document.getElementById('faturaEditAllWrap').classList.remove('hidden');
+      document.getElementById('faturaEditApplyAll').checked = false;
+    } else {
+      document.getElementById('faturaEditTitle').textContent = 'Nova compra no cartão';
+      document.getElementById('faturaEditMode').value = 'new';
+      document.getElementById('faturaEditKey').value = '';
+      document.getElementById('faturaEditExtraIdx').value = '';
+      document.getElementById('faturaItemDesc').value = '';
+      document.getElementById('faturaItemVal').value = '';
+      document.getElementById('faturaItemParc').value = '1';
+      document.getElementById('faturaItemParcWrap').classList.remove('hidden');
+      document.getElementById('faturaEditAllWrap').classList.add('hidden');
+    }
+    document.getElementById('faturaEditModal').classList.remove('hidden');
+    document.getElementById('faturaItemDesc').focus();
+  }
+
+  function renderFaturasView() {
+    if (!F) return;
+    const f = F.ensureFaturasState(state);
+
+    document.querySelectorAll('[data-fatura-subtab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.faturaSubtab === ui.faturaSubTab);
+    });
+    ['faturas', 'calc', 'gastos'].forEach((sub) => {
+      const el = document.getElementById(`faturaSub-${sub}`);
+      if (el) el.classList.toggle('hidden', ui.faturaSubTab !== sub);
+    });
+
+    if (ui.faturaSubTab === 'faturas') {
+      renderFaturasMonths(f);
+    } else if (ui.faturaSubTab === 'calc') {
+      const startSel = document.getElementById('calcStartMonth');
+      const defStart = Number(startSel.value) || F.getDefaultInvoiceMonth(f);
+      startSel.innerHTML = buildMonthOptionsHtml(f, defStart);
+      document.getElementById('calcUseMiles').checked = f.useMiles !== false;
+      document.getElementById('calcUseBudget').checked = f.useBudget !== false;
+      renderFaturaCalcResults(f);
+      renderFaturaHistory(f);
+    } else if (ui.faturaSubTab === 'gastos') {
+      renderGastosCategorization(f);
+    }
+  }
+
   function render() {
+    clampPeriod();
     document.getElementById('storageAlert').classList.toggle('hidden', !ui.storageBlocked);
 
     const who = ui.ownerFilter === 'matheus'
@@ -490,13 +1385,31 @@
     renderBudgets();
     renderGoals();
     renderBillsAndCalendar();
+    renderBenefitsAndPurchases();
+    renderScarletFisioCard();
+    renderHomeSetupCard();
+    renderFaturasView();
 
-    document.querySelectorAll('.nav-btn').forEach((btn) => {
+    document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === ui.tab);
     });
+    document.getElementById('btnNavMore').classList.toggle('active', ['orcamento', 'metas', 'beneficios', 'backup'].includes(ui.tab));
+    document.getElementById('moreModal').classList.add('hidden');
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${ui.tab}`);
     });
+  }
+
+  function renderHomeSetupCard() {
+    const card = document.getElementById('homeSetupCard');
+    const isNew = !(state.transactions || []).length && !(state.bills || []).length && !(state.goals || []).length;
+    card.classList.toggle('hidden', !isNew);
+    if (!isNew) return;
+    card.innerHTML = `
+      <div class="card-head"><h2 class="card-title serif">Comece por aqui</h2></div>
+      <div class="setup-step"><span>1. Lance o primeiro gasto ou entrada</span><button type="button" class="btn-sm" data-setup="tx">Lançar</button></div>
+      <div class="setup-step"><span>2. Cadastre as contas fixas do mês</span><button type="button" class="btn-sm" data-setup="bills">Contas</button></div>
+      <div class="setup-step"><span>3. Conecte o App Fisio da Scarlet (previsão)</span><button type="button" class="btn-sm" data-setup="fisio">Conectar</button></div>`;
   }
 
   function showUndoToast(label, undoFn) {
@@ -520,6 +1433,20 @@
     if (selectedId && list.some((c) => c.id === selectedId)) sel.value = selectedId;
   }
 
+  function populatePaymentMethods(type, selected) {
+    const isIncome = type === 'income';
+    const ids = isIncome
+      ? ['pix', 'transferencia', 'dinheiro', 'outro']
+      : ['debito', 'pix', 'credito', 'dinheiro', 'boleto', 'transferencia', 'outro'];
+    const sel = document.getElementById('txPaymentMethod');
+    sel.innerHTML = ids.map((id) => {
+      const m = C.PAYMENT_METHODS_TX.find((x) => x.id === id);
+      return `<option value="${id}">${C.escapeHtml(m ? m.label : id)}</option>`;
+    }).join('');
+    sel.value = ids.includes(selected) ? selected : ids[0];
+    document.getElementById('txPaymentMethodLabel').textContent = isIncome ? 'Forma de recebimento' : 'Forma de pagamento';
+  }
+
   function defaultDateForPeriod() {
     const today = new Date();
     if (today.getFullYear() === ui.year && today.getMonth() === ui.month) {
@@ -528,8 +1455,30 @@
     return `${ui.year}-${String(ui.month + 1).padStart(2, '0')}-01`;
   }
 
+  function updateTxCategoryAutoHint() {
+    const hint = document.getElementById('txCatAutoHint');
+    if (!F || ui.modalType !== 'expense') {
+      if (hint) hint.classList.add('hidden');
+      return;
+    }
+    const desc = document.getElementById('txDescription').value.trim();
+    if (desc.length < 2) {
+      hint.classList.add('hidden');
+      return;
+    }
+    const f = F.ensureFaturasState(state);
+    const fCat = F.getItemCategory(f, desc, 'preview_' + desc);
+    const mappedCore = mapFaturaCatToCore(fCat.id);
+    if (!ui.txCategoryManual && mappedCore) {
+      document.getElementById('txCategory').value = mappedCore;
+    }
+    hint.textContent = `Categoria inteligente: ${fCat.emoji} ${fCat.label}`;
+    hint.classList.remove('hidden');
+  }
+
   function openTxModal(tx) {
     document.getElementById('txFormError').classList.add('hidden');
+    ui.txCategoryManual = Boolean(tx);
     if (tx) {
       document.getElementById('txModalTitle').textContent = 'Editar lançamento';
       document.getElementById('txEditId').value = tx.id;
@@ -538,6 +1487,7 @@
       document.getElementById('txAmount').value = (tx.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       document.getElementById('txDescription').value = tx.description || '';
       document.getElementById('txDate').value = tx.date;
+      populatePaymentMethods(tx.type, tx.paymentMethod);
       populateModalCategories(tx.category);
     } else {
       document.getElementById('txModalTitle').textContent = 'Novo lançamento';
@@ -547,9 +1497,11 @@
       document.getElementById('txAmount').value = '';
       document.getElementById('txDescription').value = '';
       document.getElementById('txDate').value = defaultDateForPeriod();
+      populatePaymentMethods('expense', 'debito');
       populateModalCategories();
     }
 
+    updateTxCategoryAutoHint();
     document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === ui.modalType));
     document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === ui.modalOwner));
     document.getElementById('txModal').classList.remove('hidden');
@@ -821,12 +1773,268 @@
     }
   }
 
+  function updateSplitPreview() {
+    const enabled = document.getElementById('purchaseSplitToggle').checked;
+    document.getElementById('purchaseSplitBox').classList.toggle('hidden', !enabled);
+    if (!enabled) return;
+    const totalCents = C.parseBRL(document.getElementById('purchaseTotal').value) || 0;
+    const amt1Cents = C.parseBRL(document.getElementById('purchaseSplitAmt1').value) || 0;
+    const restCents = Math.max(0, totalCents - amt1Cents);
+    const m2 = document.getElementById('purchaseSplitMethod2').value.toUpperCase();
+    document.getElementById('purchaseSplitPreview').textContent = `Restante na 2ª forma (${m2}): ${C.formatBRL(restCents)}`;
+  }
+
+  function openPurchaseModal(p) {
+    document.getElementById('purchaseFormError').classList.add('hidden');
+    ui.pendingPurchaseItems = p && Array.isArray(p.items) ? p.items.slice() : [];
+    if (p) {
+      document.getElementById('purchaseModalTitle').textContent = p.id ? 'Editar nota / compra' : 'Confirmar nota lida';
+      document.getElementById('purchaseEditId').value = p.id || '';
+      document.getElementById('purchaseNfeKey').value = p.nfeKey || '';
+      document.getElementById('purchaseNfeUrl').value = p.nfeUrl || p.rawUrl || '';
+      document.getElementById('purchaseMarket').value = p.marketName || '';
+      document.getElementById('purchaseTotal').value = p.total
+        ? Number(p.total).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '';
+      document.getElementById('purchaseDate').value = p.date || C.localDateISO(new Date());
+      document.getElementById('purchaseMethod').value = p.paymentMethod || 'va';
+      document.getElementById('purchaseNotes').value = p.notes || '';
+      const sp = p.splitPayment;
+      document.getElementById('purchaseSplitToggle').checked = Boolean(sp && sp.enabled);
+      document.getElementById('purchaseSplitAmt1').value = sp && sp.enabled
+        ? Number(sp.amount1).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '';
+      if (sp && sp.method2) document.getElementById('purchaseSplitMethod2').value = sp.method2;
+    } else {
+      document.getElementById('purchaseModalTitle').textContent = 'Lançar compra / nota';
+      document.getElementById('purchaseEditId').value = '';
+      document.getElementById('purchaseNfeKey').value = '';
+      document.getElementById('purchaseNfeUrl').value = '';
+      document.getElementById('purchaseMarket').value = '';
+      document.getElementById('purchaseTotal').value = '';
+      document.getElementById('purchaseDate').value = C.localDateISO(new Date());
+      document.getElementById('purchaseMethod').value = 'va';
+      document.getElementById('purchaseNotes').value = '';
+      document.getElementById('purchaseSplitToggle').checked = false;
+      document.getElementById('purchaseSplitAmt1').value = '';
+    }
+    const itemsBox = document.getElementById('purchaseItemsPreview');
+    if (ui.pendingPurchaseItems.length) {
+      itemsBox.textContent = `${ui.pendingPurchaseItems.length} itens extraídos da nota serão salvos junto.`;
+      itemsBox.classList.remove('hidden');
+    } else {
+      itemsBox.classList.add('hidden');
+    }
+    updateSplitPreview();
+    document.getElementById('purchaseModal').classList.remove('hidden');
+  }
+
+  function deletePurchase(id) {
+    const idx = (state.purchases || []).findIndex((p) => p.id === id);
+    if (idx === -1) return;
+    const [removed] = state.purchases.splice(idx, 1);
+    state.deletedPurchaseIds = state.deletedPurchaseIds || {};
+    state.deletedPurchaseIds[id] = Date.now();
+    saveState();
+    render();
+    showUndoToast('Nota excluída.', () => {
+      state.purchases.splice(Math.min(idx, state.purchases.length), 0, removed);
+      delete state.deletedPurchaseIds[id];
+    });
+  }
+
+  function stopQrCamera() {
+    clearInterval(ui.qrInterval);
+    ui.qrInterval = null;
+    if (ui.qrStream) {
+      ui.qrStream.getTracks().forEach((t) => t.stop());
+      ui.qrStream = null;
+    }
+    const video = document.getElementById('qrVideo');
+    if (video) video.srcObject = null;
+  }
+
+  async function processScannedText(rawText) {
+    if (!B) return;
+    const statusEl = document.getElementById('qrStatusMsg');
+    try {
+      let parsed = B.parseNfceQrCodeText(rawText);
+      if (parsed.rawUrl && !parsed.items.length) {
+        statusEl.textContent = 'QR lido! Buscando itens da nota na SEFAZ...';
+        const cfg = loadCloudConfig();
+        const online = await B.fetchNfceDetailsOnline(parsed.rawUrl, { sheetsUrl: cfg.url, sheetsToken: cfg.token });
+        if (online && (online.items.length || online.total > 0)) parsed = online;
+      }
+      stopQrCamera();
+      document.getElementById('qrModal').classList.add('hidden');
+      openPurchaseModal(parsed);
+    } catch (err) {
+      statusEl.textContent = err && err.message ? err.message : 'Não foi possível ler os dados da nota.';
+    }
+  }
+
+  async function startQrCamera() {
+    const statusEl = document.getElementById('qrStatusMsg');
+    const video = document.getElementById('qrVideo');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      statusEl.textContent = 'Câmera indisponível neste navegador. Use Foto do cupom ou cole o link.';
+      return;
+    }
+    stopQrCamera();
+    try {
+      ui.qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      video.srcObject = ui.qrStream;
+      await video.play();
+      statusEl.textContent = 'Aponte para o QR Code da nota...';
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const detector = window.BarcodeDetector ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+
+      ui.qrInterval = setInterval(async () => {
+        if (!ui.qrStream || video.readyState < 2 || !ctx) return;
+        const size = Math.min(600, Math.min(video.videoWidth, video.videoHeight));
+        if (!size) return;
+        canvas.width = size;
+        canvas.height = size;
+        const sx = Math.round((video.videoWidth - size) / 2);
+        const sy = Math.round((video.videoHeight - size) / 2);
+        ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+        if (detector) {
+          try {
+            const found = await detector.detect(canvas);
+            if (found && found[0] && found[0].rawValue) {
+              processScannedText(found[0].rawValue);
+              return;
+            }
+          } catch (_) {}
+        }
+        if (typeof window.jsQR === 'function') {
+          const img = ctx.getImageData(0, 0, size, size);
+          const qr = window.jsQR(img.data, size, size, { inversionAttempts: 'attemptBoth' });
+          if (qr && qr.data) processScannedText(qr.data);
+        }
+      }, 280);
+    } catch {
+      statusEl.textContent = 'Permissão de câmera negada. Use Foto do cupom ou cole a URL.';
+    }
+  }
+
+  function decodeQrFromPhotoFile(file) {
+    if (!file) return;
+    const statusEl = document.getElementById('qrStatusMsg');
+    statusEl.textContent = 'Lendo QR Code da foto...';
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        if (window.BarcodeDetector) {
+          try {
+            const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+            const res = await det.detect(img);
+            if (res && res[0] && res[0].rawValue) {
+              processScannedText(res[0].rawValue);
+              return;
+            }
+          } catch (_) {}
+        }
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx || typeof window.jsQR !== 'function') {
+          statusEl.textContent = 'Leitor de foto indisponível; cole o link da SEFAZ abaixo.';
+          return;
+        }
+        const regions = [
+          { sx: 0, sy: 0, sw: img.width, sh: img.height, max: 1100 },
+          { sx: 0, sy: Math.round(img.height * 0.45), sw: img.width, sh: Math.round(img.height * 0.55), max: 950 }
+        ];
+        for (const r of regions) {
+          const scale = Math.min(1, r.max / Math.max(r.sw, r.sh));
+          const tw = Math.max(80, Math.round(r.sw * scale));
+          const th = Math.max(80, Math.round(r.sh * scale));
+          canvas.width = tw;
+          canvas.height = th;
+          ctx.drawImage(img, r.sx, r.sy, r.sw, r.sh, 0, 0, tw, th);
+          const d = ctx.getImageData(0, 0, tw, th);
+          const qr = window.jsQR(d.data, tw, th, { inversionAttempts: 'attemptBoth' });
+          if (qr && qr.data) {
+            processScannedText(qr.data);
+            return;
+          }
+        }
+        statusEl.textContent = 'QR Code não encontrado na foto. Tente foto mais próxima ou cole a URL.';
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function openBenefitsAdjustModal() {
+    if (!B) return;
+    const cycleKey = ui.benefitsCycle || B.getCurrentBenefitCycleKey(state);
+    const d = B.getMonthlyBenefitDetails(state, cycleKey);
+    document.getElementById('benCycleInput').value = cycleKey;
+    document.getElementById('benVaFixed').value = Number(d.vaBaseFixed).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('benVrDaily').value = Number(d.vrDaily).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('benVrDays').value = d.vrDays;
+    document.getElementById('benCreditDate').value = d.creditDateFormatted.split('/').reverse().join('-');
+    document.getElementById('benVaRoll').value = Number(d.vaRollover).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('benVrRoll').value = Number(d.vrRollover).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('benefitsAdjustModal').classList.remove('hidden');
+  }
+
+  function openBenefitsHistoryModal() {
+    if (!B) return;
+    document.getElementById('benefitsExtraTitle').textContent = 'Histórico VA & VR';
+    const hist = B.getBenefitsHistory(state);
+    document.getElementById('benefitsExtraBody').innerHTML = hist.map((c) => `
+      <div class="hist-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+        <div style="display:flex;justify-content:space-between;">
+          <strong>${C.escapeHtml(c.cycleLabel)}</strong>
+          <span>Crédito: ${C.escapeHtml(c.creditDateFormatted)}</span>
+        </div>
+        <div class="page-sub" style="margin:0;">
+          VA: ${C.escapeHtml(B.formatCurrencyBRL(c.vaBalance))} livre (de ${C.escapeHtml(B.formatCurrencyBRL(c.vaTotal))}) ·
+          VR: ${C.escapeHtml(B.formatCurrencyBRL(c.vrBalance))} livre (de ${C.escapeHtml(B.formatCurrencyBRL(c.vrTotal))})
+        </div>
+      </div>
+    `).join('');
+    document.getElementById('benefitsExtraModal').classList.remove('hidden');
+  }
+
+  function openCloseCycleModal() {
+    if (!B) return;
+    const cycleKey = ui.benefitsCycle || B.getCurrentBenefitCycleKey(state);
+    const d = B.getMonthlyBenefitDetails(state, cycleKey);
+    document.getElementById('benefitsExtraTitle').textContent = `Encerrar ${d.cycleLabel}`;
+    document.getElementById('benefitsExtraBody').innerHTML = `
+      <p class="page-sub" style="margin-top:0;">Transfere o saldo livre atual (VA ${C.escapeHtml(B.formatCurrencyBRL(d.vaBalance))} e VR ${C.escapeHtml(B.formatCurrencyBRL(d.vrBalance))}) como sobra para o próximo ciclo.</p>
+      <div class="field">
+        <label for="closeCycleDateInput">Data em que o novo crédito caiu</label>
+        <input id="closeCycleDateInput" class="input" type="date" value="${C.localDateISO(new Date())}">
+      </div>
+      <button type="button" class="btn" id="btnConfirmCloseCycle" style="width:100%;">Confirmar encerramento</button>
+    `;
+    document.getElementById('benefitsExtraModal').classList.remove('hidden');
+  }
+
   function bindEvents() {
-    document.querySelectorAll('.nav-btn').forEach((btn) => {
+    document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.tab = btn.dataset.tab;
         render();
       });
+    });
+    document.getElementById('btnNavMore').addEventListener('click', () => document.getElementById('moreModal').classList.remove('hidden'));
+    document.getElementById('btnCloseMore').addEventListener('click', () => document.getElementById('moreModal').classList.add('hidden'));
+    document.getElementById('moreModal').addEventListener('click', (e) => {
+      const link = e.target.closest('[data-more-tab]');
+      if (link) {
+        ui.tab = link.dataset.moreTab;
+        render();
+      } else if (e.target.id === 'moreModal') {
+        e.currentTarget.classList.add('hidden');
+      }
     });
 
     document.getElementById('btnGoExtrato').addEventListener('click', () => {
@@ -836,6 +2044,39 @@
     document.getElementById('btnGoContas').addEventListener('click', () => {
       ui.tab = 'contas';
       render();
+    });
+    document.getElementById('btnGoBeneficios').addEventListener('click', () => {
+      ui.tab = 'beneficios';
+      render();
+    });
+    document.getElementById('btnSyncFisioHome').addEventListener('click', () => {
+      const cfg = loadCloudConfig();
+      if (!cfg.fisioUrl || !cfg.fisioToken) {
+        ui.tab = 'backup';
+        render();
+        document.getElementById('fisioUrlInput').focus();
+      } else {
+        syncScarletFisio(false);
+      }
+    });
+    document.getElementById('btnLaunchFisioReal').addEventListener('click', () => {
+      if (!S) return;
+      const res = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
+      openTxModal(null);
+      ui.modalType = 'income';
+      ui.modalOwner = 'scarlet';
+      ui.txCategoryManual = true;
+      document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === 'income'));
+      document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === 'scarlet'));
+      populatePaymentMethods('income', 'pix');
+      populateModalCategories('fisio_scarlet');
+      document.getElementById('txDescription').value = `Atendimentos Fisio (comp. ${res.prevLabel || ''})`.trim();
+      const hint = document.getElementById('txCatAutoHint');
+      if (hint && res.valor > 0) {
+        hint.textContent = `Previsão vinda do Fisio (${res.prevLabel}): ${formatBRLNumber(res.valor)} — digite o valor real recebido`;
+        hint.classList.remove('hidden');
+      }
+      document.getElementById('txAmount').focus();
     });
 
     document.querySelectorAll('[data-owner-filter]').forEach((btn) => {
@@ -976,6 +2217,266 @@
             document.getElementById('billVariable').checked = p.variableAmount;
           }
         }
+        return;
+      }
+      const benCycle = e.target.closest('[data-ben-cycle]');
+      if (benCycle) {
+        ui.benefitsCycle = benCycle.dataset.benCycle;
+        render();
+        return;
+      }
+      const toggleItems = e.target.closest('[data-toggle-items]');
+      if (toggleItems) {
+        const pid = toggleItems.dataset.toggleItems;
+        if (ui.expandedPurchaseIds.has(pid)) ui.expandedPurchaseIds.delete(pid);
+        else ui.expandedPurchaseIds.add(pid);
+        renderBenefitsAndPurchases();
+        return;
+      }
+      const editPur = e.target.closest('[data-edit-purchase]');
+      if (editPur) {
+        const p = (state.purchases || []).find((x) => x.id === editPur.dataset.editPurchase);
+        if (p) openPurchaseModal(p);
+        return;
+      }
+      const setupBtn = e.target.closest('[data-setup]');
+      if (setupBtn) {
+        const what = setupBtn.dataset.setup;
+        if (what === 'tx') openTxModal(null);
+        else {
+          ui.tab = what === 'bills' ? 'contas' : 'backup';
+          render();
+        }
+        return;
+      }
+      const goFisioCfg = e.target.closest('[data-go-fisio-cfg]');
+      if (goFisioCfg) {
+        ui.tab = 'backup';
+        render();
+        document.getElementById('fisioUrlInput').focus();
+        return;
+      }
+      const delPur = e.target.closest('[data-del-purchase]');
+      if (delPur) {
+        deletePurchase(delPur.dataset.delPurchase);
+        return;
+      }
+      if (!F) return;
+      const f = F.ensureFaturasState(state);
+
+      const subBtn = e.target.closest('[data-fatura-subtab]');
+      if (subBtn) {
+        ui.faturaSubTab = subBtn.dataset.faturaSubtab;
+        renderFaturasView();
+        return;
+      }
+      const fFilter = e.target.closest('[data-fatura-filter]');
+      if (fFilter) {
+        ui.faturaFilter = fFilter.dataset.faturaFilter;
+        renderFaturasMonths(f);
+        return;
+      }
+      const togM = e.target.closest('[data-fatura-toggle-month]');
+      if (togM) {
+        const m = Number(togM.dataset.faturaToggleMonth);
+        if (!ui.expandedFaturaMonths) ui.expandedFaturaMonths = new Set();
+        if (ui.expandedFaturaMonths.has(m)) ui.expandedFaturaMonths.delete(m);
+        else ui.expandedFaturaMonths.add(m);
+        renderFaturasMonths(f);
+        return;
+      }
+      const togSt = e.target.closest('[data-fatura-toggle-status]');
+      if (togSt) {
+        const m = Number(togSt.dataset.faturaToggleStatus);
+        f.monthStatus[m] = f.monthStatus[m] === 'paga' ? 'aberta' : 'paga';
+        saveState();
+        renderFaturasMonths(f);
+        return;
+      }
+      const addM = e.target.closest('[data-fatura-add-m]');
+      if (addM) {
+        openFaturaEditModal({ mode: 'new', mIdx: Number(addM.dataset.faturaAddM) });
+        return;
+      }
+      const editF = e.target.closest('[data-fatura-edit]');
+      if (editF) {
+        const mIdx = Number(editF.dataset.faturaEdit);
+        const key = editF.dataset.editBase;
+        const extraIdx = editF.dataset.editExtra;
+        const items = F.getMonthItems(f, mIdx);
+        const found = items.find((x) => (key ? x.key === key : String(x.extraIdx) === extraIdx));
+        if (found) openFaturaEditModal({ mode: 'edit', mIdx, item: found });
+        return;
+      }
+      const delF = e.target.closest('[data-fatura-del]');
+      if (delF) {
+        const mIdx = Number(delF.dataset.faturaDel);
+        const key = delF.dataset.delBase;
+        const extraIdx = delF.dataset.delExtra;
+        const simGroup = delF.dataset.delSim;
+        if (simGroup) {
+          const removed = f.simItems.filter((s) => (s.group || s.d) === simGroup);
+          f.simItems = f.simItems.filter((s) => (s.group || s.d) !== simGroup);
+          saveState();
+          renderFaturasMonths(f);
+          showUndoToast('Simulação removida da fatura.', () => { f.simItems.push(...removed); });
+        } else if (key) {
+          const hadPrev = Object.prototype.hasOwnProperty.call(f.overrides, key);
+          const prevVal = f.overrides[key];
+          f.overrides[key] = -1;
+          saveState();
+          renderFaturasMonths(f);
+          showUndoToast('Item ocultado nesta fatura.', () => {
+            if (hadPrev) f.overrides[key] = prevVal;
+            else delete f.overrides[key];
+          });
+        } else if (extraIdx !== '') {
+          const idx = Number(extraIdx);
+          const [removed] = f.extraItems.splice(idx, 1);
+          saveState();
+          renderFaturasMonths(f);
+          if (removed) showUndoToast('Item excluído da fatura.', () => { f.extraItems.splice(idx, 0, removed); });
+        }
+        return;
+      }
+      const noteBtn = e.target.closest('[data-fatura-note]');
+      if (noteBtn) {
+        const desc = noteBtn.dataset.faturaNote;
+        const mIdx = Number(noteBtn.dataset.noteM);
+        const val = Number(noteBtn.dataset.noteV);
+        document.getElementById('faturaNoteDesc').value = desc;
+        document.getElementById('faturaNoteMIdx').value = String(mIdx);
+        document.getElementById('faturaNoteVal').value = String(val);
+        document.getElementById('faturaNoteText').value = F.getItemNote(f, desc, mIdx, val);
+        document.getElementById('faturaNoteModal').classList.remove('hidden');
+        document.getElementById('faturaNoteText').focus();
+        return;
+      }
+      const catChip = e.target.closest('[data-open-gasto-cat]');
+      if (catChip) {
+        document.getElementById('faturaCatSourceType').value = catChip.dataset.openGastoCat;
+        document.getElementById('faturaCatSourceId').value = catChip.dataset.catId || '';
+        document.getElementById('faturaCatDesc').value = catChip.dataset.catDesc || '';
+        document.getElementById('faturaCatScope').value = catChip.dataset.catScope || '';
+        document.getElementById('faturaCatItemLabel').textContent = catChip.dataset.catDesc || '';
+        document.getElementById('faturaCatChoices').innerHTML = F.getAllCategories(f).map((c) =>
+          `<button type="button" class="preset-btn" data-pick-gasto-cat="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</button>`
+        ).join('');
+        document.getElementById('faturaCatModal').classList.remove('hidden');
+        return;
+      }
+      const pickCat = e.target.closest('[data-pick-gasto-cat]');
+      if (pickCat) {
+        const newCatId = pickCat.dataset.pickGastoCat;
+        const sType = document.getElementById('faturaCatSourceType').value;
+        const sId = document.getElementById('faturaCatSourceId').value;
+        const desc = document.getElementById('faturaCatDesc').value;
+        const scope = document.getElementById('faturaCatScope').value;
+        const applyAll = document.getElementById('faturaCatApplyAll').checked;
+
+        if (sType === 'extrato') {
+          const normTarget = F.normalizeDesc(desc);
+          (state.transactions || []).forEach((tx) => {
+            if (tx.type !== 'expense') return;
+            const d = tx.description || C.getCategoryInfo('expense', tx.category).label;
+            if (tx.id === sId || (applyAll && F.normalizeDesc(d) === normTarget)) {
+              tx.spendCat = newCatId;
+              const mapped = mapFaturaCatToCore(newCatId);
+              if (mapped) tx.category = mapped;
+            }
+          });
+        }
+        F.reclassifyItem(f, desc, scope, newCatId, applyAll);
+        saveState();
+        document.getElementById('faturaCatModal').classList.add('hidden');
+        render();
+        return;
+      }
+      if (e.target.id === 'btnSaveCalcToHist' || e.target.id === 'btnApplyBestToFatura') {
+        const params = readCalcParams(f);
+        if (params.cashRaw <= 0 || params.instRaw <= 0) return;
+        const res = F.calculateComparison(f, params);
+        const winN = !res.vistaWins && res.best ? res.best.n : 0;
+        const entry = {
+          name: params.name,
+          date: C.localDateISO(new Date()),
+          cashPrice: res.cashPrice,
+          instTotal: res.instTotal,
+          maxN: params.maxN,
+          payType: params.payType,
+          mOff: params.mOff,
+          winN,
+          savings: res.savings,
+          archived: false
+        };
+        if (e.target.id === 'btnSaveCalcToHist') {
+          f.purchHist.unshift(entry);
+          saveState();
+          renderFaturaHistory(f);
+          showUndoToast('Simulação salva no histórico.', () => { f.purchHist.shift(); });
+        } else {
+          const nParc = winN > 0 ? winN : 1;
+          const pmt = winN > 0 ? (res.instTotal / nParc) : res.cashPrice;
+          const de = params.mOff;
+          f.extraItems.push({
+            desc: `${params.name}${nParc > 1 ? ` (${nParc}x)` : ''}`,
+            val: Math.round(pmt * 100) / 100,
+            de,
+            ate: de + nParc - 1,
+            tag: 'extra',
+            isExtra: true
+          });
+          saveState();
+          ui.faturaSubTab = 'faturas';
+          renderFaturasView();
+        }
+        return;
+      }
+      const histApply = e.target.closest('[data-hist-apply]');
+      if (histApply) {
+        const h = f.purchHist[Number(histApply.dataset.histApply)];
+        if (h) {
+          const winN = h.winN != null ? h.winN : (h.bestN || 0);
+          const tot = h.instTotal || h.instTot || h.cashPrice;
+          const nParc = winN > 0 ? winN : 1;
+          const pmt = winN > 0 ? (tot / nParc) : h.cashPrice;
+          const de = h.mOff || h.startIdx || F.getDefaultInvoiceMonth(f);
+          f.extraItems.push({ desc: h.name, val: Math.round(pmt * 100) / 100, de, ate: de + nParc - 1, tag: 'extra', isExtra: true });
+          saveState();
+          ui.faturaSubTab = 'faturas';
+          renderFaturasView();
+        }
+        return;
+      }
+      const histArch = e.target.closest('[data-hist-archive]');
+      if (histArch) {
+        const idx = Number(histArch.dataset.histArchive);
+        if (f.purchHist[idx]) {
+          f.purchHist[idx].archived = true;
+          ui.selectedComboIndices.delete(idx);
+          saveState();
+          renderFaturaHistory(f);
+        }
+        return;
+      }
+      const histUnarch = e.target.closest('[data-hist-unarchive]');
+      if (histUnarch) {
+        const idx = Number(histUnarch.dataset.histUnarchive);
+        if (f.purchHist[idx]) {
+          f.purchHist[idx].archived = false;
+          saveState();
+          renderFaturaHistory(f);
+        }
+        return;
+      }
+      const histDel = e.target.closest('[data-hist-del]');
+      if (histDel) {
+        const idx = Number(histDel.dataset.histDel);
+        const [removed] = f.purchHist.splice(idx, 1);
+        ui.selectedComboIndices.clear();
+        saveState();
+        renderFaturaHistory(f);
+        if (removed) showUndoToast('Simulação removida.', () => { f.purchHist.splice(idx, 0, removed); });
       }
     });
 
@@ -989,9 +2490,13 @@
       btn.addEventListener('click', () => {
         ui.modalType = btn.dataset.txType;
         document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b === btn));
+        populatePaymentMethods(ui.modalType);
         populateModalCategories();
+        updateTxCategoryAutoHint();
       });
     });
+    document.getElementById('txDescription').addEventListener('input', updateTxCategoryAutoHint);
+    document.getElementById('txCategory').addEventListener('change', () => { ui.txCategoryManual = true; });
     document.querySelectorAll('[data-tx-owner]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.modalOwner = btn.dataset.txOwner;
@@ -1006,6 +2511,7 @@
       const date = document.getElementById('txDate').value;
       const category = document.getElementById('txCategory').value;
       const description = document.getElementById('txDescription').value.trim().slice(0, 120);
+      const paymentMethod = document.getElementById('txPaymentMethod').value;
 
       if (!amountCents) {
         errEl.textContent = 'Informe um valor válido maior que zero (ex.: 1.234,56).';
@@ -1023,7 +2529,8 @@
         const idx = state.transactions.findIndex((t) => t.id === editId);
         if (idx !== -1) {
           const prev = state.transactions[idx];
-          state.transactions[idx] = { ...prev, type: ui.modalType, amountCents, category, owner: ui.modalOwner, description, date };
+          state.transactions[idx] = { ...prev, type: ui.modalType, amountCents, category, owner: ui.modalOwner, description, date, ...(paymentMethod ? { paymentMethod } : {}) };
+          if (!paymentMethod) delete state.transactions[idx].paymentMethod;
           if (prev.billId && prev.billMonth && state.billPayments && state.billPayments[prev.billMonth] && state.billPayments[prev.billMonth][prev.billId]) {
             state.billPayments[prev.billMonth][prev.billId].amountCents = amountCents;
             state.billPayments[prev.billMonth][prev.billId].date = date;
@@ -1038,6 +2545,7 @@
           owner: ui.modalOwner,
           description,
           date,
+          ...(paymentMethod ? { paymentMethod } : {}),
           createdAt: Date.now()
         });
       }
@@ -1369,6 +2877,36 @@
     const cloudCfg = loadCloudConfig();
     document.getElementById('cloudUrlInput').value = cloudCfg.url || '';
     document.getElementById('cloudTokenInput').value = cloudCfg.token || '';
+    document.getElementById('fisioUrlInput').value = cloudCfg.fisioUrl || '';
+    document.getElementById('fisioTokenInput').value = cloudCfg.fisioToken || '';
+    document.getElementById('fisioAutoSyncCheck').checked = cloudCfg.fisioAutoSync !== false;
+    document.getElementById('fisioAutoSyncCheck').addEventListener('change', (e) => {
+      saveCloudPatch({ fisioAutoSync: e.target.checked });
+    });
+    document.getElementById('btnSyncFisioBackup').addEventListener('click', () => syncScarletFisio(false));
+    document.getElementById('btnImportFisioText').addEventListener('click', () => {
+      if (!S) return;
+      const raw = document.getElementById('fisioPasteArea').value.trim();
+      const status = document.getElementById('fisioImportStatus');
+      if (!raw) {
+        status.textContent = 'Cole o JSON do App Fisio antes de importar.';
+        status.className = 'status-msg err';
+        return;
+      }
+      try {
+        const parsed = C.stripProto(JSON.parse(raw));
+        state.scarletFisio = S.processFisioData(parsed);
+        document.getElementById('fisioPasteArea').value = '';
+        saveState();
+        render();
+        const boxRes = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
+        status.textContent = `Previsão calculada! Para ${C.MONTHS[ui.month].short}/${ui.year} (comp. ${boxRes.prevLabel}): ${formatBRLNumber(boxRes.valor)}.`;
+        status.className = 'status-msg ok';
+      } catch {
+        status.textContent = 'JSON inválido para o App Fisio.';
+        status.className = 'status-msg err';
+      }
+    });
     document.getElementById('btnCloudPush').addEventListener('click', pushToCloud);
     document.getElementById('btnCloudPull').addEventListener('click', pullFromCloud);
     document.getElementById('btnConfirmCloudPull').addEventListener('click', () => {
@@ -1400,6 +2938,523 @@
     document.getElementById('btnApplyUpdate').addEventListener('click', () => {
       if (ui.waitingWorker) ui.waitingWorker.postMessage({ type: 'SKIP_WAITING' });
     });
+
+    // VA & VR, Notas e QR Code
+    document.querySelectorAll('[data-notes-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.notesScope = btn.dataset.notesScope;
+        renderBenefitsAndPurchases();
+      });
+    });
+    document.getElementById('purchaseSearchInput').addEventListener('input', (e) => {
+      ui.purchaseSearch = e.target.value;
+      renderBenefitsAndPurchases();
+    });
+    document.getElementById('btnOpenNewPurchase').addEventListener('click', () => openPurchaseModal(null));
+    document.getElementById('btnRecoverPurchases').addEventListener('click', () => {
+      if (!B) return;
+      B.ensureRecoveredPurchases(state, true);
+      saveState();
+      render();
+    });
+    document.getElementById('btnClosePurchaseModal').addEventListener('click', () => document.getElementById('purchaseModal').classList.add('hidden'));
+    document.getElementById('purchaseModal').addEventListener('click', (e) => {
+      if (e.target.id === 'purchaseModal') document.getElementById('purchaseModal').classList.add('hidden');
+    });
+    ['purchaseSplitToggle', 'purchaseTotal', 'purchaseSplitAmt1', 'purchaseSplitMethod2'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', updateSplitPreview);
+      document.getElementById(id).addEventListener('change', updateSplitPreview);
+    });
+    document.getElementById('purchaseForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('purchaseFormError');
+      const marketName = document.getElementById('purchaseMarket').value.trim().slice(0, 100) || 'Supermercado';
+      const totalCents = C.parseBRL(document.getElementById('purchaseTotal').value);
+      const date = document.getElementById('purchaseDate').value;
+      const paymentMethod = document.getElementById('purchaseMethod').value;
+      const notes = document.getElementById('purchaseNotes').value.trim().slice(0, 200);
+      const nfeKey = document.getElementById('purchaseNfeKey').value.trim();
+      const nfeUrl = document.getElementById('purchaseNfeUrl').value.trim();
+
+      if (!totalCents) {
+        errEl.textContent = 'Informe o total válido da compra.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!C.isValidDateISO(date)) {
+        errEl.textContent = 'Informe uma data válida.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      let splitPayment = null;
+      if (document.getElementById('purchaseSplitToggle').checked) {
+        const a1Cents = C.parseBRL(document.getElementById('purchaseSplitAmt1').value);
+        const m2 = document.getElementById('purchaseSplitMethod2').value;
+        if (!a1Cents || a1Cents >= totalCents || m2 === paymentMethod) {
+          errEl.textContent = 'Na divisão, informe valor menor que o total e escolha uma 2ª forma diferente.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        splitPayment = {
+          enabled: true,
+          method1: paymentMethod,
+          amount1: Math.round(a1Cents) / 100,
+          method2: m2,
+          amount2: Math.round(totalCents - a1Cents) / 100
+        };
+      }
+
+      const editId = document.getElementById('purchaseEditId').value;
+      state.purchases = state.purchases || [];
+      const existingByKey = !editId && nfeKey ? state.purchases.find((x) => x.nfeKey === nfeKey) : null;
+      const targetId = editId || (existingByKey && existingByKey.id);
+
+      const rec = {
+        id: targetId || ('nfe_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)),
+        marketName,
+        date,
+        monthKey: date.slice(0, 7),
+        total: Math.round(totalCents) / 100,
+        paymentMethod,
+        splitPayment,
+        items: ui.pendingPurchaseItems.slice(),
+        nfeKey,
+        nfeUrl,
+        notes,
+        createdAt: new Date().toISOString()
+      };
+
+      if (targetId) {
+        const idx = state.purchases.findIndex((x) => x.id === targetId);
+        if (idx !== -1) state.purchases[idx] = { ...state.purchases[idx], ...rec };
+        else state.purchases.push(rec);
+      } else {
+        state.purchases.push(rec);
+      }
+
+      saveState();
+      document.getElementById('purchaseModal').classList.add('hidden');
+      render();
+    });
+
+    // QR Code Modal
+    document.getElementById('btnOpenQrScanner').addEventListener('click', () => {
+      document.getElementById('qrManualInput').value = '';
+      document.getElementById('qrStatusMsg').textContent = 'Aponte a câmera para o QR Code da nota ou envie uma foto.';
+      document.getElementById('qrModal').classList.remove('hidden');
+      startQrCamera();
+    });
+    document.getElementById('btnCloseQrModal').addEventListener('click', () => {
+      stopQrCamera();
+      document.getElementById('qrModal').classList.add('hidden');
+    });
+    document.getElementById('qrModal').addEventListener('click', (e) => {
+      if (e.target.id === 'qrModal') {
+        stopQrCamera();
+        document.getElementById('qrModal').classList.add('hidden');
+      }
+    });
+    document.getElementById('btnStartQrCam').addEventListener('click', startQrCamera);
+    document.getElementById('qrPhotoInput').addEventListener('change', (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) decodeQrFromPhotoFile(f);
+    });
+    document.getElementById('btnParseQrManual').addEventListener('click', () => {
+      const txt = document.getElementById('qrManualInput').value.trim();
+      if (txt) processScannedText(txt);
+    });
+
+    // Ajustar / Histórico / Encerrar ciclo VA & VR
+    document.getElementById('btnOpenAdjustBenefits').addEventListener('click', openBenefitsAdjustModal);
+    document.getElementById('btnCloseBenefitsAdjust').addEventListener('click', () => document.getElementById('benefitsAdjustModal').classList.add('hidden'));
+    document.getElementById('benefitsAdjustForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!B) return;
+      const cycleKey = document.getElementById('benCycleInput').value;
+      if (!/^\d{4}-\d{2}$/.test(cycleKey)) return;
+      B.updateMonthlyBenefitsConfig(state, cycleKey, {
+        vaFixed: (C.parseBRL(document.getElementById('benVaFixed').value) || 205000) / 100,
+        vrDaily: (C.parseBRL(document.getElementById('benVrDaily').value) || 6500) / 100,
+        vrDays: Number(document.getElementById('benVrDays').value) || 0,
+        creditDate: document.getElementById('benCreditDate').value,
+        vaRollover: (C.parseBRL(document.getElementById('benVaRoll').value) || 0) / 100,
+        vrRollover: (C.parseBRL(document.getElementById('benVrRoll').value) || 0) / 100
+      });
+      ui.benefitsCycle = cycleKey;
+      saveState();
+      document.getElementById('benefitsAdjustModal').classList.add('hidden');
+      render();
+    });
+    document.getElementById('btnOpenBenefitsHistory').addEventListener('click', openBenefitsHistoryModal);
+    document.getElementById('btnOpenCloseCycle').addEventListener('click', openCloseCycleModal);
+    document.getElementById('btnCloseBenefitsExtra').addEventListener('click', () => document.getElementById('benefitsExtraModal').classList.add('hidden'));
+    document.getElementById('benefitsExtraBody').addEventListener('click', (e) => {
+      if (e.target.id === 'btnConfirmCloseCycle' && B) {
+        const dt = document.getElementById('closeCycleDateInput').value;
+        const cycleKey = ui.benefitsCycle || B.getCurrentBenefitCycleKey(state);
+        const res = B.closeBenefitCycleEarly(state, cycleKey, dt);
+        ui.benefitsCycle = res.nextCycleKey;
+        saveState();
+        document.getElementById('benefitsExtraModal').classList.add('hidden');
+        render();
+      }
+    });
+
+    // Importar backup do Maracaju (VA/VR & Notas) — texto ou planilha
+    document.getElementById('btnPullMaracajuCloud').addEventListener('click', async () => {
+      const url = document.getElementById('maracajuUrlInput').value.trim();
+      const token = document.getElementById('maracajuTokenInput').value.trim();
+      const status = document.getElementById('maracajuImportStatus');
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
+        status.textContent = 'Informe a URL do Apps Script e o Token do Maracaju.';
+        status.className = 'status-msg err';
+        return;
+      }
+      status.textContent = 'Buscando notas e VA/VR do Maracaju...';
+      status.className = 'status-msg ok';
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'restore', token })
+        });
+        const json = await res.json();
+        if (!res.ok || json.status !== 'success' || !json.data) {
+          status.textContent = (json && json.message) || 'Não foi possível ler o backup do Maracaju.';
+          status.className = 'status-msg err';
+          return;
+        }
+        const merged = C.mergeMaracajuBackupPayload(state, json.data);
+        if (!merged.ok) {
+          status.textContent = merged.error;
+          status.className = 'status-msg err';
+          return;
+        }
+        state = merged.state;
+        saveState();
+        render();
+        status.textContent = `Importado da planilha do Maracaju: ${merged.addedCount} novas notas (${merged.totalPurchases} no total) e VA/VR.`;
+        status.className = 'status-msg ok';
+      } catch {
+        status.textContent = 'Erro de conexão ao acessar a planilha do Maracaju.';
+        status.className = 'status-msg err';
+      }
+    });
+
+    document.getElementById('btnImportMaracajuText').addEventListener('click', () => {
+      const raw = document.getElementById('maracajuPasteArea').value;
+      const status = document.getElementById('maracajuImportStatus');
+      const res = C.mergeMaracajuBackupPayload(state, raw);
+      if (!res.ok) {
+        status.textContent = res.error;
+        status.className = 'status-msg err';
+        return;
+      }
+      state = res.state;
+      document.getElementById('maracajuPasteArea').value = '';
+      saveState();
+      render();
+      status.textContent = `Importado do Maracaju: ${res.addedCount} novas notas (${res.totalPurchases} no total) e configurações de VA/VR.`;
+      status.className = 'status-msg ok';
+    });
+
+    // Faturas: modal edição/adição, perfil, CSV/OFX, calculadora, combo, categorização, notas e import backup
+    if (F) {
+      document.getElementById('btnFaturaNewItem').addEventListener('click', () => openFaturaEditModal({ mode: 'new' }));
+      document.getElementById('btnCloseFaturaEdit').addEventListener('click', () => document.getElementById('faturaEditModal').classList.add('hidden'));
+      document.getElementById('faturaEditForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = F.ensureFaturasState(state);
+        const errEl = document.getElementById('faturaEditError');
+        const desc = document.getElementById('faturaItemDesc').value.trim().slice(0, 120);
+        const valCents = C.parseBRL(document.getElementById('faturaItemVal').value);
+        if (!desc || !valCents) {
+          errEl.textContent = 'Informe descrição e valor mensal válido.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        const val = valCents / 100;
+        const mode = document.getElementById('faturaEditMode').value;
+        const mIdx = Number(document.getElementById('faturaEditMIdx').value) || 1;
+        if (mode === 'edit') {
+          const baseKey = document.getElementById('faturaEditKey').value;
+          const extraIdxStr = document.getElementById('faturaEditExtraIdx').value;
+          const applyAll = document.getElementById('faturaEditApplyAll').checked;
+          if (baseKey) {
+            f.overrides[baseKey] = val;
+            if (applyAll) {
+              const origDesc = baseKey.split('__')[0];
+              const maxM = F.getMaxActiveMonth(f);
+              for (let m = mIdx; m <= maxM; m++) {
+                if (F.getMonthItems(f, m).some((x) => x.isBase && x.desc === origDesc)) {
+                  f.overrides[F.overKey(origDesc, m)] = val;
+                }
+              }
+            }
+          } else if (extraIdxStr !== '' && f.extraItems[Number(extraIdxStr)]) {
+            f.extraItems[Number(extraIdxStr)].desc = desc;
+            f.extraItems[Number(extraIdxStr)].val = val;
+          }
+        } else {
+          const de = Number(document.getElementById('faturaItemDe').value) || F.getDefaultInvoiceMonth(f);
+          const parc = Math.max(1, Math.min(48, Number(document.getElementById('faturaItemParc').value) || 1));
+          f.extraItems.push({ desc, val, de, ate: de + parc - 1, tag: 'extra', isExtra: true });
+        }
+        saveState();
+        document.getElementById('faturaEditModal').classList.add('hidden');
+        renderFaturasMonths(f);
+      });
+
+      document.getElementById('btnFaturaOpenProfile').addEventListener('click', () => {
+        const f = F.ensureFaturasState(state);
+        document.getElementById('profMeta').value = String(f.profile.meta || 3000);
+        document.getElementById('profSelic').value = String(f.profile.selic || 13.75);
+        document.getElementById('profCambio').value = String(f.profile.cambio || 5.55);
+        document.getElementById('profMilhas').value = String(f.profile.milhas || 2.2);
+        document.getElementById('profMilhaVal').value = String(f.profile.milhaVal != null ? f.profile.milhaVal : 0.03);
+        document.getElementById('faturaProfileModal').classList.remove('hidden');
+      });
+      document.getElementById('btnCloseFaturaProfile').addEventListener('click', () => document.getElementById('faturaProfileModal').classList.add('hidden'));
+      document.getElementById('faturaProfileForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = F.ensureFaturasState(state);
+        const num = (id, def) => { const n = parseFloat(String(document.getElementById(id).value).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : def; };
+        f.profile.meta = num('profMeta', 3000);
+        f.profile.selic = num('profSelic', 13.75);
+        f.profile.cambio = num('profCambio', 5.55);
+        f.profile.milhas = num('profMilhas', 2.2);
+        f.profile.milhaVal = num('profMilhaVal', 0.03);
+        saveState();
+        document.getElementById('faturaProfileModal').classList.add('hidden');
+        renderFaturasView();
+      });
+
+      document.getElementById('btnFaturaOpenImport').addEventListener('click', () => {
+        const f = F.ensureFaturasState(state);
+        document.getElementById('faturaImportMonth').innerHTML = buildMonthOptionsHtml(f, F.getDefaultInvoiceMonth(f));
+        document.getElementById('faturaImportPreview').innerHTML = '';
+        ui.pendingCsvItems = [];
+        document.getElementById('faturaImportModal').classList.remove('hidden');
+      });
+      document.getElementById('btnCloseFaturaImport').addEventListener('click', () => document.getElementById('faturaImportModal').classList.add('hidden'));
+      document.getElementById('faturaCsvFile').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => { document.getElementById('faturaCsvPaste').value = String(reader.result || ''); };
+        reader.readAsText(file);
+      });
+      document.getElementById('btnAnalyzeCsv').addEventListener('click', () => {
+        const f = F.ensureFaturasState(state);
+        const raw = document.getElementById('faturaCsvPaste').value;
+        const parsed = F.parseFaturaData(raw);
+        if (!parsed.length) {
+          document.getElementById('faturaImportPreview').innerHTML = '<div class="status-msg err">Nenhum item reconhecido no CSV/OFX.</div>';
+          return;
+        }
+        const inferred = F.inferTargetMonthFromItems(parsed, f);
+        if (inferred) document.getElementById('faturaImportMonth').value = String(inferred);
+        const mIdx = Number(document.getElementById('faturaImportMonth').value) || F.getDefaultInvoiceMonth(f);
+        const existing = F.getMonthItems(f, mIdx);
+        ui.pendingCsvItems = parsed.map((c) => ({ ...c, match: F.detectItemMatch(c, existing) }));
+        document.getElementById('faturaImportPreview').innerHTML = `
+          <div style="font-size:12.5px;margin-bottom:8px;">Encontrados <strong>${ui.pendingCsvItems.length}</strong> itens para <strong>${C.escapeHtml(F.getMonthName(mIdx))}</strong>:</div>
+          <div class="items-mini" style="max-height:180px;overflow-y:auto;">
+            ${ui.pendingCsvItems.map((it, i) => `<label class="check-row" style="padding:3px 0;"><input type="checkbox" data-csv-idx="${i}" ${it.match.type === 'exact' ? '' : 'checked'}><span>${C.escapeHtml(it.desc)} — <strong>${C.escapeHtml(formatBRLNumber(it.val))}</strong> ${it.match.type === 'exact' ? '(já existe)' : ''}</span></label>`).join('')}
+          </div>
+          <button type="button" class="btn" id="btnConfirmCsvImport" style="width:100%;margin-top:8px;">Adicionar marcados na fatura</button>
+        `;
+      });
+      document.getElementById('faturaImportPreview').addEventListener('click', (e) => {
+        if (e.target.id !== 'btnConfirmCsvImport') return;
+        const f = F.ensureFaturasState(state);
+        const mIdx = Number(document.getElementById('faturaImportMonth').value) || F.getDefaultInvoiceMonth(f);
+        let added = 0;
+        document.querySelectorAll('[data-csv-idx]').forEach((cb) => {
+          if (!cb.checked) return;
+          const it = ui.pendingCsvItems[Number(cb.dataset.csvIdx)];
+          if (it) {
+            f.extraItems.push({ desc: it.desc, val: it.val, de: mIdx, ate: mIdx, tag: 'extra', isExtra: true });
+            added++;
+          }
+        });
+        saveState();
+        document.getElementById('faturaImportModal').classList.add('hidden');
+        renderFaturasMonths(f);
+        showUndoToast(`${added} itens importados na fatura.`, () => { f.extraItems.splice(f.extraItems.length - added, added); });
+      });
+
+      ['calcCashPrice', 'calcDiscountPct', 'calcInstTotal', 'calcMaxParc', 'calcPayType', 'calcInvestRate', 'calcBoletoEntry', 'calcBoletoInterval', 'calcStartMonth', 'calcUseMiles', 'calcUseBudget'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', () => renderFaturaCalcResults(F.ensureFaturasState(state)));
+        el.addEventListener('change', () => {
+          const f = F.ensureFaturasState(state);
+          f.useMiles = document.getElementById('calcUseMiles').checked;
+          f.useBudget = document.getElementById('calcUseBudget').checked;
+          renderFaturaCalcResults(f);
+        });
+      });
+
+      document.getElementById('faturaHistList').addEventListener('change', (e) => {
+        const cb = e.target.closest('[data-combo-check]');
+        if (!cb) return;
+        const idx = Number(cb.dataset.comboCheck);
+        if (cb.checked) ui.selectedComboIndices.add(idx);
+        else ui.selectedComboIndices.delete(idx);
+        document.getElementById('comboSelCount').textContent = String(ui.selectedComboIndices.size);
+      });
+
+      document.getElementById('btnOpenComboModal').addEventListener('click', () => {
+        const f = F.ensureFaturasState(state);
+        const items = Array.from(ui.selectedComboIndices).map((i) => f.purchHist[i]).filter(Boolean);
+        const body = document.getElementById('faturaComboBody');
+        if (items.length < 2) {
+          body.innerHTML = '<div class="empty-txt">Marque pelo menos 2 simulações no histórico para montar uma Compra Combinada.</div>';
+        } else {
+          const nMap = {};
+          items.forEach((h, i) => {
+            const w = h.winN != null ? h.winN : (h.bestN || 0);
+            nMap[i] = w > 0 ? w : 1;
+          });
+          const plan = F.buildComboPlan(items, nMap, F.getFirstOpenMonth(f));
+          body.innerHTML = `
+            <div style="font-size:13px;margin-bottom:8px;">Total combinado: <strong>${C.escapeHtml(formatBRLNumber(plan.grandTotal))}</strong> · Pico em ${C.escapeHtml(F.getMonthName(plan.peakMonth))}: <strong>${C.escapeHtml(formatBRLNumber(plan.peakVal))}</strong></div>
+            <div class="items-mini">${plan.months.map((mm) =>
+              `<div style="display:flex;justify-content:space-between;padding:2px 0;"><span>${C.escapeHtml(F.getMonthName(mm.mIdx))}</span><strong>+${C.escapeHtml(formatBRLNumber(mm.sum))}</strong></div>`
+            ).join('')}</div>
+          `;
+        }
+        document.getElementById('faturaComboModal').classList.remove('hidden');
+      });
+      document.getElementById('btnCloseFaturaCombo').addEventListener('click', () => document.getElementById('faturaComboModal').classList.add('hidden'));
+
+      document.getElementById('btnCloseFaturaCat').addEventListener('click', () => document.getElementById('faturaCatModal').classList.add('hidden'));
+      document.getElementById('btnCloseFaturaNewCat').addEventListener('click', () => document.getElementById('faturaNewCatModal').classList.add('hidden'));
+      document.getElementById('btnFaturaNewCat').addEventListener('click', () => document.getElementById('faturaNewCatModal').classList.remove('hidden'));
+      document.getElementById('faturaNewCatForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = F.ensureFaturasState(state);
+        const label = document.getElementById('newCatLabel').value.trim().slice(0, 36);
+        if (!label) return;
+        const id = 'uc_' + Date.now().toString(36);
+        f.userCategories.push({
+          id,
+          label,
+          emoji: document.getElementById('newCatEmoji').value.trim() || '🏷️',
+          color: document.getElementById('newCatColor').value || '#B5542E'
+        });
+        saveState();
+        document.getElementById('faturaNewCatForm').reset();
+        document.getElementById('faturaNewCatModal').classList.add('hidden');
+        renderGastosCategorization(f);
+      });
+
+      document.getElementById('btnCloseFaturaRule').addEventListener('click', () => document.getElementById('faturaRuleModal').classList.add('hidden'));
+      document.getElementById('btnFaturaNewRule').addEventListener('click', () => {
+        const f = F.ensureFaturasState(state);
+        document.getElementById('newRuleCat').innerHTML = F.getAllCategories(f).map((c) =>
+          `<option value="${C.escapeHtml(c.id)}">${C.escapeHtml(c.emoji)} ${C.escapeHtml(c.label)}</option>`
+        ).join('');
+        document.getElementById('faturaRuleModal').classList.remove('hidden');
+      });
+      document.getElementById('faturaRuleForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = F.ensureFaturasState(state);
+        const match = document.getElementById('newRuleMatch').value.trim().toLowerCase().slice(0, 60);
+        const cat = document.getElementById('newRuleCat').value;
+        if (!match) return;
+        f.userCatRules.push({ match, cat });
+        saveState();
+        document.getElementById('faturaRuleForm').reset();
+        document.getElementById('faturaRuleModal').classList.add('hidden');
+        renderGastosCategorization(f);
+      });
+
+      document.getElementById('btnCloseFaturaNote').addEventListener('click', () => document.getElementById('faturaNoteModal').classList.add('hidden'));
+      document.getElementById('faturaNoteForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = F.ensureFaturasState(state);
+        F.setItemNote(
+          f,
+          document.getElementById('faturaNoteDesc').value,
+          Number(document.getElementById('faturaNoteMIdx').value),
+          Number(document.getElementById('faturaNoteVal').value),
+          document.getElementById('faturaNoteText').value.trim(),
+          document.getElementById('faturaNoteSeries').checked
+        );
+        saveState();
+        document.getElementById('faturaNoteModal').classList.add('hidden');
+        renderFaturasMonths(f);
+      });
+
+      ['gastosOriginSelect', 'gastosMonthSelect', 'gastosCatSelect', 'gastosSearchInput'].forEach((id) => {
+        const ev = id === 'gastosSearchInput' ? 'input' : 'change';
+        document.getElementById(id).addEventListener(ev, () => {
+          ui.gastosOrigin = document.getElementById('gastosOriginSelect').value;
+          ui.gastosMonth = document.getElementById('gastosMonthSelect').value;
+          ui.gastosCat = document.getElementById('gastosCatSelect').value;
+          ui.gastosSearch = document.getElementById('gastosSearchInput').value;
+          renderGastosCategorization(F.ensureFaturasState(state));
+        });
+      });
+
+      // Importar backup do Faturas (Apps Script v2 GET ?action=restore&token= ou JSON colado)
+      document.getElementById('btnPullFaturasCloud').addEventListener('click', async () => {
+        const url = document.getElementById('faturasUrlInput').value.trim();
+        const token = document.getElementById('faturasTokenInput').value.trim();
+        const status = document.getElementById('faturasImportStatus');
+        if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
+          status.textContent = 'Informe a URL do Apps Script e o Token do Faturas.';
+          status.className = 'status-msg err';
+          return;
+        }
+        status.textContent = 'Buscando histórico e categorias do Faturas...';
+        status.className = 'status-msg ok';
+        try {
+          const res = await fetch(`${url}?action=restore&token=${encodeURIComponent(token)}`);
+          const json = await res.json();
+          if (!res.ok || !json || !json.ok) {
+            status.textContent = (json && json.error) || 'Não foi possível ler o backup do Faturas.';
+            status.className = 'status-msg err';
+            return;
+          }
+          const merged = F.mergeFaturasBackupPayload(state, json);
+          if (!merged.ok) {
+            status.textContent = merged.error;
+            status.className = 'status-msg err';
+            return;
+          }
+          state = merged.state;
+          saveState();
+          render();
+          status.textContent = `Importado do Faturas: ${merged.extraCount} compras extras e ${merged.histCount} simulações no histórico.`;
+          status.className = 'status-msg ok';
+        } catch {
+          status.textContent = 'Erro de conexão ao acessar a planilha do Faturas.';
+          status.className = 'status-msg err';
+        }
+      });
+
+      document.getElementById('btnImportFaturasText').addEventListener('click', () => {
+        const raw = document.getElementById('faturasPasteArea').value;
+        const status = document.getElementById('faturasImportStatus');
+        const res = F.mergeFaturasBackupPayload(state, raw);
+        if (!res.ok) {
+          status.textContent = res.error;
+          status.className = 'status-msg err';
+          return;
+        }
+        state = res.state;
+        document.getElementById('faturasPasteArea').value = '';
+        saveState();
+        render();
+        status.textContent = `Importado do Faturas: ${res.extraCount} compras extras e ${res.histCount} simulações no histórico.`;
+        status.className = 'status-msg ok';
+      });
+    }
   }
 
   function registerSW() {
@@ -1433,4 +3488,11 @@
   bindEvents();
   render();
   registerSW();
+  {
+    const initCloud = loadCloudConfig();
+    if (initCloud.fisioUrl && initCloud.fisioToken && initCloud.fisioAutoSync !== false && !initCloud.fisioAuthBlocked &&
+        !(initCloud.fisioLastOk && Date.now() - initCloud.fisioLastOk < 10 * 60 * 1000)) {
+      syncScarletFisio(true);
+    }
+  }
 })();

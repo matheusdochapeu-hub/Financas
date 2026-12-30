@@ -38,6 +38,16 @@
     { id: 'scarlet', label: 'Scarlet' }
   ];
 
+  const PAYMENT_METHODS_TX = [
+    { id: 'debito', label: 'Débito' },
+    { id: 'pix', label: 'PIX' },
+    { id: 'dinheiro', label: 'Dinheiro' },
+    { id: 'credito', label: 'Cartão Crédito' },
+    { id: 'boleto', label: 'Boleto' },
+    { id: 'transferencia', label: 'Transferência' },
+    { id: 'outro', label: 'Outro' }
+  ];
+
   const BILL_PRESETS = [
     { id: 'aluguel', name: 'Aluguel', category: 'casa', variableAmount: false },
     { id: 'energia', name: 'Energia', category: 'casa', variableAmount: true },
@@ -61,7 +71,12 @@
       budgets: {},
       goals: [],
       bills: [],
-      billPayments: {}
+      billPayments: {},
+      purchases: [],
+      benefits: null,
+      deletedPurchaseIds: {},
+      faturas: null,
+      scarletFisio: null
     };
   }
 
@@ -568,6 +583,245 @@
     return safe;
   }
 
+  function sanitizePurchases(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const safe = [];
+    for (const p of rawList) {
+      if (!p || typeof p !== 'object') continue;
+      const dateStr = String(p.date || p.createdAt || '').slice(0, 10);
+      if (!isValidDateISO(dateStr)) continue;
+      let totalNum = typeof p.total === 'number' ? p.total : Number(String(p.total || 0).replace(',', '.'));
+      if (!Number.isFinite(totalNum) || totalNum < 0 || totalNum > 1000000) totalNum = 0;
+      totalNum = Math.round(totalNum * 100) / 100;
+      const items = Array.isArray(p.items) ? p.items.slice(0, 300).map((it) => ({
+        name: String((it && (it.alias || it.name || it.rawName)) || 'Item').slice(0, 120),
+        quantity: Number(it && it.quantity) > 0 ? Number(it.quantity) : 1,
+        unit: String((it && it.unit) || 'UN').slice(0, 12),
+        unitPrice: Math.round((Number(it && it.unitPrice) || 0) * 100) / 100,
+        totalPrice: Math.round((Number(it && (it.totalPrice !== undefined ? it.totalPrice : it.price)) || 0) * 100) / 100
+      })) : [];
+      const rec = {
+        id: typeof p.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(p.id)
+          ? p.id
+          : 'nfe_' + Math.random().toString(36).slice(2, 10),
+        marketName: String(p.marketName || 'Supermercado').trim().slice(0, 100) || 'Supermercado',
+        date: dateStr,
+        monthKey: dateStr.slice(0, 7),
+        total: totalNum,
+        paymentMethod: String(p.paymentMethod || 'va').toLowerCase().slice(0, 20),
+        nfeKey: String(p.nfeKey || p.accessKey || '').replace(/\D/g, '').slice(0, 44),
+        nfeUrl: String(p.nfeUrl || p.rawUrl || '').slice(0, 600),
+        cnpj: String(p.cnpj || '').slice(0, 24),
+        notes: String(p.notes || '').slice(0, 300),
+        items,
+        createdAt: String(p.createdAt || new Date().toISOString())
+      };
+      if (p.splitPayment && typeof p.splitPayment === 'object' && p.splitPayment.enabled) {
+        rec.splitPayment = {
+          enabled: true,
+          method1: String(p.splitPayment.method1 || rec.paymentMethod).toLowerCase(),
+          amount1: Math.round((Number(p.splitPayment.amount1) || 0) * 100) / 100,
+          method2: String(p.splitPayment.method2 || 'credito').toLowerCase(),
+          amount2: Math.round((Number(p.splitPayment.amount2) || 0) * 100) / 100
+        };
+      }
+      if (Array.isArray(p.payments) && p.payments.length > 1) {
+        rec.payments = p.payments.slice(0, 4).map((x) => ({
+          method: String((x && x.method) || 'va').toLowerCase(),
+          amount: Math.round((Number(x && x.amount) || 0) * 100) / 100
+        }));
+      }
+      safe.push(rec);
+    }
+    return safe;
+  }
+
+  function sanitizeBenefits(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = {};
+    if (Number.isFinite(Number(raw.vaFixedAmount)) && Number(raw.vaFixedAmount) >= 0) {
+      out.vaFixedAmount = Math.round(Number(raw.vaFixedAmount) * 100) / 100;
+    }
+    if (Number.isFinite(Number(raw.vrDailyAmount)) && Number(raw.vrDailyAmount) >= 0) {
+      out.vrDailyAmount = Math.round(Number(raw.vrDailyAmount) * 100) / 100;
+    }
+    if (typeof raw.city === 'string') out.city = raw.city.slice(0, 60);
+    if (raw.monthlyDays && typeof raw.monthlyDays === 'object') {
+      out.monthlyDays = {};
+      for (const mk of Object.keys(raw.monthlyDays)) {
+        if (/^\d{4}-\d{2}$/.test(mk) && Number.isFinite(Number(raw.monthlyDays[mk]))) {
+          out.monthlyDays[mk] = Math.max(0, Math.min(31, Math.round(Number(raw.monthlyDays[mk]))));
+        }
+      }
+    }
+    if (raw.monthlyCreditDates && typeof raw.monthlyCreditDates === 'object') {
+      out.monthlyCreditDates = {};
+      for (const mk of Object.keys(raw.monthlyCreditDates)) {
+        if (/^\d{4}-\d{2}$/.test(mk) && isValidDateISO(raw.monthlyCreditDates[mk])) {
+          out.monthlyCreditDates[mk] = raw.monthlyCreditDates[mk];
+        }
+      }
+    }
+    if (raw.monthlyEndingBalances && typeof raw.monthlyEndingBalances === 'object') {
+      out.monthlyEndingBalances = {};
+      for (const mk of Object.keys(raw.monthlyEndingBalances)) {
+        const eb = raw.monthlyEndingBalances[mk];
+        if (/^\d{4}-\d{2}$/.test(mk) && eb && typeof eb === 'object') {
+          out.monthlyEndingBalances[mk] = {};
+          if (eb.vaEndingBalance !== undefined) out.monthlyEndingBalances[mk].vaEndingBalance = Math.round(Number(eb.vaEndingBalance) * 100) / 100;
+          if (eb.vrEndingBalance !== undefined) out.monthlyEndingBalances[mk].vrEndingBalance = Math.round(Number(eb.vrEndingBalance) * 100) / 100;
+        }
+      }
+    }
+    if (raw.monthlyRolloverOverrides && typeof raw.monthlyRolloverOverrides === 'object') {
+      out.monthlyRolloverOverrides = {};
+      for (const mk of Object.keys(raw.monthlyRolloverOverrides)) {
+        const ov = raw.monthlyRolloverOverrides[mk];
+        if (/^\d{4}-\d{2}$/.test(mk) && ov && typeof ov === 'object') {
+          out.monthlyRolloverOverrides[mk] = {};
+          if (ov.vaRollover !== undefined) out.monthlyRolloverOverrides[mk].vaRollover = Math.round(Number(ov.vaRollover) * 100) / 100;
+          if (ov.vrRollover !== undefined) out.monthlyRolloverOverrides[mk].vrRollover = Math.round(Number(ov.vrRollover) * 100) / 100;
+        }
+      }
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function sanitizeFaturas(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+    const out = {
+      profile: { meta: 3000, selic: 13.75, cambio: 5.55, milhas: 2.2, milhaVal: 0.03 },
+      useMiles: raw.useMiles !== false,
+      useBudget: raw.useBudget !== false,
+      extraItems: [],
+      simItems: [],
+      overrides: {},
+      monthStatus: {},
+      purchHist: [],
+      userCategories: [],
+      userCatRules: [],
+      itemCatMap: {},
+      itemNotes: {}
+    };
+    if (raw.profile && typeof raw.profile === 'object') {
+      ['meta', 'selic', 'cambio', 'milhas', 'milhaVal'].forEach((k) => {
+        const n = Number(raw.profile[k]);
+        if (Number.isFinite(n) && n >= 0) out.profile[k] = round2(n);
+      });
+    }
+    if (Array.isArray(raw.extraItems)) {
+      for (const it of raw.extraItems.slice(0, 2000)) {
+        if (!it || typeof it !== 'object' || !it.desc) continue;
+        out.extraItems.push({
+          desc: String(it.desc).slice(0, 120),
+          val: round2(it.val),
+          de: Number.isFinite(Number(it.de)) ? Number(it.de) : 1,
+          ate: Number.isFinite(Number(it.ate)) ? Number(it.ate) : 1,
+          tag: typeof it.tag === 'string' ? it.tag.slice(0, 24) : 'extra',
+          isExtra: true
+        });
+      }
+    }
+    if (Array.isArray(raw.simItems)) {
+      for (const it of raw.simItems.slice(0, 500)) {
+        if (!it || typeof it !== 'object' || !it.d) continue;
+        out.simItems.push({
+          d: String(it.d).slice(0, 120),
+          v: round2(it.v),
+          de: Number.isFinite(Number(it.de)) ? Number(it.de) : 1,
+          ate: Number.isFinite(Number(it.ate)) ? Number(it.ate) : 1,
+          group: String(it.group || '').slice(0, 80),
+          tag: 'sim'
+        });
+      }
+    }
+    if (raw.overrides && typeof raw.overrides === 'object' && !Array.isArray(raw.overrides)) {
+      for (const k of Object.keys(raw.overrides)) {
+        const v = Number(raw.overrides[k]);
+        if (Number.isFinite(v)) out.overrides[String(k).slice(0, 160)] = round2(v);
+      }
+    }
+    if (raw.monthStatus && typeof raw.monthStatus === 'object' && !Array.isArray(raw.monthStatus)) {
+      for (const k of Object.keys(raw.monthStatus)) {
+        const st = String(raw.monthStatus[k] || '');
+        if (/^\d{1,3}$/.test(k) && (st === 'paga' || st === 'fechada' || st === 'aberta')) {
+          out.monthStatus[k] = st;
+        }
+      }
+    }
+    if (Array.isArray(raw.purchHist)) {
+      for (const h of raw.purchHist.slice(0, 400)) {
+        if (h && typeof h === 'object' && h.name) out.purchHist.push(h);
+      }
+    }
+    if (Array.isArray(raw.userCategories)) {
+      for (const c of raw.userCategories.slice(0, 60)) {
+        const lbl = c && (c.label || c.name);
+        if (c && typeof c === 'object' && c.id && lbl) {
+          out.userCategories.push({
+            id: String(c.id).slice(0, 40),
+            name: String(lbl).slice(0, 40),
+            label: String(lbl).slice(0, 40),
+            color: String(c.color || '#B5542E').slice(0, 16),
+            emoji: String(c.emoji || '🏷️').slice(0, 8)
+          });
+        }
+      }
+    }
+    if (Array.isArray(raw.userCatRules)) {
+      for (const r of raw.userCatRules.slice(0, 200)) {
+        if (r && typeof r === 'object' && r.match && r.cat) {
+          out.userCatRules.push({ match: String(r.match).slice(0, 80), cat: String(r.cat).slice(0, 40) });
+        }
+      }
+    }
+    if (raw.itemCatMap && typeof raw.itemCatMap === 'object' && !Array.isArray(raw.itemCatMap)) {
+      for (const k of Object.keys(raw.itemCatMap)) {
+        out.itemCatMap[String(k).slice(0, 160)] = String(raw.itemCatMap[k]).slice(0, 40);
+      }
+    }
+    if (raw.itemNotes && typeof raw.itemNotes === 'object' && !Array.isArray(raw.itemNotes)) {
+      for (const k of Object.keys(raw.itemNotes)) {
+        out.itemNotes[String(k).slice(0, 180)] = String(raw.itemNotes[k]).slice(0, 240);
+      }
+    }
+    return out;
+  }
+
+  function sanitizeScarletFisio(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+    const out = {
+      origem: 'App Fisio (Scarlet)',
+      atualizadoEm: typeof raw.atualizadoEm === 'string' ? raw.atualizadoEm.slice(0, 40) : '',
+      ganhosPorMes: {},
+      totalHistoricoRecebido: round2(raw.totalHistoricoRecebido),
+      mesAtualTotal: round2(raw.mesAtualTotal),
+      mesAtualPrevisto: round2(raw.mesAtualPrevisto),
+      ganhoPossivelMes: round2(raw.ganhoPossivelMes),
+      capacidadeMensalRecorrente: round2(raw.capacidadeMensalRecorrente),
+      projecaoMensalRecorrente: round2(raw.projecaoMensalRecorrente),
+      pacientesAtivos: Math.max(0, parseInt(raw.pacientesAtivos, 10) || 0),
+      totalAtendimentosRegistrados: Math.max(0, parseInt(raw.totalAtendimentosRegistrados, 10) || 0)
+    };
+    if (raw.ganhosPorMes && typeof raw.ganhosPorMes === 'object' && !Array.isArray(raw.ganhosPorMes)) {
+      for (const ym of Object.keys(raw.ganhosPorMes)) {
+        const g = raw.ganhosPorMes[ym];
+        if (!/^\d{4}-\d{2}$/.test(ym) || !g || typeof g !== 'object') continue;
+        out.ganhosPorMes[ym] = {
+          realizado: round2(g.realizado),
+          aReceber: round2(g.aReceber),
+          previsto: round2(g.previsto),
+          sessoes: Math.max(0, parseInt(g.sessoes, 10) || 0),
+          total: round2(g.total),
+          ganhoPossivel: round2(g.ganhoPossivel)
+        };
+      }
+    }
+    return out;
+  }
+
   function validateBackupPayload(rawText) {
     if (typeof rawText !== 'string' || !rawText.trim()) {
       return { ok: false, error: 'Cole o texto do backup antes de restaurar.' };
@@ -593,6 +847,7 @@
     const validExpenseIds = new Set(EXPENSE_CATEGORIES.map((c) => c.id));
     const validIncomeIds = new Set(INCOME_CATEGORIES.map((c) => c.id));
     const validOwners = new Set(OWNERS.map((o) => o.id));
+    const validMethods = new Set(PAYMENT_METHODS_TX.map((m) => m.id));
     const safeTransactions = [];
 
     for (const tx of clean.transactions) {
@@ -631,6 +886,12 @@
       if (typeof tx.billMonth === 'string' && /^\d{4}-\d{2}$/.test(tx.billMonth)) {
         txObj.billMonth = tx.billMonth;
       }
+      if (typeof tx.paymentMethod === 'string' && validMethods.has(tx.paymentMethod)) {
+        txObj.paymentMethod = tx.paymentMethod;
+      }
+      if (typeof tx.spendCat === 'string' && tx.spendCat.trim()) {
+        txObj.spendCat = tx.spendCat.trim().slice(0, 40);
+      }
       safeTransactions.push(txObj);
     }
 
@@ -640,8 +901,79 @@
     state.goals = sanitizeGoals(clean.goals);
     state.bills = sanitizeBills(clean.bills);
     state.billPayments = sanitizeBillPayments(clean.billPayments);
+    state.purchases = sanitizePurchases(clean.purchases);
+    state.benefits = sanitizeBenefits(clean.benefits);
+    state.faturas = sanitizeFaturas(clean.faturas);
+    state.scarletFisio = sanitizeScarletFisio(clean.scarletFisio);
+    if (clean.deletedPurchaseIds && typeof clean.deletedPurchaseIds === 'object' && !Array.isArray(clean.deletedPurchaseIds)) {
+      state.deletedPurchaseIds = clean.deletedPurchaseIds;
+    }
 
     return { ok: true, state };
+  }
+
+  // Importa backup exportado do Maracaju 88 (comprasRegistros, settings.benefits e túmulos) sem apagar dados do Finanças
+  function mergeMaracajuBackupPayload(currentState, rawTextOrObj) {
+    let parsed = rawTextOrObj;
+    if (typeof rawTextOrObj === 'string') {
+      if (!rawTextOrObj.trim()) return { ok: false, error: 'Cole o JSON de backup do Maracaju.' };
+      if (rawTextOrObj.length > MAX_BACKUP_BYTES * 2) return { ok: false, error: 'Backup excede tamanho máximo.' };
+      try {
+        parsed = JSON.parse(rawTextOrObj);
+      } catch {
+        return { ok: false, error: 'Texto inválido: não é um JSON válido.' };
+      }
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Estrutura de backup do Maracaju inválida.' };
+    }
+    const clean = stripProto(parsed);
+    const incomingRaw = Array.isArray(clean.comprasRegistros)
+      ? clean.comprasRegistros
+      : (Array.isArray(clean.purchases) ? clean.purchases : null);
+    const incomingBenefits = (clean.settings && clean.settings.benefits) || clean.benefits || null;
+
+    if (!incomingRaw && !incomingBenefits) {
+      return { ok: false, error: 'Nenhuma nota (comprasRegistros) ou configuração de VA/VR encontrada neste backup.' };
+    }
+
+    const next = JSON.parse(JSON.stringify(currentState || createEmptyState()));
+    next.purchases = Array.isArray(next.purchases) ? next.purchases : [];
+    next.deletedPurchaseIds = next.deletedPurchaseIds && typeof next.deletedPurchaseIds === 'object' ? next.deletedPurchaseIds : {};
+
+    const maracajuDeleted = clean.deletedIds && clean.deletedIds.comprasRegistros;
+    if (maracajuDeleted && typeof maracajuDeleted === 'object') {
+      Object.assign(next.deletedPurchaseIds, maracajuDeleted);
+    }
+
+    const sanitizedIncoming = sanitizePurchases(incomingRaw || []);
+    let addedCount = 0;
+    for (const p of sanitizedIncoming) {
+      if (next.deletedPurchaseIds[p.id]) continue;
+      const exists = next.purchases.some((cur) =>
+        cur.id === p.id || (p.nfeKey && cur.nfeKey === p.nfeKey) ||
+        (cur.marketName.toLowerCase() === p.marketName.toLowerCase() && cur.date === p.date && Math.abs(cur.total - p.total) < 0.05)
+      );
+      if (!exists) {
+        next.purchases.push(p);
+        addedCount++;
+      }
+    }
+    next.purchases.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+    const safeBen = sanitizeBenefits(incomingBenefits);
+    if (safeBen) {
+      next.benefits = {
+        ...(next.benefits || {}),
+        ...safeBen,
+        monthlyDays: { ...((next.benefits && next.benefits.monthlyDays) || {}), ...(safeBen.monthlyDays || {}) },
+        monthlyCreditDates: { ...((next.benefits && next.benefits.monthlyCreditDates) || {}), ...(safeBen.monthlyCreditDates || {}) },
+        monthlyEndingBalances: { ...((next.benefits && next.benefits.monthlyEndingBalances) || {}), ...(safeBen.monthlyEndingBalances || {}) },
+        monthlyRolloverOverrides: { ...((next.benefits && next.benefits.monthlyRolloverOverrides) || {}), ...(safeBen.monthlyRolloverOverrides || {}) }
+      };
+    }
+
+    return { ok: true, state: next, addedCount, totalPurchases: next.purchases.length };
   }
 
   function getGreeting(hour) {
@@ -656,6 +988,7 @@
     EXPENSE_CATEGORIES,
     INCOME_CATEGORIES,
     OWNERS,
+    PAYMENT_METHODS_TX,
     BILL_PRESETS,
     createEmptyState,
     stripProto,
@@ -680,6 +1013,7 @@
     calcGoalMetrics,
     getMonthBillsStatus,
     validateBackupPayload,
+    mergeMaracajuBackupPayload,
     getGreeting
   };
 
