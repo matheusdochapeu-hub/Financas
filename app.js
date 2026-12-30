@@ -1656,6 +1656,46 @@
       }
       return { id: owner.id, label: owner.label, entrou, saiu, saldo: entrou - saiu };
     });
+
+    // Gastos unificados: cartão de crédito, VA & VR e extrato.
+    const faturasState = F ? F.ensureFaturasState(state) : null;
+    const allUnified = faturasState ? getUnifiedExpenses(faturasState) : [];
+    const unifiedExpenses = allUnified.filter((it) => keys.has(it.monthKey));
+    let faturasTotal = 0;
+    let beneficiosTotal = 0;
+    let extratoUnifiedTotal = 0;
+    let faturasCount = 0;
+    let beneficiosCount = 0;
+    const unifiedByMonth = months.map((m) => ({ ...m, faturas: 0, beneficios: 0, extrato: 0, total: 0 }));
+    const unifiedMonthMap = new Map(unifiedByMonth.map((m) => [m.key, m]));
+    const unifiedCatMap = new Map();
+    for (const it of unifiedExpenses) {
+      const cents = Math.round((Number(it.valBRL) || 0) * 100);
+      const monthRow = unifiedMonthMap.get(it.monthKey);
+      if (it.origin === 'faturas') {
+        faturasTotal += cents;
+        faturasCount++;
+        if (monthRow) monthRow.faturas += cents;
+      } else if (it.origin === 'beneficios') {
+        beneficiosTotal += cents;
+        beneficiosCount++;
+        if (monthRow) monthRow.beneficios += cents;
+      } else {
+        extratoUnifiedTotal += cents;
+        if (monthRow) monthRow.extrato += cents;
+      }
+      if (monthRow) monthRow.total += cents;
+      const cat = it.catObj || { id: 'outros', label: 'Outros', color: '#455A64' };
+      const current = unifiedCatMap.get(cat.id) || { id: cat.id, label: cat.label, color: cat.color, totalCents: 0 };
+      current.totalCents += cents;
+      unifiedCatMap.set(cat.id, current);
+    }
+    const unifiedTotal = faturasTotal + beneficiosTotal + extratoUnifiedTotal;
+    const unifiedCategories = Array.from(unifiedCatMap.values()).sort((a, b) => b.totalCents - a.totalCents);
+    const unifiedTopExpenses = unifiedExpenses.slice()
+      .sort((a, b) => (Number(b.valBRL) || 0) - (Number(a.valBRL) || 0))
+      .slice(0, 5);
+
     return {
       months,
       transactions,
@@ -1665,7 +1705,17 @@
       net: totalIncome - totalExpense,
       categories,
       topExpenses,
-      owners
+      owners,
+      unifiedExpenses,
+      unifiedTotal,
+      faturasTotal,
+      beneficiosTotal,
+      extratoUnifiedTotal,
+      faturasCount,
+      beneficiosCount,
+      unifiedCategories,
+      unifiedTopExpenses,
+      unifiedByMonth
     };
   }
 
@@ -1673,16 +1723,20 @@
     const host = document.getElementById('relatoriosKpis');
     if (!host) return;
     const monthCount = data.months.length || 1;
-    const avgExpense = Math.round(data.totalExpense / monthCount);
+    const avgExpense = Math.round(data.unifiedTotal / monthCount);
     const savingsRate = data.totalIncome > 0 ? (data.net / data.totalIncome) * 100 : 0;
-    const topCat = data.categories[0];
-    const topPct = topCat && data.totalExpense > 0 ? (topCat.totalCents / data.totalExpense) * 100 : 0;
+    const topCat = data.unifiedCategories[0];
+    const topPct = topCat && data.unifiedTotal > 0 ? (topCat.totalCents / data.unifiedTotal) * 100 : 0;
+    const faturaLabel = data.faturasCount === 1 ? '1 item' : `${data.faturasCount} itens`;
+    const beneficioLabel = data.beneficiosCount === 1 ? '1 compra' : `${data.beneficiosCount} compras`;
     host.innerHTML = `
-      <div class="kpi-card green"><div class="kpi-lbl">Entrou</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalIncome))}</div><div class="kpi-sub">${data.months.length} meses</div></div>
-      <div class="kpi-card red"><div class="kpi-lbl">Saiu</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalExpense))}</div><div class="kpi-sub">lançamentos do extrato</div></div>
-      <div class="kpi-card ${data.net >= 0 ? 'green' : 'red'}"><div class="kpi-lbl">Saldo do período</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.net))}</div><div class="kpi-sub">entradas menos saídas</div></div>
-      <div class="kpi-card yellow"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">do que entrou</div></div>
-      <div class="kpi-card orange"><div class="kpi-lbl">Média mensal de gastos</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(avgExpense))}</div><div class="kpi-sub">no período</div></div>
+      <div class="kpi-card green"><div class="kpi-lbl">Entrou no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalIncome))}</div><div class="kpi-sub">${data.months.length} meses</div></div>
+      <div class="kpi-card red"><div class="kpi-lbl">Saiu no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalExpense))}</div><div class="kpi-sub">despesas lançadas</div></div>
+      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Cartão de crédito</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.faturasTotal))}</div><div class="kpi-sub">${faturaLabel}</div></div>
+      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">VA &amp; VR</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.beneficiosTotal))}</div><div class="kpi-sub">${beneficioLabel}</div></div>
+      <div class="kpi-card ${data.net >= 0 ? 'green' : 'red'}"><div class="kpi-lbl">Saldo do período</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.net))}</div><div class="kpi-sub">entradas menos saídas do extrato</div></div>
+      <div class="kpi-card yellow"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">do que entrou no extrato</div></div>
+      <div class="kpi-card orange"><div class="kpi-lbl">Média mensal de gastos</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(avgExpense))}</div><div class="kpi-sub">cartão + VA &amp; VR + extrato</div></div>
       <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Maior categoria</div><div class="report-kpi-main">${topCat ? C.escapeHtml(topCat.label) : 'Sem despesas'}</div><div class="kpi-sub">${topCat ? `${C.escapeHtml(C.formatBRL(topCat.totalCents))} · ${topPct.toFixed(0)}%` : '—'}</div></div>
     `;
   }
@@ -1730,13 +1784,13 @@
   function renderReportCategoryRanking(data) {
     const host = document.getElementById('reportCategoryRanking');
     if (!host) return;
-    if (!data.categories.length) {
+    if (!data.unifiedCategories.length) {
       host.innerHTML = '<div class="empty-txt">Sem despesas no período.</div>';
       return;
     }
-    const max = data.categories[0].totalCents || 1;
-    host.innerHTML = '<div class="report-rank-list">' + data.categories.slice(0, 8).map((cat) => {
-      const pct = data.totalExpense > 0 ? (cat.totalCents / data.totalExpense) * 100 : 0;
+    const max = data.unifiedCategories[0].totalCents || 1;
+    host.innerHTML = '<div class="report-rank-list">' + data.unifiedCategories.slice(0, 8).map((cat) => {
+      const pct = data.unifiedTotal > 0 ? (cat.totalCents / data.unifiedTotal) * 100 : 0;
       return `<div class="report-rank-row">
         <span class="report-rank-label"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>
         <div class="bar-track report-rank-track"><div class="bar-fill" style="width:${Math.max(2, (cat.totalCents / max) * 100).toFixed(1)}%;background:${C.escapeHtml(cat.color)}"></div></div>
@@ -1755,19 +1809,21 @@
   function renderReportTopExpenses(data) {
     const host = document.getElementById('reportTopExpenses');
     if (!host) return;
-    if (!data.topExpenses.length) {
+    if (!data.unifiedTopExpenses.length) {
       host.innerHTML = '<div class="empty-txt">Sem despesas no período.</div>';
       return;
     }
-    host.innerHTML = '<div class="tx-list">' + data.topExpenses.map((tx) => {
-      const cat = C.getCategoryInfo('expense', tx.category, state);
+    host.innerHTML = '<div class="tx-list">' + data.unifiedTopExpenses.map((it) => {
+      const cat = it.catObj || { label: 'Outros', color: '#455A64' };
+      const cents = Math.round((Number(it.valBRL) || 0) * 100);
+      const dateLabel = it.date ? C.formatDateBR(it.date) : String(it.monthKey || '');
       return `
         <div class="tx-row">
           <div class="tx-main">
-            <div class="tx-desc">${C.escapeHtml(tx.description || cat.label)}</div>
-            <div class="tx-meta"><span class="cat-tag"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span><span>${C.escapeHtml(C.formatDateBR(tx.date))}</span></div>
+            <div class="tx-desc">${C.escapeHtml(cleanUiText(it.desc || cat.label))}</div>
+            <div class="tx-meta"><span class="cat-tag"><span class="dot" style="background:${C.escapeHtml(cat.color)}"></span>${C.escapeHtml(cat.label)}</span>${it.methodLabel ? `<span class="owner-tag">${C.escapeHtml(it.methodLabel)}</span>` : ''}<span>${C.escapeHtml(dateLabel)}</span></div>
           </div>
-          <div class="tx-right"><div class="tx-amt">${C.escapeHtml(C.formatBRL(tx.amountCents))}</div></div>
+          <div class="tx-right"><div class="tx-amt">${C.escapeHtml(C.formatBRL(cents))}</div></div>
         </div>`;
     }).join('') + '</div>';
   }
@@ -1779,16 +1835,18 @@
     const year = today.getFullYear();
     const month = today.getMonth();
     const monthKey = C.getMonthKey(year, month);
-    const monthTxs = (state.transactions || []).filter((tx) => tx.type === 'expense' && String(tx.date || '').slice(0, 7) === monthKey);
-    const spent = monthTxs.reduce((sum, tx) => sum + (tx.amountCents || 0), 0);
+    const f = F ? F.ensureFaturasState(state) : null;
+    const allUnified = f ? getUnifiedExpenses(f) : [];
+    const sumCentsForMonth = (key) => allUnified
+      .filter((it) => it.monthKey === key)
+      .reduce((sum, it) => sum + Math.round((Number(it.valBRL) || 0) * 100), 0);
+    const spent = sumCentsForMonth(monthKey);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const day = Math.min(daysInMonth, Math.max(1, today.getDate()));
     const projection = Math.round((spent / day) * daysInMonth);
     const prevDate = new Date(year, month - 1, 1);
     const prevKey = C.getMonthKey(prevDate.getFullYear(), prevDate.getMonth());
-    const prevSpent = (state.transactions || [])
-      .filter((tx) => tx.type === 'expense' && String(tx.date || '').slice(0, 7) === prevKey)
-      .reduce((sum, tx) => sum + (tx.amountCents || 0), 0);
+    const prevSpent = sumCentsForMonth(prevKey);
     const diff = prevSpent > 0 ? ((projection - prevSpent) / prevSpent) * 100 : null;
     const daysLeft = daysInMonth - day;
     host.innerHTML = `
@@ -1796,6 +1854,7 @@
         <div class="page-sub" style="margin:0;">Projeção até o fim de ${C.escapeHtml(C.MONTHS[month].name)}</div>
         <div class="report-projection-value serif">${C.escapeHtml(C.formatBRL(projection))}</div>
         <div class="page-sub" style="margin:0;">${daysLeft} ${daysLeft === 1 ? 'dia restante' : 'dias restantes'} · média diária ${C.escapeHtml(C.formatBRL(Math.round(spent / day)))}</div>
+        <div class="page-sub" style="margin:4px 0 0;">Cartão de crédito + VA &amp; VR + extrato</div>
       </div>
       <div class="report-projection-row"><span>Gasto até agora</span><strong>${C.escapeHtml(C.formatBRL(spent))}</strong></div>
       <div class="report-projection-row"><span>Mês anterior</span><strong>${C.escapeHtml(C.formatBRL(prevSpent))}</strong></div>
@@ -1807,29 +1866,44 @@
     const host = document.getElementById('reportInsights');
     if (!host) return;
     const lines = [];
-    if (!data.transactions.length) lines.push('Sem lançamentos no período selecionado.');
+    if (!data.transactions.length && !data.unifiedExpenses.length) {
+      lines.push('Sem lançamentos no período selecionado.');
+    }
+    if (data.unifiedTotal > 0) {
+      lines.push(`Gastos totais no período: ${C.formatBRL(data.unifiedTotal)}.`);
+    }
+    if (data.faturasTotal > 0) {
+      lines.push(`Cartão de crédito: ${C.formatBRL(data.faturasTotal)} em ${data.faturasCount} ${data.faturasCount === 1 ? 'item' : 'itens'}.`);
+    }
+    if (data.beneficiosTotal > 0) {
+      lines.push(`VA & VR: ${C.formatBRL(data.beneficiosTotal)} em ${data.beneficiosCount} ${data.beneficiosCount === 1 ? 'compra' : 'compras'}.`);
+    }
     if (data.totalIncome > 0) {
       const rate = (data.net / data.totalIncome) * 100;
-      if (data.net >= 0) lines.push(`Taxa de poupança de ${rate.toFixed(0)}% no período.`);
-      else lines.push(`As despesas superaram as receitas em ${C.formatBRL(Math.abs(data.net))}.`);
+      if (data.net >= 0) lines.push(`Taxa de poupança de ${rate.toFixed(0)}% no extrato.`);
+      else lines.push(`As despesas do extrato superaram as receitas em ${C.formatBRL(Math.abs(data.net))}.`);
     }
-    if (data.categories.length) {
-      const top = data.categories[0];
-      const pct = data.totalExpense > 0 ? (top.totalCents / data.totalExpense) * 100 : 0;
-      lines.push(`Maior categoria: ${top.label}, com ${pct.toFixed(0)}% das despesas.`);
+    if (data.unifiedCategories.length) {
+      const top = data.unifiedCategories[0];
+      const pct = data.unifiedTotal > 0 ? (top.totalCents / data.unifiedTotal) * 100 : 0;
+      lines.push(`Maior categoria: ${top.label}, com ${pct.toFixed(0)}% dos gastos.`);
     }
-    const activeMonths = data.byMonth.filter((m) => m.entrou > 0 || m.saiu > 0);
-    if (activeMonths.length >= 2) {
-      const last = activeMonths[activeMonths.length - 1];
-      const prev = activeMonths[activeMonths.length - 2];
-      if (last.saiu > 0 && prev.saiu > 0) {
-        const diff = ((last.saiu - prev.saiu) / prev.saiu) * 100;
-        lines.push(`Em ${last.fullLabel}, as despesas ${diff >= 0 ? 'subiram' : 'caíram'} ${Math.abs(diff).toFixed(0)}% em relação a ${prev.fullLabel}.`);
-      }
+    if (data.unifiedTopExpenses.length) {
+      const top = data.unifiedTopExpenses[0];
+      const month = data.months.find((m) => m.key === top.monthKey);
+      const monthLabel = month ? month.fullLabel : top.monthKey;
+      lines.push(`Maior gasto: ${cleanUiText(top.desc)}, ${C.formatBRL(Math.round((Number(top.valBRL) || 0) * 100))}, em ${monthLabel}.`);
     }
-    if (activeMonths.length) {
-      const maxMonth = activeMonths.reduce((best, m) => (m.saiu > best.saiu ? m : best), activeMonths[0]);
-      if (maxMonth.saiu > 0) lines.push(`O maior gasto mensal foi em ${maxMonth.fullLabel}: ${C.formatBRL(maxMonth.saiu)}.`);
+    const activeUnifiedMonths = data.unifiedByMonth.filter((m) => m.total > 0);
+    if (activeUnifiedMonths.length >= 2) {
+      const last = activeUnifiedMonths[activeUnifiedMonths.length - 1];
+      const prev = activeUnifiedMonths[activeUnifiedMonths.length - 2];
+      const diff = ((last.total - prev.total) / prev.total) * 100;
+      lines.push(`Em ${last.fullLabel}, os gastos ${diff >= 0 ? 'subiram' : 'caíram'} ${Math.abs(diff).toFixed(0)}% em relação a ${prev.fullLabel}.`);
+    }
+    if (activeUnifiedMonths.length) {
+      const maxMonth = activeUnifiedMonths.reduce((best, m) => (m.total > best.total ? m : best), activeUnifiedMonths[0]);
+      lines.push(`O maior gasto mensal foi em ${maxMonth.fullLabel}: ${C.formatBRL(maxMonth.total)}.`);
     }
     if (!lines.length) lines.push('Ainda não há dados suficientes para gerar insights.');
     host.innerHTML = `<ul class="report-insights">${lines.map((line) => `<li>${C.escapeHtml(line)}</li>`).join('')}</ul>`;
@@ -2645,6 +2719,14 @@
     hint.classList.remove('hidden');
   }
 
+  function updateTxDescriptionLabel(type) {
+    const isIncome = type === 'income';
+    const label = document.getElementById('txDescriptionLabel');
+    const input = document.getElementById('txDescription');
+    if (label) label.textContent = isIncome ? 'Nome da receita' : 'Nome da despesa';
+    if (input) input.placeholder = isIncome ? 'Ex.: Salário, Freela, Atendimento' : 'Ex.: Mercado, Aluguel, Academia';
+  }
+
   function openTxModal(tx) {
     document.getElementById('txFormError').classList.add('hidden');
     ui.txCategoryManual = Boolean(tx);
@@ -2670,11 +2752,12 @@
       populateModalCategories();
     }
 
+    updateTxDescriptionLabel(ui.modalType);
     updateTxCategoryAutoHint();
     document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === ui.modalType));
     document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === ui.modalOwner));
     document.getElementById('txModal').classList.remove('hidden');
-    document.getElementById('txAmount').focus();
+    document.getElementById('txDescription').focus();
   }
 
   function openBudgetModal(catId) {
@@ -3454,6 +3537,7 @@
       ui.modalType = 'income';
       ui.modalOwner = 'scarlet';
       ui.txCategoryManual = true;
+      updateTxDescriptionLabel('income');
       document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === 'income'));
       document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === 'scarlet'));
       populatePaymentMethods('income', 'pix');
@@ -3926,6 +4010,7 @@
       btn.addEventListener('click', () => {
         ui.modalType = btn.dataset.txType;
         document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b === btn));
+        updateTxDescriptionLabel(ui.modalType);
         populatePaymentMethods(ui.modalType);
         populateModalCategories();
         updateTxCategoryAutoHint();

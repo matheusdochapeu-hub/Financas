@@ -1412,7 +1412,7 @@
           <div class="grid-2">
             <div class="card">
               <div class="card-head">
-                <h2 class="card-title serif">Fluxo de caixa</h2>
+                <h2 class="card-title serif">Fluxo de caixa do extrato</h2>
               </div>
               <div id="reportCashflow"></div>
               <div id="reportCashflowTable"></div>
@@ -1434,7 +1434,7 @@
             </div>
             <div class="card">
               <div class="card-head">
-                <h2 class="card-title serif">Comparativo por pessoa</h2>
+                <h2 class="card-title serif">Comparativo por pessoa no extrato</h2>
               </div>
               <div id="reportByOwner"></div>
             </div>
@@ -1451,6 +1451,7 @@
             <div class="card-head">
               <h2 class="card-title serif">Insights</h2>
             </div>
+            <div class="page-sub" style="margin:-8px 0 10px;">Considera cartão de crédito, VA &amp; VR e extrato.</div>
             <div id="reportInsights"></div>
           </div>
 
@@ -1662,6 +1663,10 @@
           </div>
         </div>
         <div class="field">
+          <label for="txDescription" id="txDescriptionLabel">Nome da despesa</label>
+          <input id="txDescription" class="input" type="text" maxlength="120" placeholder="Ex.: Mercado, Aluguel, Academia">
+        </div>
+        <div class="field">
           <label for="txAmount">Valor</label>
           <input id="txAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
@@ -1685,10 +1690,6 @@
             <button type="button" class="seg-btn" data-tx-owner="matheus">Matheus</button>
             <button type="button" class="seg-btn" data-tx-owner="scarlet">Scarlet</button>
           </div>
-        </div>
-        <div class="field">
-          <label for="txDescription">Descrição</label>
-          <input id="txDescription" class="input" type="text" maxlength="120" placeholder="Ex.: Mercado, Salário, Atendimento">
         </div>
         <div class="field">
           <label for="txDate">Data</label>
