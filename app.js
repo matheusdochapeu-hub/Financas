@@ -2422,21 +2422,24 @@
     const history = B.getBenefitsHistory(state);
 
     // Resumo compacto na tela Início (não soma na pecúnia)
-    const curBen = B.getMonthlyBenefitDetails(state, B.getCurrentBenefitCycleKey(state));
-    document.getElementById('homeBenefitsBox').innerHTML = `
-      <div class="kpi-grid" style="grid-template-columns:1fr 1fr;">
-        <div class="kpi-card green">
-          <div class="kpi-lbl">VA disponível</div>
-          <div class="kpi-val serif">${C.escapeHtml(B.formatCurrencyBRL(curBen.vaBalance))}</div>
-          <div class="kpi-sub">${C.escapeHtml(curBen.cycleLabel)}</div>
+    const homeBenBox = document.getElementById('homeBenefitsBox');
+    if (homeBenBox) {
+      const curBen = B.getMonthlyBenefitDetails(state, B.getCurrentBenefitCycleKey(state));
+      homeBenBox.innerHTML = `
+        <div class="kpi-grid" style="grid-template-columns:1fr 1fr;">
+          <div class="kpi-card green">
+            <div class="kpi-lbl">VA disponível</div>
+            <div class="kpi-val serif">${C.escapeHtml(B.formatCurrencyBRL(curBen.vaBalance))}</div>
+            <div class="kpi-sub">${C.escapeHtml(curBen.cycleLabel)}</div>
+          </div>
+          <div class="kpi-card orange">
+            <div class="kpi-lbl">VR disponível</div>
+            <div class="kpi-val serif">${C.escapeHtml(B.formatCurrencyBRL(curBen.vrBalance))}</div>
+            <div class="kpi-sub">${curBen.vrDays} dias úteis</div>
+          </div>
         </div>
-        <div class="kpi-card orange">
-          <div class="kpi-lbl">VR disponível</div>
-          <div class="kpi-val serif">${C.escapeHtml(B.formatCurrencyBRL(curBen.vrBalance))}</div>
-          <div class="kpi-sub">${curBen.vrDays} dias úteis</div>
-        </div>
-      </div>
-    `;
+      `;
+    }
 
     // Tela VA & VR
     document.getElementById('benefitsSubtitle').textContent = `${ben.cycleLabel} · ${ben.cycleRange} · Crédito no 4º dia útil · ${ben.creditDateFormatted}`;
@@ -4604,6 +4607,8 @@
     document.getElementById('kpiGuardado').textContent = C.formatBRL(summary.guardadoCents);
     document.getElementById('kpiAPagar').textContent = C.formatBRL(summary.aPagarCents);
 
+    renderHomeTopHighlights();
+
     renderConsolidado();
     renderDonut(C.calcCategoryBreakdown(summary.list, state));
     document.getElementById('recentTxList').innerHTML = renderTxRows(summary.list.slice(0, 5), true);
@@ -4649,6 +4654,68 @@
     updatePrivacyButtons();
     syncAllChipSelects();
     refreshCloudUi();
+  }
+
+  function renderHomeTopHighlights() {
+    const selMk = C.getMonthKey(ui.year, ui.month);
+    const todayNow = new Date();
+    const todayMk = C.getMonthKey(todayNow.getFullYear(), todayNow.getMonth());
+
+    // 1) VA & VR disponíveis no ciclo do período
+    if (B) {
+      const cycleKey = selMk === todayMk ? B.getCurrentBenefitCycleKey(state) : selMk;
+      const ben = B.getMonthlyBenefitDetails(state, cycleKey);
+      const vaEl = document.getElementById('kpiHomeVA');
+      const vaSub = document.getElementById('kpiHomeVASub');
+      const vrEl = document.getElementById('kpiHomeVR');
+      const vrSub = document.getElementById('kpiHomeVRSub');
+      if (vaEl) vaEl.textContent = B.formatCurrencyBRL(ben.vaBalance);
+      if (vaSub) vaSub.textContent = ben.cycleLabel || selMk;
+      if (vrEl) vrEl.textContent = B.formatCurrencyBRL(ben.vrBalance);
+      if (vrSub) vrSub.textContent = `${ben.vrDays} dias úteis`;
+    }
+
+    // 2) Fatura atual (competência do mês selecionado: gastos de M -> fatura que vence em M+1)
+    if (F) {
+      const f = F.ensureFaturasState(state);
+      const invMIdx = F.spendMonthKeyToInvoiceMIdx(selMk);
+      const items = F.getMonthItems(f, invMIdx);
+      const realTotal = items.filter((x) => x && !x.isSimul).reduce((s, x) => s + (Number(x.val) || 0), 0);
+      const simCount = items.filter((x) => x && x.isSimul).length;
+      const fatEl = document.getElementById('kpiHomeFatura');
+      const fatSub = document.getElementById('kpiHomeFaturaSub');
+      if (fatEl) fatEl.textContent = formatBRLNumber(realTotal);
+      if (fatSub) {
+        fatSub.textContent = `Fatura ${F.getMonthName(invMIdx)}${simCount ? ` · +${simCount} simul.` : ''}`;
+      }
+    }
+
+    // 3) Ganhos da Scarlet (competência M-1 -> M)
+    const scarCard = document.getElementById('kpiHomeScarletCard');
+    if (scarCard && S) {
+      const hideScarlet = ui.ownerFilter === 'matheus';
+      scarCard.classList.toggle('hidden', hideScarlet);
+      if (!hideScarlet) {
+        const res = S.resolveFisioCaixaMes(state.scarletFisio, ui.year, ui.month);
+        const launchedCents = getLaunchedScarletIncomeCents(ui.year, ui.month);
+        const valEl = document.getElementById('kpiHomeScarlet');
+        const subEl = document.getElementById('kpiHomeScarletSub');
+        if (valEl) {
+          valEl.textContent = state.scarletFisio
+            ? formatBRLNumber(res.valor)
+            : C.formatBRL(launchedCents);
+        }
+        if (subEl) {
+          if (!state.scarletFisio) {
+            subEl.textContent = launchedCents > 0 ? 'Real lançado' : 'Conectar em Backup';
+          } else if (launchedCents > 0) {
+            subEl.textContent = `${res.prevLabel} · real ${C.formatBRL(launchedCents)}`;
+          } else {
+            subEl.textContent = `Previsto · ${res.prevLabel || 'mês ant.'}`;
+          }
+        }
+      }
+    }
   }
 
   function renderHomeSetupCard() {
@@ -6537,10 +6604,13 @@
       ui.tab = 'contas';
       render();
     });
-    document.getElementById('btnGoBeneficios').addEventListener('click', () => {
-      ui.tab = 'beneficios';
-      render();
-    });
+    const btnGoBen = document.getElementById('btnGoBeneficios');
+    if (btnGoBen) {
+      btnGoBen.addEventListener('click', () => {
+        ui.tab = 'beneficios';
+        render();
+      });
+    }
     document.getElementById('btnSyncFisioHome').addEventListener('click', () => {
       const cfg = loadCloudConfig();
       if (!cfg.fisioUrl || !cfg.fisioToken) {
@@ -6845,6 +6915,30 @@
       if (delHist) {
         const [goalId, entryId] = delHist.dataset.delHist.split(':');
         deleteGoalHistoryEntry(goalId, entryId);
+        return;
+      }
+      const homeGoTab = e.target.closest('[data-home-go-tab]');
+      if (homeGoTab) {
+        const targetTab = homeGoTab.dataset.homeGoTab;
+        if (targetTab === 'beneficios' && B) {
+          const selMk = C.getMonthKey(ui.year, ui.month);
+          const todayNow = new Date();
+          const todayMk = C.getMonthKey(todayNow.getFullYear(), todayNow.getMonth());
+          ui.benefitsCycle = selMk === todayMk ? B.getCurrentBenefitCycleKey(state) : selMk;
+        }
+        if (targetTab === 'faturas' && F) {
+          const invMIdx = F.spendMonthKeyToInvoiceMIdx(C.getMonthKey(ui.year, ui.month));
+          if (!ui.expandedFaturaMonths) ui.expandedFaturaMonths = new Set();
+          ui.expandedFaturaMonths.add(invMIdx);
+        }
+        ui.tab = targetTab;
+        render();
+        scrollActiveNavIntoView();
+        return;
+      }
+      if (e.target.closest('[data-home-go-scarlet]')) {
+        const card = document.getElementById('scarletFisioCard');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
       const goalsSubBtn = e.target.closest('[data-goals-subtab]');

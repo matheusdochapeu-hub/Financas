@@ -372,6 +372,20 @@
       .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
     .kpi-card { border-radius: 12px; padding: 12px; border: 1px solid rgba(0, 0, 0, 0.06); }
+    button.kpi-card {
+      font-family: inherit;
+      text-align: left;
+      width: 100%;
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    button.kpi-card:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 3px 10px rgba(45, 32, 26, 0.08);
+      border-color: var(--accent);
+    }
+    .kpi-card.neutral { background: var(--surface); color: var(--text); border-color: var(--line); }
+    .kpi-grid-secondary { margin-top: 10px; }
     .kpi-card.green { background: var(--green-bg); color: var(--green-fg); }
     .kpi-card.red { background: var(--red-bg); color: var(--red-fg); }
     .kpi-card.yellow { background: var(--yellow-bg); color: var(--yellow-fg); }
@@ -1522,6 +1536,29 @@
                 <div class="kpi-sub">contas fixas no mês</div>
               </div>
             </div>
+
+            <div class="kpi-grid kpi-grid-secondary" id="homeQuickHighlights">
+              <button type="button" class="kpi-card green" id="kpiHomeVACard" data-home-go-tab="beneficios">
+                <div class="kpi-lbl">VA disponível</div>
+                <div id="kpiHomeVA" class="kpi-val serif">R$ 0,00</div>
+                <div id="kpiHomeVASub" class="kpi-sub">Abrir VA &amp; VR</div>
+              </button>
+              <button type="button" class="kpi-card orange" id="kpiHomeVRCard" data-home-go-tab="beneficios">
+                <div class="kpi-lbl">VR disponível</div>
+                <div id="kpiHomeVR" class="kpi-val serif">R$ 0,00</div>
+                <div id="kpiHomeVRSub" class="kpi-sub">Abrir VA &amp; VR</div>
+              </button>
+              <button type="button" class="kpi-card red" id="kpiHomeFaturaCard" data-home-go-tab="faturas">
+                <div class="kpi-lbl">Fatura atual</div>
+                <div id="kpiHomeFatura" class="kpi-val serif">R$ 0,00</div>
+                <div id="kpiHomeFaturaSub" class="kpi-sub">Abrir Cartões</div>
+              </button>
+              <button type="button" class="kpi-card yellow" id="kpiHomeScarletCard" data-home-go-scarlet="1">
+                <div class="kpi-lbl">Ganhos Scarlet</div>
+                <div id="kpiHomeScarlet" class="kpi-val serif">R$ 0,00</div>
+                <div id="kpiHomeScarletSub" class="kpi-sub">Fisio · previsto</div>
+              </button>
+            </div>
           </div>
 
           <div id="consolidadoCard" class="card hidden">
@@ -1546,14 +1583,6 @@
               </div>
               <div id="upcomingBillsBox"></div>
             </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2 class="card-title serif">VA &amp; VR</h2>
-              <button type="button" class="btn-sm" id="btnGoBeneficios">Abrir VA &amp; VR</button>
-            </div>
-            <div id="homeBenefitsBox"></div>
           </div>
 
           <div class="card forecast-card" id="scarletFisioCard">

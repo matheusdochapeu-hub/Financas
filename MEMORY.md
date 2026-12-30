@@ -8,6 +8,14 @@
 
 ---
 
+## [2026-12-30 14:30] - VA, VR, Fatura atual e Ganhos da Scarlet no topo da tela Início (`financas-pwa-v49`)
+
+### Alterações
+- **Resumo do topo no Início (`index.html`, `app.js`):** adicionada segunda linha de 4 cartões clicáveis dentro de `#summaryShell`, logo abaixo de *Entrou / Saiu / Guardado / A pagar*: **VA disponível** (abre VA & VR), **VR disponível** (abre VA & VR), **Fatura atual** (competência `M → M+1`, abre Cartões já expandindo a fatura do mês) e **Ganhos Scarlet** (competência `M−1 → M`, rola até o cartão detalhado da Scarlet; oculto quando filtro global = `Matheus`). Removido o cartão duplicado de VA & VR que ficava mais abaixo na tela Início.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v49`; **48/48 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 14:26] - UX dos filtros e gráficos de Investimentos, Metas e Evolução Patrimonial (`financas-pwa-v48`)
 
 ### Alterações

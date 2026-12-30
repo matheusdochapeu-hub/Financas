@@ -1603,3 +1603,16 @@ test('Gráficos de Investimentos, Metas e Evolução Patrimonial: distribuição
   assert.equal(reloaded.state.investments[0].history.length, 3);
   assert.equal(reloaded.state.investments[0].history[2].amountCents, 170000);
 });
+
+test('Tela Início: exibe VA, VR, Fatura atual e Ganhos da Scarlet dentro do resumo do topo', () => {
+  const root = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const shellStart = html.indexOf('id="summaryShell"');
+  const consolidadoStart = html.indexOf('id="consolidadoCard"');
+  assert.ok(shellStart > 0 && consolidadoStart > shellStart);
+  const shellHtml = html.slice(shellStart, consolidadoStart);
+  assert.match(shellHtml, /id="kpiHomeVA"/);
+  assert.match(shellHtml, /id="kpiHomeVR"/);
+  assert.match(shellHtml, /id="kpiHomeFatura"/);
+  assert.match(shellHtml, /id="kpiHomeScarlet"/);
+});
