@@ -2956,6 +2956,26 @@
     };
     document.getElementById('fisioUrlInput').addEventListener('input', saveFisioInputsDraft);
     document.getElementById('fisioTokenInput').addEventListener('input', saveFisioInputsDraft);
+    document.getElementById('maracajuUrlInput').value = cloudCfg.maracajuUrl || '';
+    document.getElementById('maracajuTokenInput').value = cloudCfg.maracajuToken || '';
+    const saveMaracajuInputsDraft = () => {
+      saveCloudPatch({
+        maracajuUrl: document.getElementById('maracajuUrlInput').value.trim(),
+        maracajuToken: document.getElementById('maracajuTokenInput').value.trim()
+      });
+    };
+    document.getElementById('maracajuUrlInput').addEventListener('input', saveMaracajuInputsDraft);
+    document.getElementById('maracajuTokenInput').addEventListener('input', saveMaracajuInputsDraft);
+    document.getElementById('faturasUrlInput').value = cloudCfg.faturasUrl || '';
+    document.getElementById('faturasTokenInput').value = cloudCfg.faturasToken || '';
+    const saveFaturasInputsDraft = () => {
+      saveCloudPatch({
+        faturasUrl: document.getElementById('faturasUrlInput').value.trim(),
+        faturasToken: document.getElementById('faturasTokenInput').value.trim()
+      });
+    };
+    document.getElementById('faturasUrlInput').addEventListener('input', saveFaturasInputsDraft);
+    document.getElementById('faturasTokenInput').addEventListener('input', saveFaturasInputsDraft);
     document.getElementById('fisioAutoSyncCheck').checked = cloudCfg.fisioAutoSync !== false;
     document.getElementById('fisioAutoSyncCheck').addEventListener('change', (e) => {
       saveCloudPatch({ fisioAutoSync: e.target.checked });
