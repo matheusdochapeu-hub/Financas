@@ -1036,7 +1036,9 @@
       const f = F.ensureFaturasState(state);
       const lastM = F.getMaxActiveMonth(f);
       for (let m = 1; m <= lastM; m++) {
-        if (F.getMonthItems(f, m).length) feed(F.mIdxToMonthKey(m));
+        if (F.getMonthItems(f, m).length) {
+          feed(typeof F.invoiceMIdxToSpendMonthKey === 'function' ? F.invoiceMIdxToSpendMonthKey(m) : F.mIdxToMonthKey(m - 1));
+        }
       }
     }
     if (state.scarletFisio && state.scarletFisio.ganhosPorMes) {
@@ -2076,10 +2078,13 @@
     const maxM = F.getMaxActiveMonth(f);
 
     for (let m = 1; m <= maxM; m++) {
-      const mKey = F.mIdxToMonthKey(m);
+      const mKey = typeof F.invoiceMIdxToSpendMonthKey === 'function' ? F.invoiceMIdxToSpendMonthKey(m) : F.mIdxToMonthKey(m - 1);
+      const fatLabel = `Cartão · fat. ${F.getMonthName(m)}`;
       const items = F.getMonthItems(f, m);
       items.forEach((it) => {
-        if (it.isSimul) return;
+        if (!it || it.isSimul) return;
+        const cents = Math.round((Number(it.val) || 0) * 100);
+        if (cents <= 0) return;
         const scopeKey = F.overKey(it.desc, m);
         const catObj = resolveStandardExpenseCat(f, it.desc, scopeKey, 'casa', null);
         const note = F.getItemNote(f, it.desc, m, it.val);
@@ -2092,7 +2097,7 @@
           mIdx: m,
           date: mKey + '-10',
           valBRL: it.val,
-          methodLabel: 'Cartão',
+          methodLabel: fatLabel,
           origin: 'faturas',
           catObj,
           note,
@@ -2126,6 +2131,7 @@
     });
 
     (state.purchases || []).forEach((p) => {
+      if (!p || (Number(p.total) || 0) <= 0) return;
       const desc = (p.marketName || 'Supermercado') + (p.notes ? ' · ' + p.notes : '');
       const scopeKey = 'nfe_' + p.id;
       const pm = B ? B.getPaymentMethodInfo(p.paymentMethod) : { label: p.paymentMethod || 'VA' };
@@ -2251,7 +2257,7 @@
           <div class="fatura-month-head" data-fatura-toggle-month="${m}">
             <div>
               <strong>${C.escapeHtml(F.getMonthName(m))}</strong>
-              <span class="page-sub" style="margin-left:6px;">· ${items.length === 1 ? '1 item' : items.length + ' itens'}</span>
+              <span class="page-sub" style="margin-left:6px;">gastos de ${C.escapeHtml(F.getMonthName(m - 1))} · ${items.length === 1 ? '1 item' : items.length + ' itens'}</span>
               ${statusBadge}
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
@@ -2899,7 +2905,9 @@
     host.innerHTML = '<div class="tx-list">' + data.unifiedTopExpenses.map((it) => {
       const cat = it.catObj || { label: 'Outros', color: '#455A64' };
       const cents = Math.round((Number(it.valBRL) || 0) * 100);
-      const dateLabel = it.date ? C.formatDateBR(it.date) : String(it.monthKey || '');
+      const dateLabel = it.sourceType === 'faturas'
+        ? (F && it.monthKey ? F.getMonthName(F.monthKeyToMIdx(it.monthKey)) : String(it.monthKey || ''))
+        : (it.date ? C.formatDateBR(it.date) : String(it.monthKey || ''));
       return `
         <button type="button" class="tx-row report-item-btn" data-report-expense="${C.escapeHtml(it.sourceType)}" data-expense-month="${C.escapeHtml(it.monthKey || '')}" data-expense-midx="${C.escapeHtml(String(it.mIdx || ''))}">
           <div class="tx-main">

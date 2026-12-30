@@ -250,6 +250,16 @@
     return (y - MNS_ANCHOR_YEAR) * 12 + (m - MNS_ANCHOR_MONTH);
   }
 
+  // Competência dos gastos no cartão: compras feitas em monthKey (ex.: 2026-12) vencem na fatura do mês seguinte (Jan/2027 = 4).
+  function spendMonthKeyToInvoiceMIdx(monthKey) {
+    return monthKeyToMIdx(monthKey) + 1;
+  }
+
+  // Fatura mIdx (ex.: Jan/2027 = 4) agrupa gastos feitos no mês anterior (2026-12).
+  function invoiceMIdxToSpendMonthKey(mIdx) {
+    return mIdxToMonthKey((Number(mIdx) || 1) - 1);
+  }
+
   function getCurrentMonthIndex(refDate) {
     const now = refDate || new Date();
     const idx = (now.getFullYear() - MNS_ANCHOR_YEAR) * 12 + (now.getMonth() + 1 - MNS_ANCHOR_MONTH);
@@ -854,6 +864,8 @@
     getMonthName,
     mIdxToMonthKey,
     monthKeyToMIdx,
+    spendMonthKeyToInvoiceMIdx,
+    invoiceMIdxToSpendMonthKey,
     getCurrentMonthIndex,
     getFirstOpenMonth,
     getDefaultInvoiceMonth,

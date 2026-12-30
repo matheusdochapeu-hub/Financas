@@ -535,8 +535,11 @@
     }
 
     if (includeShared && state && state.faturas && fatApi && typeof fatApi.getMonthItems === 'function') {
-      const mIdx = fatApi.monthKeyToMIdx(monthKey);
+      const mIdx = typeof fatApi.spendMonthKeyToInvoiceMIdx === 'function'
+        ? fatApi.spendMonthKeyToInvoiceMIdx(monthKey)
+        : (fatApi.monthKeyToMIdx(monthKey) + 1);
       const items = fatApi.getMonthItems(state.faturas, mIdx);
+      const fatLabel = typeof fatApi.getMonthName === 'function' ? `Cartão · fat. ${fatApi.getMonthName(mIdx)}` : 'Cartão';
       for (const it of items) {
         if (!it || it.isSimul) continue;
         const cents = Math.round((Number(it.val) || 0) * 100);
@@ -551,7 +554,7 @@
           sourceType: 'faturas',
           sourceId: it.isBase ? it.key : String(it.extraIdx),
           scopeKey,
-          sourceLabel: 'Cartão',
+          sourceLabel: fatLabel,
           date: `${monthKey}-10`
         });
       }
@@ -659,7 +662,10 @@
       return rules.some((r) => r && r.match && low.includes(String(r.match).toLowerCase().trim()));
     };
     if (includeShared && f && fatApi && typeof fatApi.getMonthItems === 'function') {
-      const mIdx = fatApi.monthKeyToMIdx(monthKey);
+      const mIdx = typeof fatApi.spendMonthKeyToInvoiceMIdx === 'function'
+        ? fatApi.spendMonthKeyToInvoiceMIdx(monthKey)
+        : (fatApi.monthKeyToMIdx(monthKey) + 1);
+      const fatLabel = typeof fatApi.getMonthName === 'function' ? `Cartão · fat. ${fatApi.getMonthName(mIdx)}` : 'Cartão';
       for (const it of fatApi.getMonthItems(f, mIdx)) {
         if (!it || it.isSimul) continue;
         const cents = Math.round((Number(it.val) || 0) * 100);
@@ -675,7 +681,7 @@
             scopeKey,
             desc: sDesc || 'Item do cartão',
             amountCents: cents,
-            sourceLabel: 'Cartão',
+            sourceLabel: fatLabel,
             date: `${monthKey}-10`
           });
         }

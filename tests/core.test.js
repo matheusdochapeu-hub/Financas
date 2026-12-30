@@ -770,13 +770,13 @@ test('investimentos: tipo, instituição, valores e meta específica sobrevivem 
 test('orçamento soma gastos do cartão de crédito por categoria e ignora simulações', () => {
   const state = C.createEmptyState();
   const f = F.ensureFaturasState(state);
-  // Dez/2026 corresponde ao mês índice 3 no módulo Faturas (Out/2026 = 1, Nov/2026 = 2, Dez/2026 = 3)
+  // Gastos feitos em Dez/2026 entram na fatura de Jan/2027 (índice 4 no módulo Faturas: Out/2026=1, Nov=2, Dez=3, Jan/2027=4)
   f.extraItems = [
-    { desc: 'Supermercado Savegnago', val: 450.00, de: 3, ate: 3, tag: 'extra', isExtra: true },
-    { desc: 'Uber Centro', val: 50.00, de: 3, ate: 3, tag: 'extra', isExtra: true }
+    { desc: 'Supermercado Savegnago', val: 450.00, de: 4, ate: 4, tag: 'extra', isExtra: true },
+    { desc: 'Uber Centro', val: 50.00, de: 4, ate: 4, tag: 'extra', isExtra: true }
   ];
   f.simItems = [
-    { d: 'iFood Simulado', v: 999.00, de: 3, ate: 3, group: 'Sim', tag: 'sim' }
+    { d: 'iFood Simulado', v: 999.00, de: 4, ate: 4, group: 'Sim', tag: 'sim' }
   ];
   state.transactions.push({
     id: 'tx_feira',
@@ -803,8 +803,8 @@ test('orçamento soma gastos do cartão de crédito por categoria e ignora simul
   assert.equal(carro.spentCents, 5000);
   assert.equal(carro.status, 'warn'); // 50 / 55 = 90.9% -> warn
 
-  // Nova compra no cartão ultrapassa o limite -> 'over'
-  f.extraItems.push({ desc: 'Restaurante Borelli', val: 100.00, de: 3, ate: 3, tag: 'extra', isExtra: true });
+  // Nova compra no cartão (fatura Jan/2027 = competência Dez/2026) ultrapassa o limite -> 'over'
+  f.extraItems.push({ desc: 'Restaurante Borelli', val: 100.00, de: 4, ate: 4, tag: 'extra', isExtra: true });
   const overAll = C.calcBudgetStatusList(state, 2026, 11, 'todos', F);
   const alimOver = overAll.find((x) => x.id === 'alimentacao');
   assert.equal(alimOver.cardCents, 55000);
@@ -840,9 +840,9 @@ test('orçamento soma VA/VR, lista itens por descrição e aceita emoji/categori
     createdAt: 1
   });
   f.extraItems = [
-    { desc: 'Passagem Aérea', val: 350.00, de: 3, ate: 3, tag: 'extra', isExtra: true }
+    { desc: 'Passagem Aérea', val: 350.00, de: 4, ate: 4, tag: 'extra', isExtra: true }
   ];
-  F.reclassifyItem(f, 'Passagem Aérea', F.overKey('Passagem Aérea', 3), 'uc_viagem', true);
+  F.reclassifyItem(f, 'Passagem Aérea', F.overKey('Passagem Aérea', 4), 'uc_viagem', true);
   state.purchases = [
     {
       id: 'nfe_merc_1',
@@ -1038,7 +1038,7 @@ test('VA e VR: dezembro 2026 usa 4100 e saldo restante passa automaticamente par
 
 test('Orçamento: getMonthUncategorizedItems detecta itens sem categoria e calcBudgetStatusList inclui metadados de origem', () => {
   const state = C.createEmptyState();
-  const targetIdx = F.monthKeyToMIdx('2028-06');
+  const targetIdx = F.spendMonthKeyToInvoiceMIdx('2028-06');
   state.transactions = [
     { id: 'tx_sem_cat', type: 'expense', amountCents: 12345, category: 'nao_existe', description: 'Gasto sem cat', date: '2028-06-10', owner: 'casal' },
     { id: 'tx_ok', type: 'expense', amountCents: 5000, category: 'casa', description: 'Luz', date: '2028-06-11', owner: 'casal' }
@@ -1122,4 +1122,46 @@ test('VA e VR: rollover para janeiro ignora monthlyEndingBalances obsoleto de de
   }));
   assert.equal(merged.ok, true);
   assert.equal(merged.state.benefits.monthlyVaAmounts['2026-12'], 4100);
+});
+
+test('Cartão por competência: mês dos gastos soma a fatura do mês seguinte (Dez/2026 -> Jan/2027) e bate com Orçamento e Relatórios', () => {
+  assert.equal(F.spendMonthKeyToInvoiceMIdx('2026-11'), 3); // Dez/2026 fatura = gastos de Nov/2026
+  assert.equal(F.spendMonthKeyToInvoiceMIdx('2026-12'), 4); // Jan/2027 fatura = gastos de Dez/2026
+  assert.equal(F.spendMonthKeyToInvoiceMIdx('2027-01'), 5); // Fev/2027 fatura = gastos de Jan/2027
+  assert.equal(F.invoiceMIdxToSpendMonthKey(1), '2026-09');
+  assert.equal(F.invoiceMIdxToSpendMonthKey(3), '2026-11');
+  assert.equal(F.invoiceMIdxToSpendMonthKey(4), '2026-12');
+  assert.equal(F.invoiceMIdxToSpendMonthKey(5), '2027-01');
+
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  // Adiciona extra único em Jan/2027 (mIdx = 4) e simulação que deve ser ignorada
+  f.extraItems = [
+    { desc: 'Compra Natal Extra', val: 111.19, de: 4, ate: 4, tag: 'extra', isExtra: true }
+  ];
+  f.simItems = [
+    { d: 'Simulação Teste', v: 500.00, de: 4, ate: 4, group: 'Sim', tag: 'sim' }
+  ];
+
+  // Verifica mês a mês que a soma do cartão no Orçamento bate ao centavo com os itens não-simulados da fatura M+1
+  const pairs = [
+    { y: 2026, m: 8, invIdx: 1 },  // Set/2026 -> Out/2026
+    { y: 2026, m: 9, invIdx: 2 },  // Out/2026 -> Nov/2026
+    { y: 2026, m: 10, invIdx: 3 }, // Nov/2026 -> Dez/2026
+    { y: 2026, m: 11, invIdx: 4 }, // Dez/2026 -> Jan/2027
+    { y: 2027, m: 0, invIdx: 5 }   // Jan/2027 -> Fev/2027
+  ];
+  for (const p of pairs) {
+    const budgetCardCents = C.calcBudgetStatusList(state, p.y, p.m, 'todos', F)
+      .reduce((sum, cat) => sum + cat.cardCents, 0);
+    const invoiceRealCents = F.getMonthItems(f, p.invIdx)
+      .filter((it) => !it.isSimul && Number(it.val) > 0)
+      .reduce((sum, it) => sum + Math.round(it.val * 100), 0);
+    assert.equal(budgetCardCents, invoiceRealCents);
+  }
+
+  // Em Dez/2026, BASE_ITEMS de Jan/2027 (588,81) + extra (111,19) = 700,00 (70000 centavos)
+  const decCardCents = C.calcBudgetStatusList(state, 2026, 11, 'todos', F)
+    .reduce((sum, cat) => sum + cat.cardCents, 0);
+  assert.equal(decCardCents, 70000);
 });
