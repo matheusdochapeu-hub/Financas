@@ -1,0 +1,54 @@
+# MEMORY.md — Finanças (Scarlet & Matheus)
+
+- **Repositório GitHub:** `https://github.com/matheusdochapeu-hub/Financas`
+- **GitHub Pages:** `https://matheusdochapeu-hub.github.io/Financas/`
+- **Planilha Backup Google Sheets:** `https://docs.google.com/spreadsheets/d/1n0J0Q9HsaZ4mWJvzxYyPyGlBdwQk1sjpifKx4TdhqG8/edit`
+- **Web App Apps Script atual:** `https://script.google.com/macros/s/AKfycbw44zgeWxGh7O1zFBpTfqLYrxs8oJBC4s__n6d0Ysze1l2gGF36YN3TejxLJGk_SAUHmQ/exec`
+- **Arquivos principais:** `index.html`, `app.js`, `core.js`, `benefits.js`, `faturas.js`, `fisio.js`, `sw.js`, `apps_script.gs`, `tests/core.test.js`
+
+---
+
+## [2026-12-30 11:52] - Consolidação completa, VA/VR, Cartão por competência, Sync automático e Alertas de vencimento
+
+### Alterações
+- **Navegação & UX Mobile (`56aa348`, `4034d60`):**
+  - Barra inferior no celular em rolagem horizontal sem o botão "Mais"; botão global de ocultar valores mantido em Configurações/Início.
+  - No Início no celular, pills `Todos / Matheus / Scarlet` alinhadas à direita abaixo das configurações; botão `+` contextual por aba.
+  - Extrato no celular com descrições em largura total e botões `min-height: 38px`.
+  - Modais com `.modal-box` sem overflow horizontal (`.seg-row` empilhado abaixo de `520px`) e `#categoryModal` / `#faturaCatModal` em `.modal-top` (`z-index: 120`) acima do gerenciador de categorias.
+  - App sempre abre na data de hoje (`lastActiveDateISO` + `pageshow` / `visibilitychange`) e não permite período anterior a `Set/2026` (`PERIOD_FLOOR`).
+- **Orçamento & Categorias Unificadas (`6836483`, `56aa348`, `4034d60`, `17a7c11`, `5ba4d20`):**
+  - Categorias padrão e personalizadas unificadas com emoji, cor, edição de nome/cor/ícone e reclassificação em lote ou por item.
+  - Orçamento (`core.js`: `calcBudgetStatusList`) soma **Extrato + Cartão (`!isSimul`) + VA & VR**, mostra card **Gasto total do mês**, lista os lançamentos ao expandir cada categoria (clicáveis para editar categoria) e exibe banner para itens sem categoria (`getMonthUncategorizedItems`).
+- **VA & VR — Ciclo Dez/2026 vs Jan/2027 (`4034d60`, `292a67b`):**
+  - `benefits.js`: separado `monthlyVaAmounts` (`'2026-12': 4100.00` excepcional) de `vaFixedAmount` (`2050.00` para Jan/2027+); migração automática se `vaFixedAmount === 4100` legado.
+  - Rollover automático para Jan/2027+ deriva sempre do saldo real restante (`prevDetails.vaBalance` / `prevDetails.vrBalance`), removendo o atalho antigo de `monthlyEndingBalances[prevKey]` que fazia sobrar `2050` / `845` obsoletos, e ajustando `closeBenefitCycleEarly` para não travar `manual: true`.
+  - `mergeMaracajuBackupPayload` (`core.js`) preserva `monthlyVaAmounts`; cards de VA e VR clicáveis para filtrar notas por cartão utilizado (incluindo split payment).
+- **Cartões por Competência & Simulados (`17a7c11`, `e31982c`):**
+  - `faturas.js`: adicionados `spendMonthKeyToInvoiceMIdx(monthKey)` (`mIdx + 1`) e `invoiceMIdxToSpendMonthKey(mIdx)` (`mIdx - 1`). Os gastos do cartão de `Dez/2026` somam a fatura de `Jan/2027` em **Orçamento**, **Relatórios**, **Projeção** e **Categorização**; cabeçalhos em Cartões exibem `gastos de <M-1>`.
+  - Itens simulados (`simItems`) continuam separados dos gastos reais por padrão, com aviso explícito em Cartões (`Reais` vs `Simul.`), botão **Confirmar** / **Confirmar todos como reais** (`F.confirmSimItems`) e checkbox **Incluir itens simulados do cartão no relatório** (`#chkReportIncludeSim`) em Relatórios.
+- **Relatórios & Itens Sem Categoria (`bfd469a`, `6836483`, `4034d60`, `5ba4d20`):**
+  - Correlações de Pearson (`calcPearsonCorrelation`), caixas e ranking clicáveis abrindo diretamente o destino/filtro.
+  - Botões **Mês atual** (`1`) e **Neste ano** (`ytd`), além de `3m`, `6m`, `12m`; botão **Mostrar filtros** controlando filtro global (`Todos`, `Matheus`, `Scarlet`, `Cartão de crédito`, `VA & VR`, `Só VA`, `Só VR`), aplicado inclusive no Fluxo de caixa.
+  - `C.isExpenseItemUncategorized` unifica a detecção de itens sem categoria; banners de aviso no topo de **Relatórios** (`#reportUncatBanner`) e em **Categorização e análise** (`#gastosUncatBanner` + filtro `#chkGastosOnlyUncat` + badge `Sem categoria`).
+- **Contas Fixas, Futuras e Notificações 1 Dia Antes (`6fdf01f`, `984f15e`):**
+  - Contas em `Próximas contas` abrem edição direto ao clicar; edição com escopo (`Este mês e seguintes`, `Próximos meses`, `Todos os meses`), opção única (`recurring: false`), mês inicial (`startMonth`) e data final (`endMonth`).
+  - `C.getUpcomingBillAlerts` detecta contas vencendo amanhã (1 dia antes, inclusive na virada 31/12 → 01/01), hoje e atrasadas.
+  - Alertas no próprio app (`#billAlertBanner`), no celular via Notification API + Service Worker (`notificationclick` abre `#contas` em `sw.js`) e suporte a e-mail diário no `apps_script.gs` (`verificarContasEVencimentos`, `ativarAlertasDiarios`, ação `sendBillAlertTest`).
+- **Sincronização Automática & Cache PWA (`de28d80`, `66fecc5`, `sw.js` `financas-pwa-v43`):**
+  - Ao abrir/retomar o app (`syncMainCloud` com `reason: 'open'` / `'resume'`), puxa automaticamente os dados mais recentes da planilha quando configurada, sem exibir o aviso de "Abrir backup" nem perguntar quando houver atualização remota.
+  - `sw.js` (`financas-pwa-v43`) usa `self.skipWaiting()` e rede-primeiro para `.html`, `.js` e `.json`.
+- **Segurança & Testes:** `/blindar` verificado (CSP `script-src 'self'`, sem `onclick=`, sem `alert/confirm/eval`); **41/41 testes passando** em `tests/core.test.js` e sintaxe verificada inclusive em `apps_script.gs`.
+
+### Pendências (Ação Manual do Usuário)
+1. Copiar o código atualizado de `apps_script.gs` para o editor do Google Apps Script da planilha `Finanças - Matheus e Scarlet`.
+2. Reimplantar (**Implantar → Gerenciar implantações → Editar → Nova versão → Implantar**) mantendo a mesma URL `/exec`.
+3. No editor do Apps Script, executar **`ativarAlertasDiarios`** uma vez para autorizar envio de e-mail (`MailApp`) e ativar o gatilho diário automático às 08h (America/Sao_Paulo).
+4. Na aba **Contas → Notificações de vencimento**, ativar o alerta no celular, preencher o(s) e-mail(s) e testar com **Enviar e-mail de teste agora**.
+
+### Regras para Próximos Chats
+- **Competência do cartão:** os gastos realizados no mês `M` correspondem sempre à fatura que vence em `M+1` (ex.: `Dez/2026` → fatura `Jan/2027`). Nunca reverter para `M === mIdx`.
+- **VA & VR:** Dezembro/2026 tem VA excepcional de `R$ 4.100,00`; Janeiro/2027+ é `R$ 2.050,00` VA + `dias úteis × R$ 65,00` VR + **sobra real restante** do ciclo anterior.
+- **Sync ao abrir:** se URL + Token estiverem configurados, sempre puxar automaticamente da planilha ao abrir sem perguntar nem enviar o usuário para Backup.
+- **App Fisio da Scarlet (`matheus-app-fisioterapia`):** integração estritamente somente-leitura (`M−1 → M`); nunca alterar nada no app da Scarlet.
+- **Segurança & Qualidade:** manter `/blindar`, `/ponytail`, zero `alert`/`confirm`/`onclick` inline e rodar `node --test tests/core.test.js` antes de qualquer `/subir`.
