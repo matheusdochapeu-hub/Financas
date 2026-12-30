@@ -1164,6 +1164,46 @@
     return { ok: true, state: next, addedCount, totalPurchases: next.purchases.length };
   }
 
+  function normalizeAppsScriptUrl(raw) {
+    const cleaned = String(raw || '').replace(/[\r\n\t\s]+/g, '').trim();
+    if (!cleaned) return { ok: false, url: '', reason: 'empty', error: 'Informe a URL do Apps Script.' };
+    if (/\/dev(?:[/?#]|$)/i.test(cleaned)) {
+      return {
+        ok: false,
+        url: '',
+        reason: 'dev',
+        error: 'Essa URL termina em /dev (modo teste). Copie a URL implantada que termina em /exec.'
+      };
+    }
+    const m = cleaned.match(/^https:\/\/script\.google\.com\/(?:a\/macros\/[a-zA-Z0-9.-]+\/|macros\/(?:u\/\d+\/)?)s\/([a-zA-Z0-9_-]+)\/exec(?:[/?#].*)?$/i);
+    if (!m) {
+      return {
+        ok: false,
+        url: '',
+        reason: 'invalid',
+        error: 'URL inválida. Use o link do Apps Script (https://script.google.com/.../exec).'
+      };
+    }
+    const url = cleaned.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    return { ok: true, url, id: m[1] };
+  }
+
+  function calcPearsonCorrelation(xs, ys) {
+    if (!Array.isArray(xs) || !Array.isArray(ys) || xs.length !== ys.length || xs.length < 3) return null;
+    const n = xs.length;
+    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    for (let i = 0; i < n; i++) {
+      const x = Number(xs[i]) || 0;
+      const y = Number(ys[i]) || 0;
+      sx += x; sy += y;
+      sxx += x * x; syy += y * y;
+      sxy += x * y;
+    }
+    const den = Math.sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
+    if (!den || !Number.isFinite(den)) return null;
+    return Math.max(-1, Math.min(1, (n * sxy - sx * sy) / den));
+  }
+
   function getGreeting(hour) {
     const h = typeof hour === 'number' ? hour : new Date().getHours();
     if (h < 12) return 'Bom dia';
@@ -1211,6 +1251,8 @@
     getMonthBillsStatus,
     validateBackupPayload,
     mergeMaracajuBackupPayload,
+    normalizeAppsScriptUrl,
+    calcPearsonCorrelation,
     getGreeting
   };
 

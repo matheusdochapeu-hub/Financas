@@ -591,6 +591,33 @@ test('formas de recebimento/pagamento: receita aceita PIX/transferência e despe
   assert.equal(sum.entrouCents, 250000);
 });
 
+test('normalizeAppsScriptUrl aceita formatos padrão, multi-login e Workspace do celular e rejeita /dev', () => {
+  const r1 = C.normalizeAppsScriptUrl('https://script.google.com/macros/s/AKfycb123_abc-DEF/exec');
+  assert.equal(r1.ok, true);
+  assert.equal(r1.url, 'https://script.google.com/macros/s/AKfycb123_abc-DEF/exec');
+
+  const r2 = C.normalizeAppsScriptUrl('  https://script.google.com/macros/u/0/s/AKfycb123_abc-DEF/exec?usp=sharing \n');
+  assert.equal(r2.ok, true);
+  assert.equal(r2.url, 'https://script.google.com/macros/u/0/s/AKfycb123_abc-DEF/exec');
+
+  const r3 = C.normalizeAppsScriptUrl('https://script.google.com/a/macros/usp.br/s/AKfycb123_abc-DEF/exec/');
+  assert.equal(r3.ok, true);
+  assert.equal(r3.url, 'https://script.google.com/a/macros/usp.br/s/AKfycb123_abc-DEF/exec');
+
+  const rDev = C.normalizeAppsScriptUrl('https://script.google.com/macros/s/AKfycb123/dev');
+  assert.equal(rDev.ok, false);
+  assert.equal(rDev.reason, 'dev');
+});
+
+test('calcPearsonCorrelation identifica correlações positivas, negativas e ignora séries curtas', () => {
+  assert.equal(C.calcPearsonCorrelation([1, 2], [2, 4]), null);
+  assert.equal(C.calcPearsonCorrelation([10, 10, 10], [1, 2, 3]), null);
+  const pos = C.calcPearsonCorrelation([100, 200, 300, 400], [50, 100, 150, 200]);
+  assert.ok(pos > 0.99);
+  const neg = C.calcPearsonCorrelation([100, 200, 300, 400], [400, 300, 200, 100]);
+  assert.ok(neg < -0.99);
+});
+
 test('categorias personalizadas de receita e gasto sobrevivem ao backup e aos orçamentos', () => {
   const state = C.createEmptyState();
   state.customCategories = [

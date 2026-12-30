@@ -640,7 +640,6 @@
   }
 
   // ---------------- Sincronização segura com a planilha ----------------
-  const CLOUD_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/;
   const canSubtleHash = typeof crypto !== 'undefined' && Boolean(crypto.subtle) && typeof TextEncoder !== 'undefined';
   let cloudSyncTimer = null;
   let cloudSyncRunning = false;
@@ -701,7 +700,7 @@
   }
 
   function cloudConfigValid(cfg) {
-    return Boolean(cfg && CLOUD_URL_RE.test(cfg.url || '') && cfg.token && cfg.token.length >= 16);
+    return Boolean(cfg && C.normalizeAppsScriptUrl(cfg.url || '').ok && cfg.token && cfg.token.length >= 16);
   }
 
   function refreshCloudUi() {
@@ -1755,7 +1754,7 @@
             <div class="tx-meta">
               <span>${C.escapeHtml(C.formatDateBR(p.date))}</span>
               ${badges}
-              ${items.length ? `<button type="button" class="btn-sm" data-toggle-items="${C.escapeHtml(p.id)}" style="min-height:24px;padding:2px 7px;">${expanded ? 'Ocultar' : items.length + ' itens'}</button>` : ''}
+              ${items.length ? `<button type="button" class="btn-sm" data-toggle-items="${C.escapeHtml(p.id)}" style="min-height:30px;padding:3px 9px;">${expanded ? 'Ocultar' : (items.length === 1 ? '1 item' : items.length + ' itens')}</button>` : ''}
             </div>
             ${p.notes ? `<div class="page-sub" style="margin-top:2px;">${C.escapeHtml(p.notes)}</div>` : ''}
           </div>
@@ -2078,7 +2077,7 @@
           <div class="fatura-month-head" data-fatura-toggle-month="${m}">
             <div>
               <strong>${C.escapeHtml(F.getMonthName(m))}</strong>
-              <span class="page-sub" style="margin-left:6px;">· ${items.length} itens</span>
+              <span class="page-sub" style="margin-left:6px;">· ${items.length === 1 ? '1 item' : items.length + ' itens'}</span>
               ${statusBadge}
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
@@ -2327,6 +2326,151 @@
       .sort((a, b) => (Number(b.valBRL) || 0) - (Number(a.valBRL) || 0))
       .slice(0, 5);
 
+    // Gastos por meio de pagamento + contas fixas vs avulsas + dia da semana
+    const paymentMap = new Map();
+    const addPaymentStat = (label, cents) => {
+      if (cents <= 0) return;
+      const cur = paymentMap.get(label) || { label, totalCents: 0, count: 0 };
+      cur.totalCents += cents;
+      cur.count += 1;
+      paymentMap.set(label, cur);
+    };
+    let fixedBillCents = 0;
+    let variableExtratoCents = 0;
+    const weekdayNames = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+    const weekdayCents = [0, 0, 0, 0, 0, 0, 0];
+    for (const tx of transactions) {
+      if (tx.type !== 'expense') continue;
+      const cents = tx.amountCents || 0;
+      if (tx.billId) {
+        fixedBillCents += cents;
+        addPaymentStat('Conta fixa', cents);
+      } else {
+        variableExtratoCents += cents;
+        const pm = (C.PAYMENT_METHODS_TX || []).find((m) => m.id === (tx.paymentMethod || 'debito'));
+        addPaymentStat(pm ? pm.label : 'Débito/Conta', cents);
+      }
+      if (C.isValidDateISO(tx.date)) {
+        const [yy, mm, dd] = tx.date.split('-').map(Number);
+        const wd = new Date(yy, mm - 1, dd).getDay();
+        if (wd >= 0 && wd <= 6) weekdayCents[wd] += cents;
+      }
+    }
+    for (const it of unifiedExpenses) {
+      const cents = Math.round((Number(it.valBRL) || 0) * 100);
+      if (it.origin === 'faturas') addPaymentStat('Cartão de Crédito', cents);
+      else if (it.origin === 'beneficios') addPaymentStat('VA & VR', cents);
+    }
+    const paymentBreakdown = Array.from(paymentMap.values()).sort((a, b) => b.totalCents - a.totalCents);
+
+    // Top supermercados no período (VA/VR & Notas)
+    const periodPurchases = (state.purchases || []).filter((p) => {
+      const mk = p && (p.monthKey || String(p.date || '').slice(0, 7));
+      return keys.has(mk);
+    });
+    const marketMap = new Map();
+    for (const p of periodPurchases) {
+      const name = String(p.marketName || 'Supermercado').trim();
+      const cents = Math.round((Number(p.total) || 0) * 100);
+      const cur = marketMap.get(name) || { name, totalCents: 0, count: 0 };
+      cur.totalCents += cents;
+      cur.count += 1;
+      marketMap.set(name, cur);
+      if (C.isValidDateISO(p.date)) {
+        const [yy, mm, dd] = p.date.split('-').map(Number);
+        const wd = new Date(yy, mm - 1, dd).getDay();
+        if (wd >= 0 && wd <= 6) weekdayCents[wd] += cents;
+      }
+    }
+    const topMarket = Array.from(marketMap.values()).sort((a, b) => b.totalCents - a.totalCents)[0] || null;
+    const avgPurchaseCents = periodPurchases.length ? Math.round(beneficiosTotal / periodPurchases.length) : 0;
+
+    let topWeekday = null;
+    const maxWdCents = Math.max(...weekdayCents);
+    if (maxWdCents > 0) {
+      const wdIdx = weekdayCents.indexOf(maxWdCents);
+      topWeekday = { name: weekdayNames[wdIdx], totalCents: maxWdCents };
+    }
+
+    // Investimentos & Autonomia (runway) + Metas no período
+    const investments = C.sanitizeInvestments ? C.sanitizeInvestments(state.investments) : (state.investments || []);
+    const investTotalCents = investments.reduce((s, inv) => s + (inv.amountCents || 0), 0);
+    const investedBaseCents = investments.reduce((s, inv) => s + (inv.investedCents || 0), 0);
+    const investProfitCents = investTotalCents - investedBaseCents;
+    const goalsPeriodCents = months.reduce((s, m) => s + C.calcGoalMonthNetCents(state.goals, m.year, m.month, 'todos'), 0);
+
+    // Previsão Fisio Scarlet vs Real Lançado no período
+    let fisioForecastCents = 0;
+    let fisioRealCents = 0;
+    if (S && state.scarletFisio) {
+      for (const m of months) {
+        const fc = S.resolveFisioCaixaMes(state.scarletFisio, m.year, m.month);
+        if (fc && fc.valor > 0) fisioForecastCents += Math.round(fc.valor * 100);
+        fisioRealCents += getLaunchedScarletIncomeCents(m.year, m.month);
+      }
+    }
+
+    // Alívio de parcelas no cartão nos próximos 3 meses
+    let finishingSoonCount = 0;
+    let finishingSoonMonthlyCents = 0;
+    if (F && faturasState) {
+      const firstOpen = F.getFirstOpenMonth(faturasState);
+      for (let off = 0; off < 3; off++) {
+        for (const it of F.getMonthItems(faturasState, firstOpen + off)) {
+          if (F.isItemFinishing(it, firstOpen + off).finishing) {
+            finishingSoonCount += 1;
+            finishingSoonMonthlyCents += Math.round((Number(it.val) || 0) * 100);
+          }
+        }
+      }
+    }
+
+    // Correlações estatísticas e variações mês a mês
+    const activeUnifiedMonths = unifiedByMonth.filter((m) => m.total > 0);
+    const activeCashflowMonths = byMonth.filter((m) => m.entrou > 0 || m.saiu > 0);
+    const pearsonIncomeVsExpense = activeCashflowMonths.length >= 3
+      ? C.calcPearsonCorrelation(activeCashflowMonths.map((m) => m.entrou), activeCashflowMonths.map((m) => m.saiu))
+      : null;
+
+    const pairedCardExtrato = byMonth.map((m, idx) => ({
+      entrou: m.entrou,
+      extratoSaiu: m.saiu,
+      card: unifiedByMonth[idx] ? unifiedByMonth[idx].faturas : 0,
+      totalUnified: unifiedByMonth[idx] ? unifiedByMonth[idx].total : 0
+    })).filter((p) => p.card > 0 && p.totalUnified > 0);
+    const pearsonCardVsTotal = pairedCardExtrato.length >= 3
+      ? C.calcPearsonCorrelation(pairedCardExtrato.map((p) => p.card), pairedCardExtrato.map((p) => p.totalUnified - p.card))
+      : null;
+
+    let topCatMomDriver = null;
+    if (activeUnifiedMonths.length >= 2) {
+      const lastKey = activeUnifiedMonths[activeUnifiedMonths.length - 1].key;
+      const prevKey = activeUnifiedMonths[activeUnifiedMonths.length - 2].key;
+      const catDelta = new Map();
+      for (const it of unifiedExpenses) {
+        if (it.monthKey !== lastKey && it.monthKey !== prevKey) continue;
+        const cat = it.catObj || { id: 'outros', label: 'Outros' };
+        const cur = catDelta.get(cat.id) || { label: cat.label, last: 0, prev: 0 };
+        const c = Math.round((Number(it.valBRL) || 0) * 100);
+        if (it.monthKey === lastKey) cur.last += c;
+        else cur.prev += c;
+        catDelta.set(cat.id, cur);
+      }
+      const drivers = Array.from(catDelta.values())
+        .map((d) => ({ ...d, diff: d.last - d.prev }))
+        .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+      if (drivers.length && drivers[0].diff !== 0) {
+        topCatMomDriver = { ...drivers[0], lastKey, prevKey };
+      }
+    }
+
+    const avgUnifiedMonthCents = activeUnifiedMonths.length
+      ? Math.round(unifiedTotal / activeUnifiedMonths.length)
+      : 0;
+    const runwayMonths = investTotalCents > 0 && avgUnifiedMonthCents > 0
+      ? investTotalCents / avgUnifiedMonthCents
+      : 0;
+
     return {
       months,
       transactions,
@@ -2346,7 +2490,28 @@
       beneficiosCount,
       unifiedCategories,
       unifiedTopExpenses,
-      unifiedByMonth
+      unifiedByMonth,
+      paymentBreakdown,
+      fixedBillCents,
+      variableExtratoCents,
+      periodPurchasesCount: periodPurchases.length,
+      avgPurchaseCents,
+      topMarket,
+      topWeekday,
+      investTotalCents,
+      investedBaseCents,
+      investProfitCents,
+      goalsPeriodCents,
+      fisioForecastCents,
+      fisioRealCents,
+      finishingSoonCount,
+      finishingSoonMonthlyCents,
+      pearsonIncomeVsExpense,
+      pearsonCardVsTotal,
+      topCatMomDriver,
+      avgUnifiedMonthCents,
+      runwayMonths,
+      cardMetaCents: faturasState && faturasState.profile ? Math.round((faturasState.profile.meta || 3000) * 100) : 300000
     };
   }
 
@@ -2360,15 +2525,19 @@
     const topPct = topCat && data.unifiedTotal > 0 ? (topCat.totalCents / data.unifiedTotal) * 100 : 0;
     const faturaLabel = data.faturasCount === 1 ? '1 item' : `${data.faturasCount} itens`;
     const beneficioLabel = data.beneficiosCount === 1 ? '1 compra' : `${data.beneficiosCount} compras`;
+    const extraKpi = data.investTotalCents > 0
+      ? `<div class="kpi-card green"><div class="kpi-lbl">Patrimônio investido</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.investTotalCents))}</div><div class="kpi-sub">${data.runwayMonths > 0 ? `cobre ~${data.runwayMonths.toFixed(1).replace('.', ',')} meses de gastos` : 'em carteira'}</div></div>`
+      : `<div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Contas fixas no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.fixedBillCents))}</div><div class="kpi-sub">${data.totalExpense > 0 ? ((data.fixedBillCents / data.totalExpense) * 100).toFixed(0) + '% do que saiu' : '—'}</div></div>`;
     host.innerHTML = `
       <div class="kpi-card green"><div class="kpi-lbl">Entrou no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalIncome))}</div><div class="kpi-sub">${data.months.length} meses</div></div>
       <div class="kpi-card red"><div class="kpi-lbl">Saiu no extrato</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.totalExpense))}</div><div class="kpi-sub">despesas lançadas</div></div>
       <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Cartão de crédito</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.faturasTotal))}</div><div class="kpi-sub">${faturaLabel}</div></div>
-      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">VA &amp; VR</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.beneficiosTotal))}</div><div class="kpi-sub">${beneficioLabel}</div></div>
+      <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">VA &amp; VR</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.beneficiosTotal))}</div><div class="kpi-sub">${beneficioLabel}${data.avgPurchaseCents > 0 ? ` · média ${C.escapeHtml(C.formatBRL(data.avgPurchaseCents))}` : ''}</div></div>
       <div class="kpi-card ${data.net >= 0 ? 'green' : 'red'}"><div class="kpi-lbl">Saldo do período</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(data.net))}</div><div class="kpi-sub">entradas menos saídas do extrato</div></div>
-      <div class="kpi-card yellow"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">do que entrou no extrato</div></div>
+      <div class="kpi-card yellow"><div class="kpi-lbl">Taxa de poupança</div><div class="kpi-val">${savingsRate.toFixed(1).replace('.', ',')}%</div><div class="kpi-sub">${data.goalsPeriodCents > 0 ? `+ ${C.escapeHtml(C.formatBRL(data.goalsPeriodCents))} em metas` : 'do que entrou no extrato'}</div></div>
       <div class="kpi-card orange"><div class="kpi-lbl">Média mensal de gastos</div><div class="kpi-val">${C.escapeHtml(C.formatBRL(avgExpense))}</div><div class="kpi-sub">cartão + VA &amp; VR + extrato</div></div>
       <div class="kpi-card report-kpi-neutral"><div class="kpi-lbl">Maior categoria</div><div class="report-kpi-main">${topCat ? C.escapeHtml(topCat.label) : 'Sem despesas'}</div><div class="kpi-sub">${topCat ? `${C.escapeHtml(C.formatBRL(topCat.totalCents))} · ${topPct.toFixed(0)}%` : '—'}</div></div>
+      ${extraKpi}
     `;
   }
 
@@ -2493,6 +2662,125 @@
     `;
   }
 
+  function renderReportPaymentBreakdown(data) {
+    const host = document.getElementById('reportPaymentBreakdown');
+    if (!host) return;
+    if (!data.paymentBreakdown.length) {
+      host.innerHTML = '<div class="empty-txt">Sem despesas lançadas para agrupar por meio de pagamento.</div>';
+      return;
+    }
+    const max = data.paymentBreakdown[0].totalCents || 1;
+    const total = data.paymentBreakdown.reduce((s, x) => s + x.totalCents, 0) || 1;
+    host.innerHTML = '<div class="report-rank-list">' + data.paymentBreakdown.map((item) => {
+      const pct = (item.totalCents / total) * 100;
+      const qtyTxt = item.count === 1 ? '1 lançamento' : `${item.count} lançamentos`;
+      return `<div class="report-rank-row">
+        <span class="report-rank-label">${C.escapeHtml(item.label)} <span class="page-sub" style="margin:0;">(${qtyTxt})</span></span>
+        <div class="bar-track report-rank-track"><div class="bar-fill" style="width:${Math.max(3, (item.totalCents / max) * 100).toFixed(1)}%;background:var(--accent)"></div></div>
+        <span class="report-rank-val"><strong>${C.escapeHtml(C.formatBRL(item.totalCents))}</strong><span>${pct.toFixed(0)}%</span></span>
+      </div>`;
+    }).join('') + '</div>';
+  }
+
+  function renderReportCorrelations(data) {
+    const host = document.getElementById('reportCorrelations');
+    if (!host) return;
+    const cards = [];
+
+    if (data.totalIncome > 0 && data.faturasTotal > 0) {
+      const pct = (data.faturasTotal / data.totalIncome) * 100;
+      const tone = pct > 45 ? 'over' : (pct > 30 ? 'warn' : 'ok');
+      cards.push({
+        title: 'Renda × Cartão de crédito',
+        badge: `${pct.toFixed(0)}% da renda`,
+        tone,
+        desc: `O cartão somou ${C.formatBRL(data.faturasTotal)} diante de ${C.formatBRL(data.totalIncome)} recebidos no extrato.${data.cardMetaCents > 0 ? ` Média mensal no cartão vs meta (${C.formatBRL(data.cardMetaCents)}): ${((data.faturasTotal / Math.max(1, data.months.length)) / data.cardMetaCents * 100).toFixed(0)}%.` : ''}`
+      });
+    }
+
+    if (data.totalExpense > 0) {
+      const fixPct = (data.fixedBillCents / data.totalExpense) * 100;
+      cards.push({
+        title: 'Custo fixo × Gastos avulsos',
+        badge: `${fixPct.toFixed(0)}% fixo`,
+        tone: fixPct > 65 ? 'warn' : 'ok',
+        desc: `Contas fixas pagas somaram ${C.formatBRL(data.fixedBillCents)} contra ${C.formatBRL(data.variableExtratoCents)} em despesas variáveis do extrato.`
+      });
+    }
+
+    if (data.fisioForecastCents > 0 || data.fisioRealCents > 0) {
+      const pct = data.fisioForecastCents > 0 ? (data.fisioRealCents / data.fisioForecastCents) * 100 : 0;
+      cards.push({
+        title: 'Fisio Scarlet · Previsto × Real',
+        badge: data.fisioForecastCents > 0 ? `${pct.toFixed(0)}% confirmado` : 'Somente manual',
+        tone: data.fisioRealCents > 0 ? 'ok' : 'warn',
+        desc: `Previsão vinda do app da Scarlet: ${C.formatBRL(data.fisioForecastCents)}. Recebido e lançado manualmente no extrato: ${C.formatBRL(data.fisioRealCents)}.`
+      });
+    }
+
+    if (data.topMarket) {
+      cards.push({
+        title: 'Mercado dominante (VA/VR & Notas)',
+        badge: `${data.topMarket.count}x`,
+        tone: 'none',
+        desc: `${data.topMarket.name} concentra ${C.formatBRL(data.topMarket.totalCents)} no período (ticket médio geral de ${C.formatBRL(data.avgPurchaseCents)} por compra).`
+      });
+    }
+
+    if (data.pearsonIncomeVsExpense !== null) {
+      const r = data.pearsonIncomeVsExpense;
+      const lbl = r >= 0.5 ? 'Forte ligação positiva' : (r <= -0.35 ? 'Compensação inversa' : 'Independentes');
+      cards.push({
+        title: 'Correlação Renda × Gasto mensal',
+        badge: `r = ${r.toFixed(2).replace('.', ',')}`,
+        tone: r >= 0.65 ? 'warn' : 'ok',
+        desc: r >= 0.5
+          ? `${lbl}: quando entra mais dinheiro no mês, os gastos do extrato sobem juntos (atenção à inflação de estilo de vida).`
+          : (r <= -0.35
+            ? `${lbl}: meses de menor renda tiveram maior gasto ou os meses mais fortes ampliaram a sobra.`
+            : `${lbl}: seus gastos mensais no extrato seguem estáveis, sem disparar quando a renda varia.`)
+      });
+    }
+
+    if (data.pearsonCardVsTotal !== null) {
+      const r = data.pearsonCardVsTotal;
+      cards.push({
+        title: 'Correlação Cartão × Débito/PIX',
+        badge: `r = ${r.toFixed(2).replace('.', ',')}`,
+        tone: 'none',
+        desc: r >= 0.45
+          ? 'Meses com fatura mais alta também tiveram mais gastos no débito/PIX e VA/VR.'
+          : (r <= -0.35
+            ? 'Quando a fatura do cartão sobe, vocês compensam segurando os gastos à vista (e vice-versa).'
+            : 'Os gastos no cartão variam de forma independente das compras no débito/PIX e VA/VR.')
+      });
+    }
+
+    if (data.investTotalCents > 0 && data.avgUnifiedMonthCents > 0) {
+      cards.push({
+        title: 'Fôlego da carteira (Investimentos)',
+        badge: `${data.runwayMonths.toFixed(1).replace('.', ',')} meses`,
+        tone: data.runwayMonths >= 6 ? 'ok' : 'warn',
+        desc: `Seus ${C.formatBRL(data.investTotalCents)} (${data.investProfitCents >= 0 ? '+' : '−'}${C.formatBRL(Math.abs(data.investProfitCents))} de resultado) cobrem cerca de ${data.runwayMonths.toFixed(1).replace('.', ',')} meses no ritmo atual de gastos (${C.formatBRL(data.avgUnifiedMonthCents)}/mês).`
+      });
+    }
+
+    if (!cards.length) {
+      host.innerHTML = '<div class="empty-txt">Lance receitas, despesas, notas ou sincronize cartões para ver correlações automáticas.</div>';
+      return;
+    }
+
+    host.innerHTML = '<div class="corr-list">' + cards.map((c) => `
+      <div class="corr-item">
+        <div class="corr-head">
+          <span>${C.escapeHtml(c.title)}</span>
+          <span class="status-badge ${c.tone}">${C.escapeHtml(c.badge)}</span>
+        </div>
+        <div class="corr-desc">${C.escapeHtml(c.desc)}</div>
+      </div>
+    `).join('') + '</div>';
+  }
+
   function renderReportInsights(data) {
     const host = document.getElementById('reportInsights');
     if (!host) return;
@@ -2500,41 +2788,44 @@
     if (!data.transactions.length && !data.unifiedExpenses.length) {
       lines.push('Sem lançamentos no período selecionado.');
     }
-    if (data.unifiedTotal > 0) {
-      lines.push(`Gastos totais no período: ${C.formatBRL(data.unifiedTotal)}.`);
-    }
-    if (data.faturasTotal > 0) {
-      lines.push(`Cartão de crédito: ${C.formatBRL(data.faturasTotal)} em ${data.faturasCount} ${data.faturasCount === 1 ? 'item' : 'itens'}.`);
-    }
-    if (data.beneficiosTotal > 0) {
-      lines.push(`VA & VR: ${C.formatBRL(data.beneficiosTotal)} em ${data.beneficiosCount} ${data.beneficiosCount === 1 ? 'compra' : 'compras'}.`);
+    if (data.unifiedCategories.length >= 2 && data.unifiedTotal > 0) {
+      const top2 = data.unifiedCategories[0].totalCents + data.unifiedCategories[1].totalCents;
+      const pct2 = (top2 / data.unifiedTotal) * 100;
+      lines.push(`Concentração (80/20): as 2 maiores categorias (${data.unifiedCategories[0].label} e ${data.unifiedCategories[1].label}) somam ${pct2.toFixed(0)}% de todos os gastos (${C.formatBRL(top2)}).`);
+    } else if (data.unifiedCategories.length === 1 && data.unifiedTotal > 0) {
+      lines.push(`Maior categoria do período: ${data.unifiedCategories[0].label} (${C.formatBRL(data.unifiedCategories[0].totalCents)}).`);
     }
     if (data.totalIncome > 0) {
       const rate = (data.net / data.totalIncome) * 100;
-      if (data.net >= 0) lines.push(`Taxa de poupança de ${rate.toFixed(0)}% no extrato.`);
-      else lines.push(`As despesas do extrato superaram as receitas em ${C.formatBRL(Math.abs(data.net))}.`);
-    }
-    if (data.unifiedCategories.length) {
-      const top = data.unifiedCategories[0];
-      const pct = data.unifiedTotal > 0 ? (top.totalCents / data.unifiedTotal) * 100 : 0;
-      lines.push(`Maior categoria: ${top.label}, com ${pct.toFixed(0)}% dos gastos.`);
-    }
-    if (data.unifiedTopExpenses.length) {
-      const top = data.unifiedTopExpenses[0];
-      const month = data.months.find((m) => m.key === top.monthKey);
-      const monthLabel = month ? month.fullLabel : top.monthKey;
-      lines.push(`Maior gasto: ${cleanUiText(top.desc)}, ${C.formatBRL(Math.round((Number(top.valBRL) || 0) * 100))}, em ${monthLabel}.`);
+      const totalCommitPct = ((data.totalExpense + data.faturasTotal) / data.totalIncome) * 100;
+      lines.push(`Saldo do extrato: ${data.net >= 0 ? `poupança de ${rate.toFixed(0)}% (${C.formatBRL(data.net)})` : `déficit de ${C.formatBRL(Math.abs(data.net))}`}; somando faturas de cartão ao extrato, o comprometimento sobre a renda é de ${totalCommitPct.toFixed(0)}%.`);
     }
     const activeUnifiedMonths = data.unifiedByMonth.filter((m) => m.total > 0);
     if (activeUnifiedMonths.length >= 2) {
       const last = activeUnifiedMonths[activeUnifiedMonths.length - 1];
       const prev = activeUnifiedMonths[activeUnifiedMonths.length - 2];
       const diff = ((last.total - prev.total) / prev.total) * 100;
-      lines.push(`Em ${last.fullLabel}, os gastos ${diff >= 0 ? 'subiram' : 'caíram'} ${Math.abs(diff).toFixed(0)}% em relação a ${prev.fullLabel}.`);
+      const driverTxt = data.topCatMomDriver
+        ? ` — principal motor: ${data.topCatMomDriver.label} (${data.topCatMomDriver.diff >= 0 ? '+' : '−'}${C.formatBRL(Math.abs(data.topCatMomDriver.diff))})`
+        : '';
+      lines.push(`Comparativo mensal: em ${last.fullLabel}, os gastos ${diff >= 0 ? 'subiram' : 'caíram'} ${Math.abs(diff).toFixed(0)}% frente a ${prev.fullLabel}${driverTxt}.`);
     }
-    if (activeUnifiedMonths.length) {
-      const maxMonth = activeUnifiedMonths.reduce((best, m) => (m.total > best.total ? m : best), activeUnifiedMonths[0]);
-      lines.push(`O maior gasto mensal foi em ${maxMonth.fullLabel}: ${C.formatBRL(maxMonth.total)}.`);
+    if (data.finishingSoonCount > 0) {
+      lines.push(`Alívio próximo no cartão: ${data.finishingSoonCount} ${data.finishingSoonCount === 1 ? 'parcela termina' : 'parcelas terminam'} nos próximos 3 meses (🏁), liberando ${C.formatBRL(data.finishingSoonMonthlyCents)}/mês.`);
+    }
+    if (data.topWeekday) {
+      lines.push(`Dia de maior gasto no extrato e notas: ${data.topWeekday.name} (${C.formatBRL(data.topWeekday.totalCents)} acumulados no período).`);
+    }
+    if (data.pearsonIncomeVsExpense !== null) {
+      const r = data.pearsonIncomeVsExpense;
+      lines.push(r >= 0.5
+        ? `Correlação renda × gasto (r = ${r.toFixed(2).replace('.', ',')}): seus gastos tendem a acompanhar as altas de renda; definir um teto antes do salário cair ajuda a preservar a sobra.`
+        : `Correlação renda × gasto (r = ${r.toFixed(2).replace('.', ',')}): o padrão de despesas está descolado das variações de receita — bom sinal de previsibilidade.`);
+    }
+    if (data.unifiedTopExpenses.length) {
+      const top = data.unifiedTopExpenses[0];
+      const month = data.months.find((m) => m.key === top.monthKey);
+      lines.push(`Maior gasto isolado: ${cleanUiText(top.desc)} (${C.formatBRL(Math.round((Number(top.valBRL) || 0) * 100))}) em ${month ? month.fullLabel : top.monthKey}.`);
     }
     if (!lines.length) lines.push('Ainda não há dados suficientes para gerar insights.');
     host.innerHTML = `<ul class="report-insights">${lines.map((line) => `<li>${C.escapeHtml(line)}</li>`).join('')}</ul>`;
@@ -2546,9 +2837,13 @@
     const months = reportMonthList();
     const labelEl = document.getElementById('relatoriosPeriodLabel');
     if (labelEl) {
-      labelEl.textContent = months.length
-        ? `Período do relatório: ${months[0].periodLabel} a ${months[months.length - 1].periodLabel} · ${months.length} meses`
-        : '';
+      if (!months.length) {
+        labelEl.textContent = '';
+      } else if (months.length < ui.reportMonths) {
+        labelEl.textContent = `Mostrando ${months.length} ${months.length === 1 ? 'mês' : 'meses'} com dados (janela de ${ui.reportMonths}m): ${months[0].periodLabel} a ${months[months.length - 1].periodLabel}`;
+      } else {
+        labelEl.textContent = `Período do relatório: ${months[0].periodLabel} a ${months[months.length - 1].periodLabel} · ${months.length} meses`;
+      }
     }
     document.querySelectorAll('[data-report-months]').forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.reportMonths) === ui.reportMonths);
@@ -2560,6 +2855,8 @@
     renderReportCategoryRanking(data);
     renderReportByOwner(data);
     renderReportTopExpenses(data);
+    renderReportPaymentBreakdown(data);
+    renderReportCorrelations(data);
     renderReportInsights(data);
     applyGastosFiltersVisibility();
     renderGastosCategorization(f);
@@ -2809,31 +3106,89 @@
     }
   }
 
+  async function parseAppsScriptResponse(res) {
+    const text = await res.text();
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return { ok: false, nonJson: true, error: 'Resposta vazia do Apps Script.' };
+    if (trimmed.startsWith('<')) {
+      return {
+        ok: false,
+        htmlBlocked: true,
+        error: 'O Google Apps Script retornou uma página HTML em vez de JSON. Confira se a implantação está publicada como "Qualquer pessoa".'
+      };
+    }
+    try {
+      return { ok: true, json: JSON.parse(trimmed) };
+    } catch {
+      return { ok: false, nonJson: true, error: 'Resposta inválida recebida do Apps Script.' };
+    }
+  }
+
+  async function fetchAppsScriptRestore(url, token, preferMethod) {
+    const first = preferMethod === 'GET' ? 'GET' : 'POST';
+    const order = [first, first === 'GET' ? 'POST' : 'GET'];
+    let lastError = 'Erro de conexão ao acessar a planilha.';
+
+    for (const method of order) {
+      try {
+        let res;
+        if (method === 'GET') {
+          const sep = url.includes('?') ? '&' : '?';
+          res = await fetch(`${url}${sep}action=restore&token=${encodeURIComponent(token)}&_t=${Date.now()}`, {
+            method: 'GET',
+            mode: 'cors',
+            redirect: 'follow',
+            cache: 'no-store'
+          });
+        } else {
+          res = await fetch(url, {
+            method: 'POST',
+            mode: 'cors',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'restore', token })
+          });
+        }
+        const parsed = await parseAppsScriptResponse(res);
+        if (parsed.ok && parsed.json) return { ok: true, json: parsed.json };
+        if (parsed.error) lastError = parsed.error;
+      } catch {
+        // tenta o método alternativo no loop
+      }
+    }
+    return { ok: false, error: lastError };
+  }
+
   async function syncScarletFisio(silent) {
     if (!S || ui.fisioSyncing) return { ok: false, changed: false };
     const cfg = loadCloudConfig();
     const urlInput = document.getElementById('fisioUrlInput');
     const tokInput = document.getElementById('fisioTokenInput');
-    const url = ((urlInput && !silent && urlInput.value) || cfg.fisioUrl || (urlInput && urlInput.value) || '').trim();
+    const rawUrl = ((urlInput && !silent && urlInput.value) || cfg.fisioUrl || (urlInput && urlInput.value) || '').trim();
     const token = ((tokInput && !silent && tokInput.value) || cfg.fisioToken || (tokInput && tokInput.value) || '').trim();
+    const urlCheck = C.normalizeAppsScriptUrl(rawUrl);
     const status = document.getElementById('fisioImportStatus');
+    const btn = document.getElementById('btnSyncFisioBackup');
     const show = (msg, isErr) => {
       if (!status || (silent && !isErr)) return;
       status.textContent = msg;
       status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
     };
 
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url) || !token) {
+    if (!urlCheck.ok || !token) {
       if (!silent) {
-        ui.fisioError = 'Informe a URL e o Token do App Fisio em Backup.';
+        ui.fisioError = !urlCheck.ok ? (urlCheck.error || 'Informe a URL e o Token do App Fisio abaixo.') : 'Informe o Token do App Fisio abaixo.';
         show(ui.fisioError, true);
         render();
       }
       return { ok: false, changed: false };
     }
+    const url = urlCheck.url;
+    if (urlInput && urlInput.value.trim() !== url) urlInput.value = url;
 
     ui.fisioSyncing = true;
     ui.fisioError = '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando…'; }
     saveCloudPatch({
       fisioUrl: url,
       fisioToken: token,
@@ -2867,6 +3222,7 @@
       return { ok: false, changed: false };
     } finally {
       ui.fisioSyncing = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Sincronizar Fisio Scarlet'; }
       render();
     }
   }
@@ -2884,27 +3240,35 @@
   }
 
   async function syncMaracajuSource(silent) {
-    const { url, token } = sourceConfig('maracaju', silent);
+    const { url: rawUrl, token } = sourceConfig('maracaju', silent);
+    const urlCheck = C.normalizeAppsScriptUrl(rawUrl);
     const status = document.getElementById('maracajuImportStatus');
+    const btn = document.getElementById('btnPullMaracajuCloud');
     const show = (msg, isErr) => {
       if (!status || (silent && !isErr)) return;
       status.textContent = msg;
       status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
     };
-    if (!CLOUD_URL_RE.test(url) || !token) {
-      if (!silent) show('Informe a URL e o Token do Maracaju.', true);
+    if (!urlCheck.ok || !token) {
+      if (!silent) show(!urlCheck.ok ? (urlCheck.error || 'Informe a URL do Maracaju.') : 'Informe o Token do Maracaju.', true);
       return { ok: false, changed: false };
     }
+    const url = urlCheck.url;
+    const urlInput = document.getElementById('maracajuUrlInput');
+    if (urlInput && urlInput.value.trim() !== url) urlInput.value = url;
     saveCloudPatch({ maracajuUrl: url, maracajuToken: token });
-    if (!silent) show('Buscando notas e VA/VR do Maracaju…', false);
+    if (!silent) {
+      show('Buscando notas e VA/VR do Maracaju…', false);
+      if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando…'; }
+    }
     try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'restore', token })
-      });
-      const json = await res.json();
-      if (!res.ok || !json || json.status !== 'success' || !json.data) {
+      const fetchRes = await fetchAppsScriptRestore(url, token, 'POST');
+      if (!fetchRes.ok) {
+        if (!silent) show(fetchRes.error, true);
+        return { ok: false, changed: false };
+      }
+      const json = fetchRes.json;
+      if (!json || json.status !== 'success' || !json.data) {
         if (!silent) show((json && json.message) || 'Não foi possível ler o backup do Maracaju.', true);
         return { ok: false, changed: false };
       }
@@ -2926,28 +3290,42 @@
     } catch {
       if (!silent) show('Erro de conexão ao acessar a planilha do Maracaju.', true);
       return { ok: false, changed: false };
+    } finally {
+      if (!silent && btn) { btn.disabled = false; btn.textContent = 'Sincronizar Maracaju'; }
     }
   }
 
   async function syncFaturasSource(silent) {
     if (!F) return { ok: false, changed: false };
-    const { url, token } = sourceConfig('faturas', silent);
+    const { url: rawUrl, token } = sourceConfig('faturas', silent);
+    const urlCheck = C.normalizeAppsScriptUrl(rawUrl);
     const status = document.getElementById('faturasImportStatus');
+    const btn = document.getElementById('btnPullFaturasCloud');
     const show = (msg, isErr) => {
       if (!status || (silent && !isErr)) return;
       status.textContent = msg;
       status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
     };
-    if (!CLOUD_URL_RE.test(url) || !token) {
-      if (!silent) show('Informe a URL e o Token do Faturas.', true);
+    if (!urlCheck.ok || !token) {
+      if (!silent) show(!urlCheck.ok ? (urlCheck.error || 'Informe a URL do Faturas.') : 'Informe o Token do Faturas.', true);
       return { ok: false, changed: false };
     }
+    const url = urlCheck.url;
+    const urlInput = document.getElementById('faturasUrlInput');
+    if (urlInput && urlInput.value.trim() !== url) urlInput.value = url;
     saveCloudPatch({ faturasUrl: url, faturasToken: token });
-    if (!silent) show('Buscando histórico e categorias do Faturas…', false);
+    if (!silent) {
+      show('Buscando histórico e categorias do Faturas…', false);
+      if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando…'; }
+    }
     try {
-      const res = await fetch(`${url}?action=restore&token=${encodeURIComponent(token)}`);
-      const json = await res.json();
-      if (!res.ok || !json || !json.ok) {
+      const fetchRes = await fetchAppsScriptRestore(url, token, 'GET');
+      if (!fetchRes.ok) {
+        if (!silent) show(fetchRes.error, true);
+        return { ok: false, changed: false };
+      }
+      const json = fetchRes.json;
+      if (!json || !json.ok) {
         if (!silent) show((json && json.error) || 'Não foi possível ler o backup do Faturas.', true);
         return { ok: false, changed: false };
       }
@@ -2969,6 +3347,8 @@
     } catch {
       if (!silent) show('Erro de conexão ao acessar a planilha do Faturas.', true);
       return { ok: false, changed: false };
+    } finally {
+      if (!silent && btn) { btn.disabled = false; btn.textContent = 'Sincronizar Faturas'; }
     }
   }
 
@@ -3139,6 +3519,7 @@
     document.querySelectorAll('.tab-view').forEach((sec) => {
       sec.classList.toggle('hidden', sec.id !== `view-${ui.tab}`);
     });
+    document.body.dataset.tab = ui.tab;
     const fab = document.getElementById('btnOpenNewTx');
     if (fab) {
       const fabLabels = {
@@ -3540,7 +3921,8 @@
     document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === ui.modalType));
     document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === ui.modalOwner));
     document.getElementById('txModal').classList.remove('hidden');
-    document.getElementById('txDescription').focus();
+    if (tx) document.getElementById('txDescription').focus();
+    else document.getElementById('txAmount').focus();
   }
 
   function openBudgetModal(catId) {
@@ -3814,11 +4196,16 @@
   }
 
   function validateCloudInputs() {
-    const url = document.getElementById('cloudUrlInput').value.trim();
+    const rawUrl = document.getElementById('cloudUrlInput').value.trim();
     const token = document.getElementById('cloudTokenInput').value.trim();
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[a-zA-Z0-9_-]+\/exec$/.test(url)) {
-      showCloudStatus('Informe uma URL válida do Google Apps Script, como https://script.google.com/macros/s/.../exec.', true);
+    const urlCheck = C.normalizeAppsScriptUrl(rawUrl);
+    if (!urlCheck.ok) {
+      showCloudStatus(urlCheck.error || 'Informe uma URL válida do Google Apps Script (.../exec).', true);
       return null;
+    }
+    const url = urlCheck.url;
+    if (document.getElementById('cloudUrlInput').value.trim() !== url) {
+      document.getElementById('cloudUrlInput').value = url;
     }
     if (token.length < 16) {
       showCloudStatus('Informe um token válido de pelo menos 16 caracteres.', true);
@@ -4367,6 +4754,7 @@
       if (!modalOpenStack.includes(m)) modalOpenStack.push(m);
     });
     const hasVisible = visible.length > 0;
+    document.body.classList.toggle('modal-open', hasVisible);
     if (hasVisible && !modalHistoryActive) {
       modalHistoryActive = true;
       try { history.pushState({ ...(history.state || {}), financasModal: true }, ''); } catch (_) {}
@@ -5010,6 +5398,7 @@
     // Modal Lançamento
     document.getElementById('btnOpenNewTx').addEventListener('click', handleFabClick);
     document.getElementById('btnCloseTxModal').addEventListener('click', () => document.getElementById('txModal').classList.add('hidden'));
+    document.getElementById('btnCancelTxModal').addEventListener('click', () => document.getElementById('txModal').classList.add('hidden'));
     document.getElementById('txModal').addEventListener('click', (e) => {
       if (e.target.id === 'txModal') document.getElementById('txModal').classList.add('hidden');
     });
@@ -5657,63 +6046,36 @@
     });
 
     const cloudCfg = loadCloudConfig();
-    document.getElementById('cloudUrlInput').value = cloudCfg.url || '';
-    document.getElementById('cloudTokenInput').value = cloudCfg.token || '';
-    const saveCloudInputsDraft = () => {
-      const url = document.getElementById('cloudUrlInput').value.trim();
-      const token = document.getElementById('cloudTokenInput').value.trim();
+    function bindCloudFieldPair(urlId, tokenId, urlKey, tokenKey, extraPatchFn) {
+      const urlEl = document.getElementById(urlId);
+      const tokEl = document.getElementById(tokenId);
+      urlEl.value = cloudCfg[urlKey] || '';
+      tokEl.value = cloudCfg[tokenKey] || '';
+      const saveDraft = () => {
+        const rawUrl = urlEl.value.trim();
+        const norm = C.normalizeAppsScriptUrl(rawUrl);
+        const url = norm.ok ? norm.url : rawUrl;
+        const token = tokEl.value.trim();
+        const patch = { [urlKey]: url, [tokenKey]: token };
+        if (extraPatchFn) Object.assign(patch, extraPatchFn(url, token) || {});
+        saveCloudPatch(patch);
+      };
+      ['input', 'change', 'blur'].forEach((ev) => {
+        urlEl.addEventListener(ev, saveDraft);
+        tokEl.addEventListener(ev, saveDraft);
+      });
+    }
+
+    bindCloudFieldPair('cloudUrlInput', 'cloudTokenInput', 'url', 'token', (url, token) => {
       const prev = loadCloudConfig();
-      const patch = { url, token };
       if (prev.url !== url || prev.token !== token) {
-        patch.lastLocalHash = '';
-        patch.lastRemoteHash = '';
-        patch.lastSyncAt = 0;
-        patch.lastRemoteUpdatedAt = '';
-        patch.cloudHasManifest = false;
+        return { lastLocalHash: '', lastRemoteHash: '', lastSyncAt: 0, lastRemoteUpdatedAt: '', cloudHasManifest: false };
       }
-      saveCloudPatch(patch);
-    };
-    document.getElementById('cloudUrlInput').addEventListener('input', saveCloudInputsDraft);
-    document.getElementById('cloudTokenInput').addEventListener('input', saveCloudInputsDraft);
-    document.getElementById('cloudUrlInput').addEventListener('change', saveCloudInputsDraft);
-    document.getElementById('cloudTokenInput').addEventListener('change', saveCloudInputsDraft);
-    document.getElementById('fisioUrlInput').value = cloudCfg.fisioUrl || '';
-    document.getElementById('fisioTokenInput').value = cloudCfg.fisioToken || '';
-    const saveFisioInputsDraft = () => {
-      saveCloudPatch({
-        fisioUrl: document.getElementById('fisioUrlInput').value.trim(),
-        fisioToken: document.getElementById('fisioTokenInput').value.trim(),
-        fisioAuthBlocked: false
-      });
-    };
-    document.getElementById('fisioUrlInput').addEventListener('input', saveFisioInputsDraft);
-    document.getElementById('fisioTokenInput').addEventListener('input', saveFisioInputsDraft);
-    document.getElementById('fisioUrlInput').addEventListener('change', saveFisioInputsDraft);
-    document.getElementById('fisioTokenInput').addEventListener('change', saveFisioInputsDraft);
-    document.getElementById('maracajuUrlInput').value = cloudCfg.maracajuUrl || '';
-    document.getElementById('maracajuTokenInput').value = cloudCfg.maracajuToken || '';
-    const saveMaracajuInputsDraft = () => {
-      saveCloudPatch({
-        maracajuUrl: document.getElementById('maracajuUrlInput').value.trim(),
-        maracajuToken: document.getElementById('maracajuTokenInput').value.trim()
-      });
-    };
-    document.getElementById('maracajuUrlInput').addEventListener('input', saveMaracajuInputsDraft);
-    document.getElementById('maracajuTokenInput').addEventListener('input', saveMaracajuInputsDraft);
-    document.getElementById('maracajuUrlInput').addEventListener('change', saveMaracajuInputsDraft);
-    document.getElementById('maracajuTokenInput').addEventListener('change', saveMaracajuInputsDraft);
-    document.getElementById('faturasUrlInput').value = cloudCfg.faturasUrl || '';
-    document.getElementById('faturasTokenInput').value = cloudCfg.faturasToken || '';
-    const saveFaturasInputsDraft = () => {
-      saveCloudPatch({
-        faturasUrl: document.getElementById('faturasUrlInput').value.trim(),
-        faturasToken: document.getElementById('faturasTokenInput').value.trim()
-      });
-    };
-    document.getElementById('faturasUrlInput').addEventListener('input', saveFaturasInputsDraft);
-    document.getElementById('faturasTokenInput').addEventListener('input', saveFaturasInputsDraft);
-    document.getElementById('faturasUrlInput').addEventListener('change', saveFaturasInputsDraft);
-    document.getElementById('faturasTokenInput').addEventListener('change', saveFaturasInputsDraft);
+      return null;
+    });
+    bindCloudFieldPair('fisioUrlInput', 'fisioTokenInput', 'fisioUrl', 'fisioToken', () => ({ fisioAuthBlocked: false }));
+    bindCloudFieldPair('maracajuUrlInput', 'maracajuTokenInput', 'maracajuUrl', 'maracajuToken');
+    bindCloudFieldPair('faturasUrlInput', 'faturasTokenInput', 'faturasUrl', 'faturasToken');
     document.getElementById('fisioAutoSyncCheck').checked = cloudCfg.fisioAutoSync !== false;
     document.getElementById('fisioAutoSyncCheck').addEventListener('change', (e) => {
       saveCloudPatch({ fisioAutoSync: e.target.checked });
@@ -6433,6 +6795,27 @@
     });
   }
 
+  let lastActiveDateISO = C.localDateISO(new Date());
+
+  function syncTodayDateIfNeeded() {
+    const today = new Date();
+    const todayISO = C.localDateISO(today);
+    if (todayISO !== lastActiveDateISO) {
+      lastActiveDateISO = todayISO;
+      ui.year = today.getFullYear();
+      ui.month = today.getMonth();
+      render();
+    }
+  }
+
+  // Garante que toda abertura do app inicie na data de hoje.
+  {
+    const openToday = new Date();
+    ui.year = openToday.getFullYear();
+    ui.month = openToday.getMonth();
+    lastActiveDateISO = C.localDateISO(openToday);
+  }
+
   bindEvents();
   applyAppearance();
   applyTabNavigation();
@@ -6456,7 +6839,11 @@
   window.addEventListener('online', () => {
     if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(500);
   });
+  window.addEventListener('pageshow', syncTodayDateIfNeeded);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && cloudConfigValid(loadCloudConfig())) scheduleCloudSync(800);
+    if (!document.hidden) {
+      syncTodayDateIfNeeded();
+      if (cloudConfigValid(loadCloudConfig())) scheduleCloudSync(800);
+    }
   });
 })();

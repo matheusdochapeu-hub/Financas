@@ -152,9 +152,12 @@
       .tab-view.slide-from-right, .tab-view.slide-from-left { animation: none; }
     }
 
+    body.modal-open { overflow: hidden; }
+    body[data-tab="backup"] .fab { display: none; }
+
     .main-area {
       flex: 1;
-      padding: 16px 14px calc(var(--nav-h) + 92px + env(safe-area-inset-bottom));
+      padding: 16px 14px calc(var(--nav-h) + 104px + env(safe-area-inset-bottom));
       max-width: 960px;
       width: 100%;
       margin: 0 auto;
@@ -405,8 +408,9 @@
     }
     .donut-svg { width: 156px; height: 156px; flex-shrink: 0; }
     .legend-list { flex: 1; width: 100%; display: flex; flex-direction: column; gap: 7px; }
-    .legend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
-    .legend-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .legend-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+    .legend-row > span:last-child { white-space: nowrap; flex-shrink: 0; }
+    .legend-left { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; }
     .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 
     /* Budget & Progress bars */
@@ -474,7 +478,7 @@
     }
     .tx-row:first-child { border-top: 0; padding-top: 4px; }
     .tx-main { min-width: 0; flex: 1; }
-    .tx-desc { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+    .tx-desc { font-weight: 600; font-size: 14px; overflow-wrap: break-word; word-break: normal; }
     .tx-meta {
       display: flex;
       flex-wrap: wrap;
@@ -514,15 +518,15 @@
 
     .fab {
       position: fixed;
-      right: 18px;
-      bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom));
-      width: 56px;
-      height: 56px;
+      right: 16px;
+      bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom));
+      width: 52px;
+      height: 52px;
       border-radius: 50%;
       border: 0;
       background: var(--accent);
       color: var(--accent-fg);
-      font-size: 28px;
+      font-size: 27px;
       line-height: 1;
       cursor: pointer;
       z-index: 50;
@@ -532,7 +536,7 @@
       box-shadow: 0 2px 8px rgba(45, 32, 26, 0.16);
     }
     .fab:hover { background: var(--accent-hover); }
-    @media (min-width: 768px) { .fab { bottom: 26px; right: 28px; } }
+    @media (min-width: 768px) { .fab { bottom: 26px; right: 28px; width: 56px; height: 56px; } }
 
     .modal-bg {
       position: fixed;
@@ -552,12 +556,37 @@
       border: 1px solid var(--line);
       border-radius: 18px 18px 0 0;
       padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
-      max-height: 92vh;
+      max-height: 90vh;
+      max-height: 90dvh;
       overflow-y: auto;
       overscroll-behavior: contain;
     }
-    @media (min-width: 640px) { .modal-box { border-radius: 18px; padding: 20px; } }
-    .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+    @media (min-width: 640px) { .modal-box { border-radius: 18px; padding: 20px; max-height: 86vh; max-height: min(86dvh, 720px); } }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: -18px;
+      background: var(--surface);
+      z-index: 4;
+      margin: -18px -18px 14px;
+      padding: 14px 18px 12px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    @media (min-width: 640px) { .modal-head { top: -20px; margin: -20px -20px 14px; padding: 16px 20px 12px; } }
+    .modal-foot {
+      position: sticky;
+      bottom: calc(-18px - env(safe-area-inset-bottom));
+      background: var(--surface);
+      z-index: 4;
+      display: flex;
+      gap: 8px;
+      margin: 14px -18px calc(-18px - env(safe-area-inset-bottom));
+      padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line-soft);
+    }
+    @media (min-width: 640px) { .modal-foot { bottom: -20px; margin: 14px -20px -20px; padding: 12px 20px; } }
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
     .input, .select, .textarea {
@@ -690,8 +719,8 @@
       cursor: pointer;
     }
     .preset-btn.active { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
-    .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
-    .check-row input { width: 18px; height: 18px; accent-color: var(--accent-text); }
+    .check-row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; cursor: pointer; min-height: 44px; }
+    .check-row input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--accent-text); }
 
     /* VA & VR + QR Code */
     .qr-video-box {
@@ -780,9 +809,14 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 700;
-      padding: 3px 8px;
+      padding: 4px 10px;
+      min-height: 32px;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       border-radius: 999px;
       border: 1px solid transparent;
       cursor: pointer;
@@ -884,6 +918,10 @@
     .report-projection-row strong { color: var(--text); }
     .report-projection-note { margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--accent-text); }
     .report-insights { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: var(--text); }
+    .corr-list { display: flex; flex-direction: column; gap: 10px; }
+    .corr-item { padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--bg); }
+    .corr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 13px; font-weight: 700; }
+    .corr-desc { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
     .reports-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 14px; align-items: start; }
     .reports-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
     .reports-layout.filters-collapsed .reports-sidebar { display: none; }
@@ -942,8 +980,8 @@
     .consolidado-row span { color: var(--muted); }
     .consolidado-row .neg { color: var(--red-fg); font-weight: 700; }
     .consolidado-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
-    @media (max-width: 480px) {
-      .consolidado-row { grid-template-columns: 1fr 1fr; gap: 3px 8px; }
+    @media (max-width: 520px) {
+      .consolidado-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
       .consolidado-row strong { grid-column: 1 / -1; }
     }
     .tx-actions { flex-wrap: wrap; justify-content: flex-end; }
@@ -956,28 +994,35 @@
       .nav-btn { flex: 1 1 0; padding-left: 1px; padding-right: 1px; }
       .nav-btn span { white-space: nowrap; }
       .input, .select, .textarea { font-size: 16px; }
-      .btn-sm { min-height: 38px; padding: 7px 10px; font-size: 12.5px; }
+      .btn-sm { min-height: 40px; padding: 7px 11px; font-size: 12.5px; }
+      .pill-btn, .chip-btn, .preset-btn { min-height: 40px; padding: 7px 11px; }
       .btn, .btn-ghost { min-height: 46px; }
       .main-area { padding-left: 12px; padding-right: 12px; }
       .page-title { font-size: 22px; }
       .card { padding: 14px; }
-      .modal-head .btn-sm { min-height: 36px; }
+      .modal-head .btn-sm { min-height: 40px; }
       .top-row { align-items: flex-start; }
       .owner-pills { max-width: 100%; overflow-x: auto; }
     }
     @media (max-width: 520px) {
-      .filter-card .seg-row { grid-template-columns: 1fr; gap: 0; }
-      .filter-card .seg-row .field:last-child { margin-bottom: 0; }
+      .filter-card .seg-row, .settings-section .seg-row { grid-template-columns: 1fr; gap: 0; }
+      .filter-card .seg-row .field:last-child, .settings-section .seg-row .field:last-child { margin-bottom: 0; }
       .seg-row-3 .seg-btn { padding-left: 6px; padding-right: 6px; font-size: 13px; }
       .months-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
       .hero-value { font-size: 29px; }
       .fatura-month-head { align-items: flex-start; }
+      .fatura-month-body .tx-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .fatura-month-body .tx-right { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
       .fatura-kpi-grid { grid-template-columns: 1fr 1fr; }
       .calc-table { font-size: 11.5px; }
     }
+    @media (max-width: 440px) {
+      .cal-today-badge { font-size: 7px; letter-spacing: 0; }
+      .cal-cell { padding: 3px; }
+    }
     @media (max-width: 380px) {
       .kpi-grid { grid-template-columns: 1fr; }
-      .owner-pills .pill-btn { padding: 6px 9px; font-size: 11px; }
+      .owner-pills .pill-btn { padding: 7px 9px; font-size: 11.5px; }
     }
 
     .subtab-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -1014,8 +1059,8 @@
     .settings-section { margin-top: 14px; }
     .settings-section + .settings-section { padding-top: 14px; border-top: 1px solid var(--line-soft); }
     .settings-heading { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
-    .accent-swatches { display: grid; grid-template-columns: repeat(12, 30px); gap: 8px; margin-bottom: 8px; }
-    .accent-swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); padding: 0; cursor: pointer; }
+    .accent-swatches { display: grid; grid-template-columns: repeat(12, 34px); gap: 8px; margin-bottom: 8px; }
+    .accent-swatch { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line); padding: 0; cursor: pointer; }
     .accent-swatch.active { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
     .accent-choice-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .accent-choice-label { font-size: 12px; font-weight: 700; color: var(--muted); }
@@ -1042,7 +1087,7 @@
     :root[data-theme="dark"] .cat-chip { filter: brightness(1.28) saturate(1.05); }
     @media (max-width: 560px) {
       .wallpaper-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .accent-swatches { grid-template-columns: repeat(8, 30px); }
+      .accent-swatches { grid-template-columns: repeat(8, 34px); }
     }
   </style>
 </head>
@@ -1617,11 +1662,26 @@
             <div id="reportTopExpenses"></div>
           </div>
 
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Gastos por meio de pagamento</h2>
+              </div>
+              <div id="reportPaymentBreakdown"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2 class="card-title serif">Correlações &amp; saúde financeira</h2>
+              </div>
+              <div id="reportCorrelations"></div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-head">
-              <h2 class="card-title serif">Insights</h2>
+              <h2 class="card-title serif">Insights inteligentes</h2>
             </div>
-            <div class="page-sub" style="margin:-8px 0 10px;">Considera cartão de crédito, VA &amp; VR e extrato.</div>
+            <div class="page-sub" style="margin:-8px 0 10px;">Cruza cartão de crédito, contas fixas, VA &amp; VR, atendimentos da Scarlet, investimentos e extrato.</div>
             <div id="reportInsights"></div>
           </div>
 
@@ -1815,17 +1875,15 @@
             <p class="page-sub" style="margin-top:0;">
               Traz as notas fiscais e os saldos de VA/VR da planilha do Maracaju sem apagar seus lançamentos do Finanças.
             </p>
-            <div class="seg-row">
-              <div class="field">
-                <label for="maracajuUrlInput">URL do Apps Script do Maracaju</label>
-                <input id="maracajuUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
-              </div>
-              <div class="field">
-                <label for="maracajuTokenInput">Token do Maracaju</label>
-                <input id="maracajuTokenInput" class="input" type="password" autocomplete="off" placeholder="MARACAJU88_TOKEN">
-              </div>
+            <div class="field">
+              <label for="maracajuUrlInput">URL do Apps Script do Maracaju</label>
+              <input id="maracajuUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
             </div>
-            <button type="button" class="btn" id="btnPullMaracajuCloud" style="margin-bottom:4px;">Sincronizar Maracaju</button>
+            <div class="field">
+              <label for="maracajuTokenInput">Token do Maracaju</label>
+              <input id="maracajuTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token configurado no script">
+            </div>
+            <button type="button" class="btn" id="btnPullMaracajuCloud" style="width:100%;margin-bottom:4px;">Sincronizar Maracaju</button>
             <div id="maracajuImportStatus" class="status-msg hidden"></div>
           </div>
 
@@ -1836,17 +1894,15 @@
             <p class="page-sub" style="margin-top:0;">
               Traz compras extras, simulações, histórico e regras de categorização da planilha do Faturas.
             </p>
-            <div class="seg-row">
-              <div class="field">
-                <label for="faturasUrlInput">URL do Apps Script do Faturas</label>
-                <input id="faturasUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
-              </div>
-              <div class="field">
-                <label for="faturasTokenInput">Token do Faturas</label>
-                <input id="faturasTokenInput" class="input" type="password" autocomplete="off" placeholder="SHEETS_SECRET_TOKEN">
-              </div>
+            <div class="field">
+              <label for="faturasUrlInput">URL do Apps Script do Faturas</label>
+              <input id="faturasUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
             </div>
-            <button type="button" class="btn" id="btnPullFaturasCloud" style="margin-bottom:4px;">Sincronizar Faturas</button>
+            <div class="field">
+              <label for="faturasTokenInput">Token do Faturas</label>
+              <input id="faturasTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token configurado no script">
+            </div>
+            <button type="button" class="btn" id="btnPullFaturasCloud" style="width:100%;margin-bottom:4px;">Sincronizar Faturas</button>
             <div id="faturasImportStatus" class="status-msg hidden"></div>
           </div>
 
@@ -1857,21 +1913,19 @@
             <p class="page-sub" style="margin-top:0;">
               Consulta a agenda e os atendimentos da Scarlet. A competência M−1 aparece como previsão no mês M, por exemplo Dezembro em Janeiro. O app da Scarlet não é alterado e o valor real continua sendo lançado manualmente.
             </p>
-            <div class="seg-row">
-              <div class="field">
-                <label for="fisioUrlInput">URL do Apps Script do Fisio</label>
-                <input id="fisioUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
-              </div>
-              <div class="field">
-                <label for="fisioTokenInput">Token do App Fisio</label>
-                <input id="fisioTokenInput" class="input" type="password" autocomplete="off" placeholder="Token de leitura do Fisio">
-              </div>
+            <div class="field">
+              <label for="fisioUrlInput">URL do Apps Script do Fisio</label>
+              <input id="fisioUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
+            </div>
+            <div class="field">
+              <label for="fisioTokenInput">Token do App Fisio</label>
+              <input id="fisioTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token de leitura do Fisio">
             </div>
             <label class="check-row" style="margin-bottom:10px;">
               <input id="fisioAutoSyncCheck" type="checkbox" checked>
               <span>Atualizar previsão do Fisio automaticamente ao abrir o app</span>
             </label>
-            <button type="button" class="btn" id="btnSyncFisioBackup" style="margin-bottom:4px;">Sincronizar Fisio Scarlet</button>
+            <button type="button" class="btn" id="btnSyncFisioBackup" style="width:100%;margin-bottom:4px;">Sincronizar Fisio Scarlet</button>
             <div id="fisioImportStatus" class="status-msg hidden"></div>
           </div>
         </section>
@@ -1881,7 +1935,6 @@
 
   <!-- Botão + sempre visível -->
   <button type="button" class="fab" id="btnOpenNewTx" aria-label="Novo lançamento">+</button>
-  <button type="button" class="fab fab-privacy" id="btnPrivacyToggle" data-toggle-values aria-label="Ocultar valores" title="Ocultar valores">🙈</button>
 
   <!-- Modal: Lançamento -->
   <div id="txModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
@@ -1900,6 +1953,10 @@
           </div>
         </div>
         <div class="field">
+          <label for="txAmount">Valor</label>
+          <input id="txAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+        </div>
+        <div class="field">
           <label for="txDescription" id="txDescriptionLabel">Nome da despesa</label>
           <input id="txDescription" class="input" type="text" maxlength="120" placeholder="Ex.: Mercado, Aluguel, Academia" list="txDescriptionList" autocomplete="off">
           <datalist id="txDescriptionList"></datalist>
@@ -1907,10 +1964,6 @@
             <div class="page-sub" style="margin:6px 0 4px;">Usados recentemente</div>
             <div id="txDescriptionSuggestions" class="desc-suggest"></div>
           </div>
-        </div>
-        <div class="field">
-          <label for="txAmount">Valor</label>
-          <input id="txAmount" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
         </div>
         <div class="field">
           <label for="txCategory">Categoria</label>
@@ -1949,7 +2002,8 @@
           <input id="txDate" class="input" type="date" required>
         </div>
         <div id="txFormError" class="status-msg err hidden"></div>
-        <div style="display:flex;gap:8px;margin-top:14px;">
+        <div class="modal-foot">
+          <button type="button" class="btn-ghost" id="btnCancelTxModal">Cancelar</button>
           <button type="submit" class="btn" style="flex:1;">Salvar</button>
         </div>
       </form>
@@ -2626,6 +2680,7 @@
         <button type="button" class="btn-sm" id="btnCloseMore">Fechar</button>
       </div>
       <div id="moreTabLinks"></div>
+      <button type="button" class="more-link privacy-inline" data-toggle-values>🙈 Ocultar valores</button>
       <button type="button" class="more-link" id="btnMoreInstall">📲 Instalar app no celular</button>
     </div>
   </div>
