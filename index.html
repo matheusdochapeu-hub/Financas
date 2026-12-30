@@ -980,6 +980,23 @@
       .owner-pills .pill-btn { padding: 6px 9px; font-size: 11px; }
     }
 
+    .subtab-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .investment-type { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line-soft); color: var(--text); font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .investment-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+    .investment-value-label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); }
+    .investment-values strong { display: block; margin-top: 2px; font-size: 15px; color: var(--text); }
+    .investment-profit.pos { color: var(--green-fg); }
+    .investment-profit.neg { color: var(--red-fg); }
+    .investment-profit.zero { color: var(--muted); }
+    .investment-goal { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+    .investment-goal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 12px; font-weight: 700; }
+    .investment-goal-head span { color: var(--muted); }
+    @media (max-width: 560px) {
+      .subtab-actions .btn { width: 100%; }
+      .investment-values { grid-template-columns: 1fr 1fr; }
+      .investment-values > :last-child { grid-column: 1 / -1; }
+    }
+
     .chart-ring { stroke: var(--line-soft); }
     .chart-muted { fill: var(--muted); }
     .chart-text { fill: var(--text); }
@@ -1256,11 +1273,58 @@
           <div class="top-row">
             <div>
               <h1 class="page-title serif">Metas</h1>
-              <div class="page-sub">Acompanhe objetivos, ritmo atual e histórico de aportes</div>
+              <div id="goalsSubtitle" class="page-sub">Acompanhe objetivos, ritmo atual e histórico de aportes</div>
             </div>
-            <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
+            <div class="owner-pills" role="tablist" aria-label="Visão de metas">
+              <button type="button" class="pill-btn active" data-goals-subtab="metas">Metas</button>
+              <button type="button" class="pill-btn" data-goals-subtab="investimentos">Investimentos</button>
+            </div>
           </div>
-          <div id="goalsList"></div>
+
+          <div id="goalsSub-metas">
+            <div class="subtab-actions">
+              <h2 class="card-title serif" style="margin:0;">Minhas metas</h2>
+              <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
+            </div>
+            <div id="goalsList"></div>
+          </div>
+
+          <div id="goalsSub-investimentos" class="hidden">
+            <div class="subtab-actions">
+              <h2 class="card-title serif" style="margin:0;">Meus investimentos</h2>
+              <button type="button" class="btn" id="btnOpenNewInvestment">Novo investimento</button>
+            </div>
+
+            <div id="investmentsSummaryShell" class="summary-shell hidden">
+              <div class="hero-free">
+                <div class="hero-label">Valor atual</div>
+                <div id="investmentsTotalValue" class="hero-value serif">R$ 0,00</div>
+                <div id="investmentsSummarySub" class="hero-daily"></div>
+              </div>
+              <div class="kpi-grid">
+                <div class="kpi-card orange">
+                  <div class="kpi-lbl">Total investido</div>
+                  <div id="investmentsInvestedTotal" class="kpi-val serif">R$ 0,00</div>
+                </div>
+                <div class="kpi-card green" id="investmentsProfitCard">
+                  <div class="kpi-lbl">Rendimento</div>
+                  <div id="investmentsProfit" class="kpi-val serif">R$ 0,00</div>
+                </div>
+                <div class="kpi-card yellow">
+                  <div class="kpi-lbl">Meta específica total</div>
+                  <div id="investmentsTargetTotal" class="kpi-val serif">R$ 0,00</div>
+                  <div id="investmentsTargetCount" class="kpi-sub"></div>
+                </div>
+                <div class="kpi-card green">
+                  <div class="kpi-lbl">Progresso das metas</div>
+                  <div id="investmentsProgressPct" class="kpi-val serif">0%</div>
+                  <div id="investmentsProgressText" class="kpi-sub"></div>
+                </div>
+              </div>
+            </div>
+
+            <div id="investmentsList"></div>
+          </div>
         </section>
 
         <!-- Tela: Contas -->
@@ -1704,7 +1768,7 @@
               <h2 class="card-title serif">Cópia de segurança</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Copia lançamentos, orçamentos e metas para a área de transferência. Tokens de nuvem nunca entram nesta cópia.
+              Copia lançamentos, orçamentos, metas e investimentos para a área de transferência. Tokens de nuvem nunca entram nesta cópia.
             </p>
             <button type="button" class="btn" id="btnCopyBackup">Copiar dados para a área de transferência</button>
             <div id="copyStatus" class="status-msg ok hidden"></div>
@@ -1947,6 +2011,57 @@
         </div>
         <div id="goalFormError" class="status-msg err hidden"></div>
         <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar meta</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Investimento -->
+  <div id="investmentModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="investmentModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="investmentModalTitle" class="card-title serif">Novo investimento</h2>
+        <button type="button" class="btn-sm" id="btnCloseInvestmentModal">Fechar</button>
+      </div>
+      <form id="investmentForm" novalidate>
+        <input type="hidden" id="investmentEditId">
+        <div class="field">
+          <label for="investmentName">Nome do investimento</label>
+          <input id="investmentName" class="input" type="text" maxlength="80" placeholder="Ex.: CDB 100% CDI, Tesouro Selic, PETR4" required>
+        </div>
+        <div class="field">
+          <label for="investmentType">Tipo</label>
+          <select id="investmentType" class="select"></select>
+        </div>
+        <div class="field">
+          <label for="investmentInstitution">Instituição financeira</label>
+          <input id="investmentInstitution" class="input" type="text" maxlength="80" placeholder="Ex.: Nubank, XP, Tesouro Nacional" required>
+        </div>
+        <div class="seg-row">
+          <div class="field">
+            <label for="investmentInvested">Valor investido</label>
+            <input id="investmentInvested" class="input" type="text" inputmode="decimal" placeholder="0,00" required autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="investmentCurrent">Valor atual</label>
+            <input id="investmentCurrent" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+          </div>
+        </div>
+        <div class="page-sub" style="margin-top:-4px;margin-bottom:10px;">Se o valor atual ficar em branco, usamos o valor investido.</div>
+        <div class="field">
+          <label for="investmentTarget">Meta específica</label>
+          <input id="investmentTarget" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+          <div class="page-sub">Opcional. Acompanha o progresso individual deste investimento.</div>
+        </div>
+        <div class="field">
+          <label>Titular</label>
+          <div class="seg-row-3">
+            <button type="button" class="seg-btn active" data-investment-owner="casal">Casal</button>
+            <button type="button" class="seg-btn" data-investment-owner="matheus">Matheus</button>
+            <button type="button" class="seg-btn" data-investment-owner="scarlet">Scarlet</button>
+          </div>
+        </div>
+        <div id="investmentFormError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar investimento</button>
       </form>
     </div>
   </div>

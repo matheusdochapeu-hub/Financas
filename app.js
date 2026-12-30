@@ -77,6 +77,7 @@
     modalType: 'expense',
     modalOwner: 'casal',
     goalOwner: 'casal',
+    investmentOwner: 'casal',
     billOwner: 'casal',
     moveType: 'deposit',
     benefitsCycle: null,
@@ -91,6 +92,7 @@
     lastQrInfo: null,
     storageBlocked: false,
     confirmDeleteGoalId: null,
+    confirmDeleteInvestmentId: null,
     confirmDeleteBillId: null,
     lastUndo: null,
     undoTimer: null,
@@ -99,6 +101,7 @@
     fisioSyncing: false,
     fisioError: '',
     faturaSubTab: 'faturas',
+    goalsSubTab: 'metas',
     faturaFilter: 'open',
     expandedFaturaMonths: null,
     selectedComboIndices: new Set(),
@@ -128,6 +131,7 @@
     const prefs = loadUiPrefs();
     if (prefs && typeof prefs.hideValues === 'boolean') ui.hideValues = prefs.hideValues;
     if (prefs && typeof prefs.faturaSubTab === 'string' && ['faturas', 'calc'].includes(prefs.faturaSubTab)) ui.faturaSubTab = prefs.faturaSubTab;
+    if (prefs && typeof prefs.goalsSubTab === 'string' && ['metas', 'investimentos'].includes(prefs.goalsSubTab)) ui.goalsSubTab = prefs.goalsSubTab;
     if (prefs && typeof prefs.gastosFiltersCollapsed === 'boolean') ui.gastosFiltersCollapsed = prefs.gastosFiltersCollapsed;
     else if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 899px)').matches) ui.gastosFiltersCollapsed = true;
     if (prefs && [3, 6, 12].includes(prefs.reportMonths)) ui.reportMonths = prefs.reportMonths;
@@ -185,6 +189,7 @@
       localStorage.setItem(UI_KEY, JSON.stringify({
         hideValues: ui.hideValues,
         faturaSubTab: ui.faturaSubTab,
+        goalsSubTab: ui.goalsSubTab,
         gastosFiltersCollapsed: ui.gastosFiltersCollapsed,
         reportMonths: ui.reportMonths,
         startTab: ui.startTab,
@@ -360,10 +365,12 @@
   }
 
   function applyMonthTint(theme) {
-    const shell = document.getElementById('summaryShell');
-    if (!shell) return;
     const month = C.MONTHS[ui.month] || C.MONTHS[0];
-    shell.style.setProperty('--month-tint', monthTintForTheme(month.tint, theme));
+    const tint = monthTintForTheme(month.tint, theme);
+    ['summaryShell', 'investmentsSummaryShell'].forEach((id) => {
+      const shell = document.getElementById(id);
+      if (shell) shell.style.setProperty('--month-tint', tint);
+    });
   }
 
   function applyAppearance() {
@@ -1301,6 +1308,143 @@
 
           ${confirmHtml}
           ${histHtml}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderGoalsView() {
+    const sub = ui.goalsSubTab === 'investimentos' ? 'investimentos' : 'metas';
+    document.querySelectorAll('[data-goals-subtab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.goalsSubtab === sub);
+    });
+    ['metas', 'investimentos'].forEach((key) => {
+      const el = document.getElementById(`goalsSub-${key}`);
+      if (el) el.classList.toggle('hidden', sub !== key);
+    });
+    const subtitle = document.getElementById('goalsSubtitle');
+    if (subtitle) {
+      subtitle.textContent = sub === 'investimentos'
+        ? 'Acompanhe CDBs, Tesouro Direto, ações e metas específicas'
+        : 'Acompanhe objetivos, ritmo atual e histórico de aportes';
+    }
+    if (sub === 'investimentos') renderInvestments();
+    else renderGoals();
+  }
+
+  function formatSignedBRL(cents) {
+    const safe = Number.isFinite(cents) ? Math.round(cents) : 0;
+    if (safe === 0) return C.formatBRL(0);
+    return (safe > 0 ? '+' : '−') + C.formatBRL(Math.abs(safe));
+  }
+
+  function renderInvestments() {
+    const summaryShell = document.getElementById('investmentsSummaryShell');
+    const list = document.getElementById('investmentsList');
+    const investments = (state.investments || [])
+      .filter((inv) => ui.ownerFilter === 'todos' || (inv.owner || 'casal') === ui.ownerFilter)
+      .slice()
+      .sort((a, b) => (b.amountCents || 0) - (a.amountCents || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+
+    if (!investments.length) {
+      if (summaryShell) summaryShell.classList.add('hidden');
+      list.innerHTML = '<div class="card"><div class="empty-txt">Nenhum investimento cadastrado ainda. Toque em "Novo investimento" para começar.</div></div>';
+      return;
+    }
+
+    const totalCurrent = investments.reduce((sum, inv) => sum + (inv.amountCents || 0), 0);
+    const totalInvested = investments.reduce((sum, inv) => sum + (inv.investedCents || 0), 0);
+    const totalProfit = totalCurrent - totalInvested;
+    const institutions = new Set(investments.map((inv) => String(inv.institution || '').trim().toLowerCase()).filter(Boolean)).size;
+    const targetItems = investments.filter((inv) => inv.targetCents > 0);
+    const totalTarget = targetItems.reduce((sum, inv) => sum + inv.targetCents, 0);
+    const targetCurrent = targetItems.reduce((sum, inv) => sum + (inv.amountCents || 0), 0);
+    const targetPct = totalTarget > 0 ? Math.min(100, (targetCurrent / totalTarget) * 100) : 0;
+
+    if (summaryShell) summaryShell.classList.remove('hidden');
+    document.getElementById('investmentsTotalValue').textContent = C.formatBRL(totalCurrent);
+    document.getElementById('investmentsSummarySub').textContent =
+      `${investments.length} investimento${investments.length === 1 ? '' : 's'} · ${institutions} instituiç${institutions === 1 ? 'ão' : 'ões'}`;
+    document.getElementById('investmentsInvestedTotal').textContent = C.formatBRL(totalInvested);
+    document.getElementById('investmentsProfit').textContent = formatSignedBRL(totalProfit);
+    const profitCard = document.getElementById('investmentsProfitCard');
+    if (profitCard) profitCard.className = `kpi-card ${totalProfit < 0 ? 'red' : 'green'}`;
+    document.getElementById('investmentsTargetTotal').textContent = C.formatBRL(totalTarget);
+    document.getElementById('investmentsTargetCount').textContent = targetItems.length
+      ? `${targetItems.length} investimento${targetItems.length === 1 ? '' : 's'} com meta`
+      : 'Nenhuma meta específica';
+    document.getElementById('investmentsProgressPct').textContent = totalTarget > 0 ? `${targetPct.toFixed(0)}%` : '—';
+    document.getElementById('investmentsProgressText').textContent = totalTarget > 0
+      ? `${C.formatBRL(targetCurrent)} de ${C.formatBRL(totalTarget)}`
+      : 'Nenhuma meta específica';
+
+    list.innerHTML = investments.map((inv) => {
+      const typeInfo = C.getInvestmentType(inv.type);
+      const ownerLabel = (C.OWNERS.find((o) => o.id === (inv.owner || 'casal')) || C.OWNERS[0]).label;
+      const invested = inv.investedCents || 0;
+      const current = inv.amountCents || 0;
+      const target = inv.targetCents || 0;
+      const profit = current - invested;
+      const profitClass = profit > 0 ? 'pos' : (profit < 0 ? 'neg' : 'zero');
+      const targetPct = target > 0 ? Math.min(100, (current / target) * 100) : 0;
+      const metaParts = [`<span class="investment-type">${C.escapeHtml(typeInfo.emoji)} ${C.escapeHtml(typeInfo.label)}</span>`];
+      if (inv.institution) metaParts.push(`Instituição: ${C.escapeHtml(inv.institution)}`);
+      metaParts.push(C.escapeHtml(ownerLabel));
+      const goalHtml = target > 0 ? `
+        <div class="investment-goal">
+          <div class="investment-goal-head">
+            <span>Meta específica</span>
+            <strong>${targetPct.toFixed(0)}%</strong>
+          </div>
+          <div class="page-sub" style="margin:0 0 6px;">${C.escapeHtml(C.formatBRL(current))} de ${C.escapeHtml(C.formatBRL(target))}</div>
+          <div class="bar-track"><div class="bar-fill" style="width:${targetPct.toFixed(1)}%;background:var(--accent)"></div></div>
+          ${targetPct >= 100 ? '<div class="page-sub" style="margin:6px 0 0;">Meta atingida.</div>' : ''}
+        </div>
+      ` : `
+        <div class="investment-goal">
+          <div class="page-sub" style="margin:0;">Sem meta específica para este investimento.</div>
+        </div>
+      `;
+      const confirmHtml = ui.confirmDeleteInvestmentId === inv.id ? `
+        <div class="confirm-box">
+          <div>Excluir o investimento "${C.escapeHtml(inv.name)}"?</div>
+          <div class="confirm-actions">
+            <button type="button" class="btn-sm danger" data-confirm-del-investment="${C.escapeHtml(inv.id)}">Confirmar exclusão</button>
+            <button type="button" class="btn-sm" data-cancel-del-investment="1">Cancelar</button>
+          </div>
+        </div>
+      ` : '';
+
+      return `
+        <div class="goal-card investment-card">
+          <div class="card-head" style="margin-bottom:6px;">
+            <div>
+              <h2 class="card-title serif">${C.escapeHtml(inv.name)}</h2>
+              <div class="page-sub" style="margin-top:2px;">${metaParts.join(' · ')}</div>
+            </div>
+            <div class="tx-actions">
+              <button type="button" class="btn-sm" data-edit-investment="${C.escapeHtml(inv.id)}">Editar</button>
+              <button type="button" class="btn-sm danger" data-ask-del-investment="${C.escapeHtml(inv.id)}">Excluir</button>
+            </div>
+          </div>
+
+          <div class="investment-values">
+            <div>
+              <span class="investment-value-label">Investido</span>
+              <strong class="serif">${C.escapeHtml(C.formatBRL(invested))}</strong>
+            </div>
+            <div>
+              <span class="investment-value-label">Valor atual</span>
+              <strong class="serif">${C.escapeHtml(C.formatBRL(current))}</strong>
+            </div>
+            <div>
+              <span class="investment-value-label">Rendimento</span>
+              <strong class="serif investment-profit ${profitClass}">${C.escapeHtml(formatSignedBRL(profit))}</strong>
+            </div>
+          </div>
+
+          ${goalHtml}
+          ${confirmHtml}
         </div>
       `;
     }).join('');
@@ -2959,7 +3103,7 @@
     });
 
     renderBudgets();
-    renderGoals();
+    renderGoalsView();
     renderBillsAndCalendar();
     renderBenefitsAndPurchases();
     renderScarletFisioCard();
@@ -2978,7 +3122,7 @@
     const fab = document.getElementById('btnOpenNewTx');
     if (fab) {
       const fabLabels = {
-        metas: 'Nova meta',
+        metas: ui.goalsSubTab === 'investimentos' ? 'Novo investimento' : 'Nova meta',
         contas: 'Nova conta',
         beneficios: 'Adicionar nota ou ler QR Code',
         faturas: 'Nova compra no cartão'
@@ -3417,6 +3561,47 @@
     document.querySelectorAll('[data-goal-owner]').forEach((b) => b.classList.toggle('active', b.dataset.goalOwner === ui.goalOwner));
     document.getElementById('goalModal').classList.remove('hidden');
     document.getElementById('goalName').focus();
+  }
+
+  function populateInvestmentTypes(selected) {
+    const sel = document.getElementById('investmentType');
+    if (!sel) return;
+    const current = C.getInvestmentType(selected || 'cdb').id;
+    sel.innerHTML = C.INVESTMENT_TYPES.map((t) =>
+      `<option value="${C.escapeHtml(t.id)}">${C.escapeHtml(t.emoji)} ${C.escapeHtml(t.label)}</option>`).join('');
+    sel.value = current;
+    rebuildChipSelect(sel);
+    syncChipSelect(sel);
+  }
+
+  function openInvestmentModal(investment) {
+    const errEl = document.getElementById('investmentFormError');
+    errEl.classList.add('hidden');
+    populateInvestmentTypes(investment ? investment.type : 'cdb');
+    if (investment) {
+      document.getElementById('investmentModalTitle').textContent = 'Editar investimento';
+      document.getElementById('investmentEditId').value = investment.id;
+      document.getElementById('investmentName').value = investment.name || '';
+      document.getElementById('investmentInstitution').value = investment.institution || '';
+      document.getElementById('investmentInvested').value = ((investment.investedCents || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('investmentCurrent').value = ((investment.amountCents || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('investmentTarget').value = investment.targetCents > 0
+        ? (investment.targetCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : '';
+      ui.investmentOwner = investment.owner || 'casal';
+    } else {
+      document.getElementById('investmentModalTitle').textContent = 'Novo investimento';
+      document.getElementById('investmentEditId').value = '';
+      document.getElementById('investmentName').value = '';
+      document.getElementById('investmentInstitution').value = '';
+      document.getElementById('investmentInvested').value = '';
+      document.getElementById('investmentCurrent').value = '';
+      document.getElementById('investmentTarget').value = '';
+      ui.investmentOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
+    }
+    document.querySelectorAll('[data-investment-owner]').forEach((b) => b.classList.toggle('active', b.dataset.investmentOwner === ui.investmentOwner));
+    document.getElementById('investmentModal').classList.remove('hidden');
+    document.getElementById('investmentName').focus();
   }
 
   function openGoalMoveModal(goalId, type, entry) {
@@ -4105,7 +4290,8 @@
 
   function handleFabClick() {
     if (ui.tab === 'metas') {
-      openGoalModal(null);
+      if (ui.goalsSubTab === 'investimentos') openInvestmentModal(null);
+      else openGoalModal(null);
       return;
     }
     if (ui.tab === 'contas') {
@@ -4449,6 +4635,42 @@
       if (delHist) {
         const [goalId, entryId] = delHist.dataset.delHist.split(':');
         deleteGoalHistoryEntry(goalId, entryId);
+        return;
+      }
+      const goalsSubBtn = e.target.closest('[data-goals-subtab]');
+      if (goalsSubBtn) {
+        const nextSub = goalsSubBtn.dataset.goalsSubtab;
+        if (nextSub === 'metas' || nextSub === 'investimentos') {
+          ui.goalsSubTab = nextSub;
+          saveUiPrefs();
+          render();
+        }
+        return;
+      }
+      const editInvestment = e.target.closest('[data-edit-investment]');
+      if (editInvestment) {
+        const inv = (state.investments || []).find((x) => x.id === editInvestment.dataset.editInvestment);
+        if (inv) openInvestmentModal(inv);
+        return;
+      }
+      const askDelInvestment = e.target.closest('[data-ask-del-investment]');
+      if (askDelInvestment) {
+        ui.confirmDeleteInvestmentId = askDelInvestment.dataset.askDelInvestment;
+        render();
+        return;
+      }
+      const cancelDelInvestment = e.target.closest('[data-cancel-del-investment]');
+      if (cancelDelInvestment) {
+        ui.confirmDeleteInvestmentId = null;
+        render();
+        return;
+      }
+      const confirmDelInvestment = e.target.closest('[data-confirm-del-investment]');
+      if (confirmDelInvestment) {
+        state.investments = (state.investments || []).filter((x) => x.id !== confirmDelInvestment.dataset.confirmDelInvestment);
+        ui.confirmDeleteInvestmentId = null;
+        saveState();
+        render();
         return;
       }
       const toggleBill = e.target.closest('[data-toggle-bill]');
@@ -5141,6 +5363,94 @@
       }
       saveState();
       document.getElementById('goalModal').classList.add('hidden');
+      render();
+    });
+
+    // Modal de investimento
+    document.getElementById('btnOpenNewInvestment').addEventListener('click', () => openInvestmentModal(null));
+    document.getElementById('btnCloseInvestmentModal').addEventListener('click', () => document.getElementById('investmentModal').classList.add('hidden'));
+    document.getElementById('investmentModal').addEventListener('click', (e) => {
+      if (e.target.id === 'investmentModal') document.getElementById('investmentModal').classList.add('hidden');
+    });
+    document.querySelectorAll('[data-investment-owner]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.investmentOwner = btn.dataset.investmentOwner;
+        document.querySelectorAll('[data-investment-owner]').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+    document.getElementById('investmentForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('investmentFormError');
+      const name = document.getElementById('investmentName').value.trim().slice(0, 80);
+      const type = C.getInvestmentType(document.getElementById('investmentType').value).id;
+      const institution = document.getElementById('investmentInstitution').value.trim().slice(0, 80);
+      const investedCents = C.parseBRL(document.getElementById('investmentInvested').value);
+      const rawCurrent = document.getElementById('investmentCurrent').value.trim();
+      const currentCents = rawCurrent ? C.parseBRL(rawCurrent) : investedCents;
+      const rawTarget = document.getElementById('investmentTarget').value.trim();
+      const cleanedTarget = rawTarget.replace(/R\$\s*/gi, '').replace(/\s+/g, '');
+      const targetCents = !rawTarget
+        ? 0
+        : (/^0+(?:[.,]0+)?$/.test(cleanedTarget) ? 0 : C.parseBRL(rawTarget));
+
+      if (!name) {
+        errEl.textContent = 'Informe o nome do investimento.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!institution) {
+        errEl.textContent = 'Informe a instituição financeira.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!investedCents) {
+        errEl.textContent = 'Informe o valor investido.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (rawCurrent && !currentCents) {
+        errEl.textContent = 'Valor atual inválido.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (rawTarget && targetCents === null) {
+        errEl.textContent = 'Meta específica inválida.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      state.investments = state.investments || [];
+      const owner = C.OWNERS.some((o) => o.id === ui.investmentOwner) ? ui.investmentOwner : 'casal';
+      const editId = document.getElementById('investmentEditId').value;
+      if (editId) {
+        const idx = state.investments.findIndex((inv) => inv.id === editId);
+        if (idx !== -1) {
+          state.investments[idx] = {
+            ...state.investments[idx],
+            name,
+            type,
+            institution,
+            investedCents,
+            amountCents: currentCents,
+            targetCents,
+            owner
+          };
+        }
+      } else {
+        state.investments.push({
+          id: 'inv_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+          name,
+          type,
+          institution,
+          investedCents,
+          amountCents: currentCents,
+          targetCents,
+          owner,
+          createdAt: Date.now()
+        });
+      }
+      saveState();
+      document.getElementById('investmentModal').classList.add('hidden');
       render();
     });
 

@@ -713,3 +713,29 @@ test('backup antigo sem histórico de descrições reaproveita os lançamentos',
   assert.ok(res.state.descriptionHistory.expense.includes('Mercado'));
   assert.ok(res.state.descriptionHistory.income.includes('Salário'));
 });
+
+test('investimentos: tipo, instituição, valores e meta específica sobrevivem ao backup', () => {
+  const state = C.createEmptyState();
+  assert.deepEqual(state.investments, []);
+  state.investments = [
+    { id: 'inv1', name: 'CDB 100% CDI', type: 'cdb', institution: 'Nubank', investedCents: 100000, amountCents: 120000, targetCents: 200000, owner: 'matheus', createdAt: 1 },
+    { id: 'inv2', name: 'PETR4', type: 'acoes', institution: 'XP', investedCents: 50000, amountCents: 45000, targetCents: 0, owner: 'scarlet', createdAt: 2 },
+    { id: 'inv3', name: 'Tesouro Selic', type: 'tipo-desconhecido', institution: 'Tesouro Nacional', investedCents: 30000, amountCents: 32000, targetCents: 50000, owner: 'owner-invalido', createdAt: 3 },
+    { id: 'inv4', name: 'Inválido', type: 'cdb', institution: 'Banco', investedCents: 0, amountCents: 1000, targetCents: 0, owner: 'casal' }
+  ];
+  const res = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.investments.length, 3);
+  const cdb = res.state.investments.find((i) => i.id === 'inv1');
+  assert.equal(cdb.institution, 'Nubank');
+  assert.equal(cdb.targetCents, 200000);
+  assert.equal(cdb.type, 'cdb');
+  const acoes = res.state.investments.find((i) => i.id === 'inv2');
+  assert.equal(acoes.targetCents, 0);
+  assert.equal(acoes.owner, 'scarlet');
+  const tesouro = res.state.investments.find((i) => i.id === 'inv3');
+  assert.equal(tesouro.type, 'outro');
+  assert.equal(tesouro.owner, 'casal');
+  assert.equal(C.getInvestmentType('cdb').label, 'CDB');
+  assert.equal(C.getInvestmentType('invalido').id, 'outro');
+});

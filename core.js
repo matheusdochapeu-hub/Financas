@@ -32,6 +32,19 @@
     { id: 'outras_rendas', label: 'Outras Rendas', color: '#689F38' }
   ];
 
+  const INVESTMENT_TYPES = [
+    { id: 'cdb', label: 'CDB', emoji: '🏦' },
+    { id: 'tesouro', label: 'Tesouro Direto', emoji: '🏛️' },
+    { id: 'acoes', label: 'Ações', emoji: '📈' },
+    { id: 'fii', label: 'FIIs', emoji: '🏢' },
+    { id: 'fundo', label: 'Fundos', emoji: '🧺' },
+    { id: 'lci_lca', label: 'LCI e LCA', emoji: '🌱' },
+    { id: 'poupanca', label: 'Poupança', emoji: '🐷' },
+    { id: 'previdencia', label: 'Previdência', emoji: '🛡️' },
+    { id: 'cripto', label: 'Cripto', emoji: '₿' },
+    { id: 'outro', label: 'Outro', emoji: '📌' }
+  ];
+
   const OWNERS = [
     { id: 'casal', label: 'Casal' },
     { id: 'matheus', label: 'Matheus' },
@@ -80,6 +93,7 @@
       transactions: [],
       budgets: {},
       goals: [],
+      investments: [],
       bills: [],
       billPayments: {},
       purchases: [],
@@ -270,6 +284,10 @@
   function getCategoryInfo(type, categoryId, state) {
     const list = getCategories(state, type);
     return list.find((c) => c.id === categoryId) || list[0];
+  }
+
+  function getInvestmentType(typeId) {
+    return INVESTMENT_TYPES.find((t) => t.id === typeId) || INVESTMENT_TYPES[INVESTMENT_TYPES.length - 1];
   }
 
   function getMonthKey(year, month) {
@@ -683,6 +701,35 @@
     return safe;
   }
 
+  function sanitizeInvestments(rawInvestments) {
+    if (!Array.isArray(rawInvestments)) return [];
+    const validOwners = new Set(OWNERS.map((o) => o.id));
+    const validTypes = new Set(INVESTMENT_TYPES.map((t) => t.id));
+    const safe = [];
+    for (const inv of rawInvestments) {
+      if (!inv || typeof inv !== 'object') continue;
+      if (!Number.isInteger(inv.amountCents) || inv.amountCents <= 0 || inv.amountCents > MAX_AMOUNT_CENTS) continue;
+      if (!Number.isInteger(inv.investedCents) || inv.investedCents <= 0 || inv.investedCents > MAX_AMOUNT_CENTS) continue;
+      const targetCents = Number.isInteger(inv.targetCents) && inv.targetCents > 0 && inv.targetCents <= MAX_AMOUNT_CENTS
+        ? inv.targetCents
+        : 0;
+      safe.push({
+        id: typeof inv.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(inv.id)
+          ? inv.id
+          : 'inv_' + Math.random().toString(36).slice(2, 10),
+        name: String(inv.name || 'Investimento').trim().slice(0, 80) || 'Investimento',
+        type: validTypes.has(inv.type) ? inv.type : 'outro',
+        institution: String(inv.institution || '').trim().slice(0, 80),
+        investedCents: inv.investedCents,
+        amountCents: inv.amountCents,
+        targetCents,
+        owner: validOwners.has(inv.owner) ? inv.owner : 'casal',
+        createdAt: Number.isFinite(inv.createdAt) ? inv.createdAt : Date.now()
+      });
+    }
+    return safe;
+  }
+
   function sanitizePurchases(rawList) {
     if (!Array.isArray(rawList)) return [];
     const safe = [];
@@ -1016,6 +1063,7 @@
     state.transactions = safeTransactions;
     state.budgets = sanitizeBudgets(clean.budgets, customCategories);
     state.goals = sanitizeGoals(clean.goals);
+    state.investments = sanitizeInvestments(clean.investments);
     state.bills = sanitizeBills(clean.bills, customCategories);
     state.billPayments = sanitizeBillPayments(clean.billPayments);
     state.purchases = sanitizePurchases(clean.purchases);
@@ -1127,6 +1175,7 @@
     MONTHS,
     EXPENSE_CATEGORIES,
     INCOME_CATEGORIES,
+    INVESTMENT_TYPES,
     OWNERS,
     PAYMENT_METHODS_TX,
     BILL_PRESETS,
@@ -1134,6 +1183,7 @@
     sanitizeCustomCategories,
     sanitizeCategoryEdits,
     sanitizeDescriptionHistory,
+    sanitizeInvestments,
     getCategories,
     setHideValues,
     isHidingValues,
@@ -1147,6 +1197,7 @@
     addDaysISO,
     formatDateBR,
     getCategoryInfo,
+    getInvestmentType,
     getMonthKey,
     filterTransactions,
     calcRemainingDays,
