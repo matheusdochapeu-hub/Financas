@@ -678,6 +678,7 @@
       const fCat = tx.type === 'expense' && F
         ? F.getItemCategory(F.ensureFaturasState(state), tx.description || cat.label, 'tx_' + tx.id, tx.spendCat || tx.category)
         : null;
+      const linkedBill = tx.billId ? (state.bills || []).find((b) => b.id === tx.billId) : null;
       const actionsHtml = showActions ? `
         <div class="tx-actions">
           <button type="button" class="btn-sm" data-edit-tx="${C.escapeHtml(tx.id)}">Editar</button>
@@ -692,6 +693,7 @@
             <div class="tx-meta">
               <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
               ${pmInfo ? `<span class="owner-tag">${C.escapeHtml(pmInfo.label)}</span>` : ''}
+              ${linkedBill ? `<button type="button" class="owner-tag bill-tag" data-open-bills-month="${C.escapeHtml(tx.billMonth || String(tx.date || '').slice(0, 7))}" data-open-bills-owner="${C.escapeHtml(linkedBill.owner || 'casal')}" title="Abrir em Contas">Conta fixa</button>` : ''}
               ${fCat ? `<button type="button" class="cat-chip" data-open-gasto-cat="extrato" data-cat-id="${C.escapeHtml(tx.id)}" data-cat-desc="${C.escapeHtml(tx.description || cat.label)}" data-cat-scope="tx_${C.escapeHtml(tx.id)}" style="${categoryChipStyle(fCat.color)}">${C.escapeHtml(fCat.emoji)} ${C.escapeHtml(fCat.label)}</button>` : ''}
               <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
               <span>${C.escapeHtml(dateBr)}</span>
@@ -937,11 +939,18 @@
       listBox.innerHTML = '<div class="tx-list">' + bills.map((b) => {
         const cat = C.getCategoryInfo('expense', b.category, state);
         const ownerLabel = (C.OWNERS.find((o) => o.id === (b.owner || 'casal')) || C.OWNERS[0]).label;
+        const linkedTx = b.payment && b.payment.txId
+          ? (state.transactions || []).find((t) => t.id === b.payment.txId)
+          : null;
+        const autoLinked = linkedTx && isBillGeneratedTransaction(linkedTx);
         const badgeCls = b.status === 'paid' ? 'ok' : b.status === 'overdue' ? 'over' : 'warn';
-        const toggleLabel = b.status === 'paid' ? 'Desmarcar' : 'Marcar paga';
+        const toggleLabel = b.status === 'paid' ? (linkedTx && !autoLinked ? 'Desvincular' : 'Desmarcar') : 'Marcar paga';
+        const paidInfo = b.payment && b.payment.date
+          ? `<span class="owner-tag bill-tag">${C.escapeHtml('Pago em ' + C.formatDateBR(b.payment.date))}</span>`
+          : '';
         const confirmHtml = ui.confirmDeleteBillId === b.id ? `
           <div class="confirm-box" style="width:100%;margin-top:8px;">
-            <div>Remover "${C.escapeHtml(b.name)}" dos próximos meses?</div>
+            <div>Remover "${C.escapeHtml(b.name)}" dos próximos meses? Os lançamentos já feitos continuam no extrato.</div>
             <div class="confirm-actions">
               <button type="button" class="btn-sm danger" data-confirm-del-bill="${C.escapeHtml(b.id)}">Confirmar</button>
               <button type="button" class="btn-sm" data-cancel-del-bill="1">Cancelar</button>
@@ -956,6 +965,7 @@
               <div class="tx-meta">
                 <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
                 <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
+                ${paidInfo}
                 <span>Dia ${b.effectiveDay}${b.variableAmount ? ' · valor variável' : ''}</span>
               </div>
             </div>
@@ -2770,6 +2780,112 @@
     if (input) input.placeholder = isIncome ? 'Ex.: Salário, Freela, Atendimento' : 'Ex.: Mercado, Aluguel, Academia';
   }
 
+  function isBillGeneratedTransaction(tx) {
+    return Boolean(tx && (tx.billAuto === true || /^tx_bill_/.test(String(tx.id || ''))));
+  }
+
+  function monthLabelFromKey(key) {
+    if (!/^\d{4}-\d{2}$/.test(String(key || ''))) return '';
+    const year = key.slice(0, 4);
+    const month = Number(key.slice(5, 7)) - 1;
+    return C.MONTHS[month] && C.MONTHS[month].name ? `${C.MONTHS[month].name} de ${year}` : '';
+  }
+
+  function getTxBillMonthForForm(originalTx, dateStr) {
+    if (originalTx && originalTx.billId && originalTx.billMonth && /^\d{4}-\d{2}$/.test(originalTx.billMonth)) {
+      return originalTx.billMonth;
+    }
+    return String(dateStr || '').slice(0, 7);
+  }
+
+  function getTxBeingEdited() {
+    const id = document.getElementById('txEditId').value;
+    return id ? (state.transactions || []).find((t) => t.id === id) || null : null;
+  }
+
+  function updateTxBillField() {
+    const section = document.getElementById('txBillSection');
+    const toggle = document.getElementById('txBillToggle');
+    const linkWrap = document.getElementById('txBillLinkWrap');
+    const hint = document.getElementById('txBillHint');
+    const select = document.getElementById('txBillSelect');
+    if (!section || !toggle || !linkWrap || !hint || !select) return;
+    const isExpense = ui.modalType === 'expense';
+    section.classList.toggle('hidden', !isExpense);
+    linkWrap.classList.toggle('hidden', !isExpense || !toggle.checked);
+    hint.classList.remove('bill-hint-warn');
+    if (!isExpense || !toggle.checked) {
+      hint.textContent = '';
+      return;
+    }
+    const originalTx = getTxBeingEdited();
+    const date = document.getElementById('txDate').value;
+    const billMonth = getTxBillMonthForForm(originalTx, date);
+    const monthLabel = monthLabelFromKey(billMonth);
+    const billId = select.value;
+    if (!billId || billId === '__new__') {
+      hint.textContent = monthLabel
+        ? `Será criada uma conta fixa com os dados do lançamento e o pagamento será marcado em ${monthLabel}.`
+        : 'Será criada uma conta fixa com os dados do lançamento.';
+      return;
+    }
+    const bill = (state.bills || []).find((b) => b.id === billId);
+    if (!bill) {
+      hint.textContent = 'Selecione a conta fixa que será vinculada.';
+      return;
+    }
+    const editId = document.getElementById('txEditId').value;
+    const existing = state.billPayments && state.billPayments[billMonth] && state.billPayments[billMonth][billId];
+    if (existing && existing.txId && existing.txId !== editId) {
+      hint.textContent = monthLabel
+        ? `Esta conta fixa já está marcada como paga em ${monthLabel} por outro lançamento.`
+        : 'Esta conta fixa já está marcada como paga por outro lançamento.';
+      hint.classList.add('bill-hint-warn');
+      return;
+    }
+    hint.textContent = monthLabel
+      ? `O lançamento será marcado como pago em "${bill.name}" no mês de ${monthLabel}.`
+      : `O lançamento será marcado como pago em "${bill.name}".`;
+  }
+
+  function populateTxBillSelect(selectedId, fallbackName) {
+    const select = document.getElementById('txBillSelect');
+    if (!select) return;
+    const bills = (state.bills || [])
+      .filter((b) => b && (b.active !== false || b.id === selectedId))
+      .slice()
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+    select.innerHTML = '<option value="__new__">Nova conta fixa</option>' +
+      bills.map((b) => `<option value="${C.escapeHtml(b.id)}">${C.escapeHtml(b.name || 'Conta fixa')}</option>`).join('');
+    let value = '__new__';
+    if (selectedId && bills.some((b) => b.id === selectedId)) {
+      value = selectedId;
+    } else {
+      const wanted = String(fallbackName || '').trim().toLowerCase();
+      if (wanted) {
+        const match = bills.find((b) => String(b.name || '').trim().toLowerCase() === wanted);
+        if (match) value = match.id;
+      }
+    }
+    select.value = value;
+    rebuildChipSelect(select);
+    syncChipSelect(select);
+    updateTxBillField();
+  }
+
+  function maybeAutoSelectTxBill() {
+    const select = document.getElementById('txBillSelect');
+    if (!select || select.value !== '__new__') return;
+    const name = document.getElementById('txDescription').value.trim().toLowerCase();
+    if (!name) return;
+    const match = (state.bills || []).find((b) =>
+      b && b.active !== false && String(b.name || '').trim().toLowerCase() === name);
+    if (match) {
+      select.value = match.id;
+      syncChipSelect(select);
+    }
+  }
+
   function openTxModal(tx) {
     document.getElementById('txFormError').classList.add('hidden');
     ui.txCategoryManual = Boolean(tx);
@@ -2795,9 +2911,12 @@
       populateModalCategories();
     }
 
+    document.getElementById('txBillToggle').checked = Boolean(tx && tx.billId);
+    populateTxBillSelect(tx && tx.billId ? tx.billId : '', tx ? (tx.description || '') : '');
     updateTxDescriptionLabel(ui.modalType);
     refreshTxDescriptionSuggestions();
     updateTxCategoryAutoHint();
+    updateTxBillField();
     document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === ui.modalType));
     document.querySelectorAll('[data-tx-owner]').forEach((b) => b.classList.toggle('active', b.dataset.txOwner === ui.modalOwner));
     document.getElementById('txModal').classList.remove('hidden');
@@ -2927,10 +3046,35 @@
     delete paidMap[billId];
     if (!Object.keys(paidMap).length) delete state.billPayments[monthKey];
     if (payment.txId) {
-      state.transactions = state.transactions.filter((t) => t.id !== payment.txId);
+      const txIdx = (state.transactions || []).findIndex((t) => t.id === payment.txId);
+      if (txIdx !== -1) {
+        const linkedTx = state.transactions[txIdx];
+        if (isBillGeneratedTransaction(linkedTx)) {
+          state.transactions.splice(txIdx, 1);
+        } else {
+          delete linkedTx.billId;
+          delete linkedTx.billMonth;
+        }
+      }
     }
     saveState();
     render();
+  }
+
+  function removeBillAndLinks(billId) {
+    state.bills = (state.bills || []).filter((b) => b.id !== billId);
+    state.billPayments = state.billPayments || {};
+    Object.keys(state.billPayments).forEach((monthKey) => {
+      const monthMap = state.billPayments[monthKey];
+      if (!monthMap || !monthMap[billId]) return;
+      delete monthMap[billId];
+      if (!Object.keys(monthMap).length) delete state.billPayments[monthKey];
+    });
+    (state.transactions || []).forEach((t) => {
+      if (t.billId !== billId) return;
+      delete t.billId;
+      delete t.billMonth;
+    });
   }
 
   function handleToggleBill(billId) {
@@ -3695,6 +3839,7 @@
       populateModalCategories('fisio_scarlet');
       document.getElementById('txDescription').value = `Atendimentos Fisio · comp. ${res.prevLabel || ''}`.trim();
       refreshTxDescriptionSuggestions();
+      updateTxBillField();
       const hint = document.getElementById('txCatAutoHint');
       if (hint && res.valor > 0) {
         hint.textContent = `Previsão vinda do Fisio · ${res.prevLabel}: ${formatBRLNumber(res.valor)} — digite o valor real recebido`;
@@ -3735,6 +3880,20 @@
       const privacyBtn = e.target.closest('[data-toggle-values]');
       if (privacyBtn) {
         togglePrivacyValues();
+        return;
+      }
+      const openBillLink = e.target.closest('[data-open-bills-month]');
+      if (openBillLink) {
+        const monthKey = openBillLink.dataset.openBillsMonth;
+        if (/^\d{4}-\d{2}$/.test(monthKey)) {
+          const billOwner = openBillLink.dataset.openBillsOwner || '';
+          ui.year = Number(monthKey.slice(0, 4));
+          ui.month = Number(monthKey.slice(5, 7)) - 1;
+          ui.tab = 'contas';
+          if (ui.ownerFilter !== 'todos' && billOwner && ui.ownerFilter !== billOwner) ui.ownerFilter = 'todos';
+          ui.confirmDeleteBillId = null;
+          render();
+        }
         return;
       }
       const periodStep = e.target.closest('[data-period-step]');
@@ -3863,7 +4022,7 @@
       }
       const confirmDelBill = e.target.closest('[data-confirm-del-bill]');
       if (confirmDelBill) {
-        state.bills = (state.bills || []).filter((b) => b.id !== confirmDelBill.dataset.confirmDelBill);
+        removeBillAndLinks(confirmDelBill.dataset.confirmDelBill);
         ui.confirmDeleteBillId = null;
         saveState();
         render();
@@ -4167,9 +4326,22 @@
         populatePaymentMethods(ui.modalType);
         populateModalCategories();
         updateTxCategoryAutoHint();
+        updateTxBillField();
       });
     });
-    document.getElementById('txDescription').addEventListener('input', updateTxCategoryAutoHint);
+    document.getElementById('txBillToggle').addEventListener('change', () => {
+      if (document.getElementById('txBillToggle').checked) maybeAutoSelectTxBill();
+      updateTxBillField();
+    });
+    document.getElementById('txBillSelect').addEventListener('change', updateTxBillField);
+    document.getElementById('txDate').addEventListener('change', updateTxBillField);
+    document.getElementById('txDescription').addEventListener('input', () => {
+      updateTxCategoryAutoHint();
+      if (document.getElementById('txBillToggle').checked) {
+        maybeAutoSelectTxBill();
+        updateTxBillField();
+      }
+    });
     document.getElementById('txDescriptionSuggestions').addEventListener('click', (e) => {
       const chip = e.target.closest('[data-desc-value]');
       if (!chip) return;
@@ -4213,20 +4385,104 @@
       }
 
       const editId = document.getElementById('txEditId').value;
+      const originalTx = editId ? state.transactions.find((t) => t.id === editId) : null;
+      if (editId && !originalTx) {
+        errEl.textContent = 'Lançamento não encontrado.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      const txId = editId || ('tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+      const wantsBill = ui.modalType === 'expense' && document.getElementById('txBillToggle').checked;
+      const billChoice = document.getElementById('txBillSelect').value || '__new__';
+      const billMonth = getTxBillMonthForForm(originalTx, date);
+      let targetBillId = '';
+      let createNewBill = false;
+
+      if (wantsBill) {
+        if (!/^\d{4}-\d{2}$/.test(billMonth)) {
+          errEl.textContent = 'Informe uma data válida para vincular a conta fixa.';
+          errEl.classList.remove('hidden');
+          return;
+        }
+        if (billChoice === '__new__') {
+          if (!description) {
+            errEl.textContent = 'Informe o nome da despesa para criar a conta fixa.';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          createNewBill = true;
+          targetBillId = 'bill_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        } else {
+          const bill = (state.bills || []).find((b) => b.id === billChoice);
+          if (!bill) {
+            errEl.textContent = 'Conta fixa não encontrada.';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          const existingPayment = state.billPayments && state.billPayments[billMonth] && state.billPayments[billMonth][bill.id];
+          if (existingPayment && existingPayment.txId && existingPayment.txId !== txId) {
+            errEl.textContent = 'Esta conta fixa já está marcada como paga neste mês por outro lançamento.';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          targetBillId = bill.id;
+        }
+      }
+
+      if (wantsBill && createNewBill) {
+        state.bills = state.bills || [];
+        const dueDay = Math.min(31, Math.max(1, Number(date.slice(8, 10)) || 1));
+        state.bills.push({
+          id: targetBillId,
+          name: description.slice(0, 80),
+          amountCents,
+          dueDay,
+          category,
+          owner: ui.modalOwner,
+          variableAmount: false,
+          startMonth: billMonth,
+          active: true,
+          createdAt: Date.now()
+        });
+      }
+
+      if (originalTx && originalTx.billId) {
+        const oldBillId = originalTx.billId;
+        const oldBillMonth = originalTx.billMonth || String(originalTx.date || '').slice(0, 7);
+        const sameLink = wantsBill && targetBillId === oldBillId && oldBillMonth === billMonth;
+        if (!sameLink) {
+          const oldMap = state.billPayments && state.billPayments[oldBillMonth];
+          if (oldMap && oldMap[oldBillId] && (!oldMap[oldBillId].txId || oldMap[oldBillId].txId === txId)) {
+            delete oldMap[oldBillId];
+            if (!Object.keys(oldMap).length) delete state.billPayments[oldBillMonth];
+          }
+        }
+      }
+
+      if (wantsBill && targetBillId) {
+        state.billPayments = state.billPayments || {};
+        state.billPayments[billMonth] = state.billPayments[billMonth] || {};
+        state.billPayments[billMonth][targetBillId] = { txId, amountCents, date };
+      }
+
       if (editId) {
         const idx = state.transactions.findIndex((t) => t.id === editId);
         if (idx !== -1) {
           const prev = state.transactions[idx];
-          state.transactions[idx] = { ...prev, type: ui.modalType, amountCents, category, owner: ui.modalOwner, description, date, ...(paymentMethod ? { paymentMethod } : {}) };
-          if (!paymentMethod) delete state.transactions[idx].paymentMethod;
-          if (prev.billId && prev.billMonth && state.billPayments && state.billPayments[prev.billMonth] && state.billPayments[prev.billMonth][prev.billId]) {
-            state.billPayments[prev.billMonth][prev.billId].amountCents = amountCents;
-            state.billPayments[prev.billMonth][prev.billId].date = date;
+          const next = { ...prev, type: ui.modalType, amountCents, category, owner: ui.modalOwner, description, date, ...(paymentMethod ? { paymentMethod } : {}) };
+          if (!paymentMethod) delete next.paymentMethod;
+          if (wantsBill && targetBillId) {
+            next.billId = targetBillId;
+            next.billMonth = billMonth;
+          } else {
+            delete next.billId;
+            delete next.billMonth;
           }
+          state.transactions[idx] = next;
         }
       } else {
-        state.transactions.push({
-          id: 'tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        const next = {
+          id: txId,
           type: ui.modalType,
           amountCents,
           category,
@@ -4235,7 +4491,12 @@
           date,
           ...(paymentMethod ? { paymentMethod } : {}),
           createdAt: Date.now()
-        });
+        };
+        if (wantsBill && targetBillId) {
+          next.billId = targetBillId;
+          next.billMonth = billMonth;
+        }
+        state.transactions.push(next);
       }
 
       const [y, m] = date.split('-').map(Number);
