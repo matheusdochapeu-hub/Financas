@@ -193,6 +193,8 @@
       useBudget: true,
       extraItems: [],
       simItems: [],
+      deletedSimKeys: {},
+      deletedExtraKeys: {},
       overrides: {},
       monthStatus: {},
       purchHist: [],
@@ -215,6 +217,8 @@
         profile: { ...d.profile, ...(state.faturas.profile || {}) },
         extraItems: Array.isArray(state.faturas.extraItems) ? state.faturas.extraItems : [],
         simItems: Array.isArray(state.faturas.simItems) ? state.faturas.simItems : [],
+        deletedSimKeys: state.faturas.deletedSimKeys && typeof state.faturas.deletedSimKeys === 'object' && !Array.isArray(state.faturas.deletedSimKeys) ? state.faturas.deletedSimKeys : {},
+        deletedExtraKeys: state.faturas.deletedExtraKeys && typeof state.faturas.deletedExtraKeys === 'object' && !Array.isArray(state.faturas.deletedExtraKeys) ? state.faturas.deletedExtraKeys : {},
         overrides: state.faturas.overrides && typeof state.faturas.overrides === 'object' ? state.faturas.overrides : {},
         monthStatus: state.faturas.monthStatus && typeof state.faturas.monthStatus === 'object' ? state.faturas.monthStatus : {},
         purchHist: Array.isArray(state.faturas.purchHist) ? state.faturas.purchHist : [],
@@ -225,6 +229,7 @@
         categoryEdits: state.faturas.categoryEdits && typeof state.faturas.categoryEdits === 'object' && !Array.isArray(state.faturas.categoryEdits) ? state.faturas.categoryEdits : {}
       };
     }
+    dedupeSimItems(state.faturas);
     return state.faturas;
   }
 
@@ -327,10 +332,147 @@
     return round2(getMonthItems(faturas, mIdx).reduce((s, it) => s + (Number(it.val) || 0), 0));
   }
 
+  function simItemKey(it) {
+    if (!it || typeof it !== 'object') return '';
+    const nd = normalizeDesc(it.d != null ? it.d : it.desc);
+    const val = round2(it.v != null ? it.v : it.val);
+    const de = Number(it.de) || 1;
+    const ate = Number(it.ate) || de;
+    return `${nd}|${val}|${de}|${ate}`;
+  }
+
+  function simItemLooseKey(it) {
+    if (!it || typeof it !== 'object') return '';
+    const nd = normalizeDesc(it.d != null ? it.d : it.desc);
+    const val = round2(it.v != null ? it.v : it.val);
+    return `${nd}|${val}`;
+  }
+
+  function simGroupKey(grp) {
+    const ng = normalizeDesc(grp);
+    return ng ? `grp:${ng}` : '';
+  }
+
+  function extraItemKey(it) {
+    if (!it || typeof it !== 'object') return '';
+    const nd = normalizeDesc(it.desc != null ? it.desc : it.d);
+    const val = round2(it.val != null ? it.val : it.v);
+    const de = Number(it.de) || 1;
+    const ate = Number(it.ate) || de;
+    return `${nd}|${val}|${de}|${ate}`;
+  }
+
+  function isSimDeleted(faturas, it) {
+    const del = faturas && faturas.deletedSimKeys;
+    if (!del || typeof del !== 'object' || !it) return false;
+    const exact = simItemKey(it);
+    const loose = simItemLooseKey(it);
+    const grp = simGroupKey(it.group || it.d || it.desc);
+    if (exact && del[exact]) return true;
+    if (loose && del[loose]) return true;
+    if (grp && del[grp]) return true;
+    const de = Number(it.de) || 1;
+    const ate = Number(it.ate) || de;
+    if (de === ate) {
+      const nd = normalizeDesc(it.d != null ? it.d : it.desc);
+      const val = round2(it.v != null ? it.v : it.val);
+      if (del[`${nd}|${val}|${de}|${de}`]) return true;
+    }
+    return false;
+  }
+
+  function isSimCoveredByExtra(faturas, it) {
+    const extras = (faturas && Array.isArray(faturas.extraItems)) ? faturas.extraItems : [];
+    if (!extras.length || !it) return false;
+    const nd = normalizeDesc(it.d != null ? it.d : it.desc);
+    const val = round2(it.v != null ? it.v : it.val);
+    const de = Number(it.de) || 1;
+    const ate = Number(it.ate) || de;
+    if (ate < de || ate - de > 48) return false;
+    for (let m = de; m <= ate; m++) {
+      const covered = extras.some((ex) => {
+        if (!ex) return false;
+        const exDe = Number(ex.de) || 1;
+        const exAte = Number(ex.ate) || exDe;
+        return m >= exDe && m <= exAte && normalizeDesc(ex.desc) === nd && Math.abs(round2(ex.val) - val) < 0.01;
+      });
+      if (!covered) return false;
+    }
+    return true;
+  }
+
+  // Remove simulados já excluídos (lápides), já confirmados em extraItems ou duplicados.
+  function dedupeSimItems(faturas) {
+    if (!faturas || !Array.isArray(faturas.simItems) || !faturas.simItems.length) return 0;
+    const before = faturas.simItems.length;
+    const out = [];
+    const seenExact = new Set();
+    for (const s of faturas.simItems) {
+      if (!s || !s.d) continue;
+      if (isSimDeleted(faturas, s)) continue;
+      if (isSimCoveredByExtra(faturas, s)) continue;
+      const de = Number(s.de) || 1;
+      const ate = Number(s.ate) || de;
+      const exact = simItemKey(s);
+      if (seenExact.has(exact)) continue;
+      // Evita duplicata quando já existe simulado idêntico (mesmo nome normalizado e valor) cobrindo o mesmo intervalo
+      const nd = normalizeDesc(s.d);
+      const val = round2(s.v);
+      const coveredByExisting = out.some((ex) => {
+        const exDe = Number(ex.de) || 1;
+        const exAte = Number(ex.ate) || exDe;
+        return normalizeDesc(ex.d) === nd && Math.abs(round2(ex.v) - val) < 0.01 && exDe <= de && exAte >= ate;
+      });
+      if (coveredByExisting) continue;
+      seenExact.add(exact);
+      out.push(s);
+    }
+    faturas.simItems = out;
+    return before - out.length;
+  }
+
+  // Exclui todas as ocorrências equivalentes de um simulado e grava lápides para impedir reaparecimento.
+  function deleteSimItems(faturas, simGroup, targetDesc, targetVal) {
+    if (!faturas || !Array.isArray(faturas.simItems)) return { removed: [], addedKeys: [] };
+    if (!faturas.deletedSimKeys || typeof faturas.deletedSimKeys !== 'object') faturas.deletedSimKeys = {};
+    const normGrp = normalizeDesc(simGroup);
+    const normDesc = normalizeDesc(targetDesc);
+    const hasVal = targetVal !== undefined && targetVal !== null && targetVal !== '' && Number.isFinite(Number(targetVal));
+    const valNum = hasVal ? round2(targetVal) : null;
+
+    const removed = [];
+    const kept = [];
+    for (const s of faturas.simItems) {
+      if (!s) continue;
+      const sGrp = s.group || s.d || '';
+      const sameGrp = Boolean(simGroup) && (sGrp === simGroup || (normGrp && normalizeDesc(sGrp) === normGrp));
+      const sameItem = Boolean(normDesc) && normalizeDesc(s.d) === normDesc && (!hasVal || Math.abs(round2(s.v) - valNum) < 0.01);
+      if (sameGrp || sameItem) removed.push(s);
+      else kept.push(s);
+    }
+    faturas.simItems = kept;
+
+    const now = Date.now();
+    const addedKeys = [];
+    const mark = (k) => {
+      if (!k || faturas.deletedSimKeys[k]) return;
+      faturas.deletedSimKeys[k] = now;
+      addedKeys.push(k);
+    };
+    if (simGroup) mark(simGroupKey(simGroup));
+    removed.forEach((s) => {
+      mark(simItemKey(s));
+      mark(simItemLooseKey(s));
+      mark(simGroupKey(s.group || s.d));
+    });
+    return { removed, addedKeys };
+  }
+
   // Converte itens simulados de um mês específico em lançamentos reais (extraItems).
   function confirmSimItems(faturas, mIdx, targetDesc, targetGroup) {
     if (!faturas || !Array.isArray(faturas.simItems) || !faturas.simItems.length) return 0;
     if (!Array.isArray(faturas.extraItems)) faturas.extraItems = [];
+    if (!faturas.deletedSimKeys || typeof faturas.deletedSimKeys !== 'object') faturas.deletedSimKeys = {};
     const nextSim = [];
     let moved = 0;
     let stopSingle = false;
@@ -343,14 +485,28 @@
       const matchDesc = targetDesc == null || s.d === targetDesc;
       const matchGroup = targetGroup == null || grp === targetGroup;
       if (!stopSingle && inMonth && matchDesc && matchGroup) {
-        faturas.extraItems.push({
-          desc: String(s.d || 'Item confirmado').slice(0, 120),
-          val: round2(s.v),
-          de: mIdx,
-          ate: mIdx,
-          tag: 'extra',
-          isExtra: true
-        });
+        const descStr = String(s.d || 'Item confirmado').slice(0, 120);
+        const valNum = round2(s.v);
+        const dupExtra = faturas.extraItems.some((ex) =>
+          ex && normalizeDesc(ex.desc) === normalizeDesc(descStr) &&
+          Math.abs(round2(ex.val) - valNum) < 0.01 &&
+          Number(ex.de) === mIdx && Number(ex.ate) === mIdx
+        );
+        if (!dupExtra) {
+          faturas.extraItems.push({
+            desc: descStr,
+            val: valNum,
+            de: mIdx,
+            ate: mIdx,
+            tag: 'extra',
+            isExtra: true
+          });
+        }
+        const monthKey = `${normalizeDesc(descStr)}|${valNum}|${mIdx}|${mIdx}`;
+        faturas.deletedSimKeys[monthKey] = Date.now();
+        if (de === mIdx && ate === mIdx) {
+          faturas.deletedSimKeys[simItemKey(s)] = Date.now();
+        }
         if (de < mIdx) nextSim.push({ ...s, de, ate: mIdx - 1 });
         if (ate > mIdx) nextSim.push({ ...s, de: mIdx + 1, ate });
         moved++;
@@ -831,20 +987,32 @@
         if (Number.isFinite(Number(parsed.profile[k]))) f.profile[k] = Number(parsed.profile[k]);
       });
     }
+    if (parsed.deletedSimKeys && typeof parsed.deletedSimKeys === 'object' && !Array.isArray(parsed.deletedSimKeys)) {
+      Object.assign(f.deletedSimKeys, parsed.deletedSimKeys);
+    }
+    if (parsed.deletedExtraKeys && typeof parsed.deletedExtraKeys === 'object' && !Array.isArray(parsed.deletedExtraKeys)) {
+      Object.assign(f.deletedExtraKeys, parsed.deletedExtraKeys);
+    }
     if (Array.isArray(parsed.extraItems)) {
       parsed.extraItems.forEach((it) => {
         if (!it || !it.desc) return;
-        const dup = f.extraItems.some((c) => c.desc === it.desc && c.de === it.de && c.ate === it.ate && Math.abs(c.val - it.val) < 0.01);
-        if (!dup) f.extraItems.push({ desc: String(it.desc).slice(0, 120), val: round2(it.val), de: Number(it.de) || 1, ate: Number(it.ate) || 1, tag: it.tag || 'extra', isExtra: true });
+        const cand = { desc: String(it.desc).slice(0, 120), val: round2(it.val), de: Number(it.de) || 1, ate: Number(it.ate) || 1, tag: it.tag || 'extra', isExtra: true };
+        if (f.deletedExtraKeys[extraItemKey(cand)]) return;
+        const dup = f.extraItems.some((c) => normalizeDesc(c.desc) === normalizeDesc(cand.desc) && Number(c.de) === cand.de && Number(c.ate) === cand.ate && Math.abs(round2(c.val) - cand.val) < 0.01);
+        if (!dup) f.extraItems.push(cand);
       });
     }
     if (Array.isArray(parsed.simItems)) {
       parsed.simItems.forEach((it) => {
         if (!it || !it.d) return;
-        const dup = f.simItems.some((c) => c.d === it.d && c.de === it.de && Math.abs(c.v - it.v) < 0.01);
-        if (!dup) f.simItems.push({ d: String(it.d).slice(0, 120), v: round2(it.v), de: Number(it.de) || 1, ate: Number(it.ate) || 1, group: it.group || '', tag: 'sim' });
+        const cand = { d: String(it.d).slice(0, 120), v: round2(it.v), de: Number(it.de) || 1, ate: Number(it.ate) || 1, group: it.group || '', tag: 'sim' };
+        if (isSimDeleted(f, cand)) return;
+        if (isSimCoveredByExtra(f, cand)) return;
+        const dup = f.simItems.some((c) => normalizeDesc(c.d) === normalizeDesc(cand.d) && Number(c.de) === cand.de && Number(c.ate) === cand.ate && Math.abs(round2(c.v) - cand.v) < 0.01);
+        if (!dup) f.simItems.push(cand);
       });
     }
+    dedupeSimItems(f);
     if (parsed.overrides && typeof parsed.overrides === 'object') {
       Object.assign(f.overrides, parsed.overrides);
     }
@@ -909,6 +1077,11 @@
     overKey,
     getMonthItems,
     getMonthTotal,
+    simItemKey,
+    simItemLooseKey,
+    extraItemKey,
+    dedupeSimItems,
+    deleteSimItems,
     confirmSimItems,
     normalizeDesc,
     extractInstallmentInfo,

@@ -8,6 +8,19 @@
 
 ---
 
+## [2026-12-30 13:30] - Backup instantâneo silencioso, persistência do e-mail ao atualizar e correção de simulados duplicados (`financas-pwa-v45`)
+
+### Alterações
+- **Backup instantâneo e silencioso (`app.js`):** debounce de `scheduleCloudSync` reduzido de `2000ms` para `80ms` (e re-enfileiramento de `50ms`), sem exibir notificações nem bloquear o botão durante envios automáticos; adicionado `pendingLocalPush` persistido em `localStorage` e `flushPendingCloudBackup()` no `pagehide` e `visibilitychange` (`keepalive: true`) para garantir envio mesmo ao recarregar/fechar a aba na sequência.
+- **Persistência do e-mail da Scarlet ao atualizar (`app.js`):** campos de e-mail de alerta (`billAlertEmailMatheus`, `billAlertEmailScarlet`, `billAlertEmailInput`) agora salvam imediatamente no evento `input` (assim que o e-mail é válido) e no `blur`/`change`; `hasMeaningfulData` inclui `billAlerts`, `investments` e `budgets`; no `open`/`resume`, quando `pendingLocalPush === true`, o app envia primeiro para a planilha antes de qualquer pull, impedindo que alterações recém-salvas sumam ao dar F5.
+- **Cartões — Simulados duplicados e reaparecendo (`faturas.js`, `core.js`, `app.js`):**
+  - Desativada a reimportação automática das planilhas legadas (`Faturas` arquivado e `Maracaju`) em `syncAllSources(true)` ao abrir o app (mantendo apenas o App Fisio da Scarlet automático e os botões manuais na aba Backup).
+  - Adicionadas lápides persistentes `deletedSimKeys` e `deletedExtraKeys` em `state.faturas` (sanitizadas e preservadas no backup).
+  - Criadas `F.dedupeSimItems(faturas)` (remove duplicatas normalizadas e itens já confirmados em `extraItems` automaticamente ao carregar e restaurar backup) e `F.deleteSimItems(faturas, simGroup, desc, val)` (exclui todas as cópias equivalentes de uma vez e registra lápides para impedir reaparecimento mesmo em importação manual futura).
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v45`; **44/44 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 12:04] - Alertas diários para Matheus e Scarlet na aba Backup e configurações (`financas-pwa-v44`)
 
 ### Alterações

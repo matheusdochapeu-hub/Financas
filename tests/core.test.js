@@ -1335,3 +1335,65 @@ test('Alertas diários para Matheus e Scarlet: configuração na aba Backup, esc
   }, 'own_and_casal');
   assert.deepEqual(Array.from(filtered.dueTomorrow, (b) => b.id), ['1', '2']);
 });
+
+test('Cartões: remove simulados duplicados e impede reaparecimento após excluir ou confirmar', () => {
+  const state = C.createEmptyState();
+  const f = F.ensureFaturasState(state);
+  f.simItems = [
+    { d: 'Sofá Novo 1/3', v: 450.00, de: 4, ate: 6, group: 'Sofa', tag: 'sim' },
+    { d: 'Sofa Novo 1/3', v: 450.00, de: 4, ate: 6, group: '', tag: 'sim' },
+    { d: 'Cadeira', v: 200.00, de: 4, ate: 4, group: 'Cadeira', tag: 'sim' }
+  ];
+
+  // Deduplicação limpa a cópia repetida automaticamente
+  const cleaned = F.dedupeSimItems(f);
+  assert.equal(cleaned, 1);
+  assert.equal(f.simItems.length, 2);
+
+  // Excluir 'Sofa' remove e grava lápides
+  const delRes = F.deleteSimItems(f, 'Sofa', 'Sofá Novo 1/3', 450.00);
+  assert.equal(delRes.removed.length, 1);
+  assert.equal(f.simItems.length, 1);
+  assert.ok(Object.keys(f.deletedSimKeys).length > 0);
+
+  // Reimportar backup antigo do Faturas NÃO ressuscita o simulado excluído
+  const merged = F.mergeFaturasBackupPayload(state, {
+    simItems: [
+      { d: 'Sofá Novo 1/3', v: 450.00, de: 4, ate: 6, group: 'Sofa', tag: 'sim' },
+      { d: 'Cadeira', v: 200.00, de: 4, ate: 4, group: 'Cadeira', tag: 'sim' }
+    ]
+  });
+  assert.equal(merged.ok, true);
+  assert.equal(merged.state.faturas.simItems.length, 1);
+  assert.equal(merged.state.faturas.simItems[0].d, 'Cadeira');
+
+  // Backup/restore preserva deletedSimKeys e continua bloqueando o item excluído
+  const reloaded = C.validateBackupPayload(JSON.stringify(merged.state));
+  assert.equal(reloaded.ok, true);
+  assert.equal(reloaded.state.faturas.simItems.length, 1);
+  assert.ok(Object.keys(reloaded.state.faturas.deletedSimKeys).length > 0);
+
+  // Confirmar 'Cadeira' no mês 4 move para extraItems e reimportar do Faturas não duplica
+  assert.equal(F.confirmSimItems(reloaded.state.faturas, 4, 'Cadeira', 'Cadeira'), 1);
+  assert.equal(reloaded.state.faturas.simItems.length, 0);
+  const mergedAgain = F.mergeFaturasBackupPayload(reloaded.state, {
+    simItems: [{ d: 'Cadeira', v: 200.00, de: 4, ate: 4, group: 'Cadeira', tag: 'sim' }]
+  });
+  assert.equal(mergedAgain.state.faturas.simItems.length, 0);
+});
+
+test('Backup instantâneo silencioso, persistência do e-mail ao atualizar e proteção contra auto-import do Faturas', () => {
+  const root = path.resolve(__dirname, '..');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+
+  // Debounce instantâneo (<= 150ms), flag pendingLocalPush e flush no pagehide/visibilitychange
+  assert.match(app, /scheduleCloudSync\(80\)/);
+  assert.match(app, /pendingLocalPush:\s*true/);
+  assert.match(app, /window\.addEventListener\('pagehide',\s*flushPendingCloudBackup\)/);
+
+  // Campos de e-mail salvam já no evento input e blur
+  assert.match(app, /billAlertEmailScarlet.*el\.addEventListener\('input'/s);
+
+  // syncAllSources em modo silencioso não reimporta Faturas/Maracaju automaticamente
+  assert.match(app, /if\s*\(!silent\s*&&\s*cfg\.faturasUrl\s*&&\s*cfg\.faturasToken\)/);
+});

@@ -1318,6 +1318,8 @@
       useBudget: raw.useBudget !== false,
       extraItems: [],
       simItems: [],
+      deletedSimKeys: {},
+      deletedExtraKeys: {},
       overrides: {},
       monthStatus: {},
       purchHist: [],
@@ -1346,15 +1348,46 @@
         });
       }
     }
+    const normFatDesc = (s) => String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (raw.deletedSimKeys && typeof raw.deletedSimKeys === 'object' && !Array.isArray(raw.deletedSimKeys)) {
+      for (const k of Object.keys(raw.deletedSimKeys).slice(0, 1000)) {
+        if (k && raw.deletedSimKeys[k]) out.deletedSimKeys[String(k).slice(0, 180)] = Number(raw.deletedSimKeys[k]) || 1;
+      }
+    }
+    if (raw.deletedExtraKeys && typeof raw.deletedExtraKeys === 'object' && !Array.isArray(raw.deletedExtraKeys)) {
+      for (const k of Object.keys(raw.deletedExtraKeys).slice(0, 1000)) {
+        if (k && raw.deletedExtraKeys[k]) out.deletedExtraKeys[String(k).slice(0, 180)] = Number(raw.deletedExtraKeys[k]) || 1;
+      }
+    }
     if (Array.isArray(raw.simItems)) {
+      const seenSim = new Set();
       for (const it of raw.simItems.slice(0, 500)) {
         if (!it || typeof it !== 'object' || !it.d) continue;
+        const dStr = String(it.d).slice(0, 120);
+        const vNum = round2(it.v);
+        const deNum = Number.isFinite(Number(it.de)) ? Number(it.de) : 1;
+        const ateNum = Number.isFinite(Number(it.ate)) ? Number(it.ate) : 1;
+        const grpStr = String(it.group || '').slice(0, 80);
+        const nd = normFatDesc(dStr);
+        const ng = normFatDesc(grpStr || dStr);
+        const exactKey = `${nd}|${vNum}|${deNum}|${ateNum}`;
+        const looseKey = `${nd}|${vNum}`;
+        const grpKey = ng ? `grp:${ng}` : '';
+        if (out.deletedSimKeys[exactKey] || out.deletedSimKeys[looseKey] || (grpKey && out.deletedSimKeys[grpKey])) continue;
+        if (seenSim.has(exactKey)) continue;
+        seenSim.add(exactKey);
         out.simItems.push({
-          d: String(it.d).slice(0, 120),
-          v: round2(it.v),
-          de: Number.isFinite(Number(it.de)) ? Number(it.de) : 1,
-          ate: Number.isFinite(Number(it.ate)) ? Number(it.ate) : 1,
-          group: String(it.group || '').slice(0, 80),
+          d: dStr,
+          v: vNum,
+          de: deNum,
+          ate: ateNum,
+          group: grpStr,
           tag: 'sim'
         });
       }

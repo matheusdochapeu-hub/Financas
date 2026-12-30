@@ -206,6 +206,13 @@
       const res = C.validateBackupPayload(raw);
       const loaded = res.ok ? res.state : C.createEmptyState();
       syncLegacyCustomCategories(loaded);
+      if (F && loaded.faturas) {
+        const cleaned = F.dedupeSimItems(loaded.faturas);
+        if (cleaned > 0) {
+          try { localStorage.setItem(DATA_KEY, JSON.stringify(loaded)); } catch (_) {}
+          saveCloudPatch({ pendingLocalPush: true });
+        }
+      }
       return loaded;
     } catch {
       ui.storageBlocked = true;
@@ -223,7 +230,12 @@
       ui.storageBlocked = true;
     }
     document.getElementById('storageAlert').classList.toggle('hidden', !ui.storageBlocked);
-    if (markDirty && !ui.restoringRemote) scheduleCloudSync();
+    if (markDirty && !ui.restoringRemote) {
+      if (cloudConfigValid(loadCloudConfig())) {
+        saveCloudPatch({ pendingLocalPush: true });
+      }
+      scheduleCloudSync(80);
+    }
   }
 
   function loadUiPrefs() {
@@ -637,7 +649,8 @@
       lastSyncAt: 0,
       lastRemoteUpdatedAt: '',
       lastSourceSyncAt: 0,
-      cloudHasManifest: false
+      cloudHasManifest: false,
+      pendingLocalPush: false
     };
     try {
       const raw = localStorage.getItem(CLOUD_KEY);
@@ -709,7 +722,10 @@
     if ((s.purchases || []).length) return true;
     if ((s.bills || []).length) return true;
     if ((s.goals || []).length) return true;
+    if ((s.investments || []).length) return true;
+    if (Object.keys(s.budgets || {}).length) return true;
     if (Object.keys(s.billPayments || {}).length) return true;
+    if (s.billAlerts && (s.billAlerts.emailEnabled || s.billAlerts.scarletEmail || s.billAlerts.matheusEmail || (s.billAlerts.emails || []).length)) return true;
     if ((s.customCategories || []).length) return true;
     const f = s.faturas;
     if (f && ((f.extraItems || []).length || (f.simItems || []).length || (f.purchHist || []).length || (f.userCategories || []).length || (f.userCatRules || []).length)) return true;
@@ -833,30 +849,67 @@
       lastRemoteHash: remoteHash,
       lastLocalHash: localHash,
       lastSyncAt: Date.now(),
-      lastRemoteUpdatedAt: data.updatedAt || ''
+      lastRemoteUpdatedAt: data.updatedAt || '',
+      pendingLocalPush: false
     });
     return data;
   }
 
+  function flushPendingCloudBackup() {
+    const cfg = loadCloudConfig();
+    if (!cloudConfigValid(cfg) || ui.restoringRemote) return;
+    if (!cloudSyncTimer && !cfg.pendingLocalPush) return;
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    const bodyStr = JSON.stringify({ action: 'backup', token: cfg.token, payload: state });
+    try {
+      fetch(cfg.url, {
+        method: 'POST',
+        keepalive: bodyStr.length < 60000,
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: bodyStr
+      }).then((res) => (res && res.ok ? res.json() : null)).then(async (data) => {
+        if (data && data.ok) {
+          const localHash = await stateHash(state);
+          saveCloudPatch({
+            lastRemoteHash: data.hash || localHash,
+            lastLocalHash: localHash,
+            lastSyncAt: Date.now(),
+            lastRemoteUpdatedAt: data.updatedAt || '',
+            pendingLocalPush: false
+          });
+        }
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
   async function applyRemoteBackup(remote, remoteHash, updatedAt) {
     ui.restoringRemote = true;
+    let cleanedRemote = false;
     try {
       const localFisio = state.scarletFisio;
       state = remote;
       if (!state.scarletFisio && localFisio) state.scarletFisio = localFisio;
+      if (F && state.faturas) {
+        cleanedRemote = F.dedupeSimItems(state.faturas) > 0;
+      }
       saveState({ markDirty: false });
       const localHash = await stateHash(state);
       saveCloudPatch({
         lastRemoteHash: remoteHash || localHash,
         lastLocalHash: localHash,
         lastSyncAt: Date.now(),
-        lastRemoteUpdatedAt: updatedAt || ''
+        lastRemoteUpdatedAt: updatedAt || '',
+        pendingLocalPush: cleanedRemote
       });
       clearCloudConflict();
       render();
     } finally {
       ui.restoringRemote = false;
     }
+    if (cleanedRemote) scheduleCloudSync(80);
   }
 
   async function syncMainCloud(opts) {
@@ -874,14 +927,34 @@
       return { ok: false, queued: true };
     }
     cloudSyncRunning = true;
-    ui.cloudSyncing = true;
-    ui.cloudLastError = '';
-    refreshCloudUi();
-    if (!auto) setCloudStatus('Verificando a planilha…', false);
+    if (!auto) {
+      ui.cloudSyncing = true;
+      ui.cloudLastError = '';
+      refreshCloudUi();
+      setCloudStatus('Verificando a planilha…', false);
+    }
     try {
       const localHash = await stateHash(state);
-      // Caminho rápido apenas ao salvar localmente; ao abrir/retomar, sempre verifica a planilha primeiro.
       const fastCfg = loadCloudConfig();
+
+      // Se houve edição local que ainda não foi confirmada na planilha (ex.: reload rápido ou edição instantânea),
+      // envia primeiro para a planilha sem notificar e sem sobrescrever com versão antiga.
+      if (fastCfg.pendingLocalPush && hasMeaningfulData(state)) {
+        if (auto && reason === 'save') {
+          await pushCloudBackup(fastCfg, '', true);
+          clearCloudConflict();
+          ui.cloudLastMessage = 'Backup enviado.';
+          return { ok: true, action: 'push' };
+        }
+        if (preferRemote) {
+          await pushCloudBackup(fastCfg, '', true);
+          clearCloudConflict();
+          ui.cloudLastMessage = 'Backup enviado.';
+          return { ok: true, action: 'push' };
+        }
+      }
+
+      // Caminho rápido ao salvar localmente; ao abrir/retomar sem pendência local, verifica a planilha primeiro.
       if (!preferRemote && fastCfg.cloudHasManifest && fastCfg.lastRemoteHash && fastCfg.lastLocalHash &&
           localHash !== fastCfg.lastLocalHash && hasMeaningfulData(state)) {
         try {
@@ -892,6 +965,11 @@
           return { ok: true, action: 'push' };
         } catch (err) {
           if (err && err.conflict) {
+            if (auto && reason === 'save') {
+              await pushCloudBackup(fastCfg, '', true);
+              clearCloudConflict();
+              return { ok: true, action: 'push' };
+            }
             const remote = await fetchCloudBackup(fastCfg);
             setCloudConflict('A planilha mudou em outro aparelho. Escolha qual backup manter.', {
               hash: remote.hash, updatedAt: remote.updatedAt, state: remote.state
@@ -1023,17 +1101,23 @@
       }
       const message = err && err.message ? err.message : 'Erro ao sincronizar com a planilha.';
       const offlineFailure = auto && (navigator.onLine === false || /failed to fetch|networkerror|load failed/i.test(message));
-      ui.cloudLastError = offlineFailure ? '' : message;
-      if (!auto) setCloudStatus(message, true);
-      refreshCloudUi();
+      if (!auto) {
+        ui.cloudLastError = message;
+        setCloudStatus(message, true);
+        refreshCloudUi();
+      } else if (!offlineFailure && reason === 'open') {
+        ui.cloudLastError = '';
+      }
       return { ok: false, error: message };
     } finally {
       cloudSyncRunning = false;
-      ui.cloudSyncing = false;
-      refreshCloudUi();
+      if (!auto) {
+        ui.cloudSyncing = false;
+        refreshCloudUi();
+      }
       if (cloudSyncQueued) {
         cloudSyncQueued = false;
-        scheduleCloudSync(800);
+        scheduleCloudSync(50);
       }
     }
   }
@@ -1046,7 +1130,7 @@
     cloudSyncTimer = setTimeout(() => {
       cloudSyncTimer = null;
       syncMainCloud({ auto: true, reason: 'save' });
-    }, typeof delayMs === 'number' ? delayMs : 2000);
+    }, typeof delayMs === 'number' ? delayMs : 80);
   }
 
   // Per\u00edodo vis\u00edvel: de setembro de 2026 at\u00e9 o m\u00eas mais distante com dados ou 24 meses \u00e0 frente.
@@ -2316,7 +2400,7 @@
                   <div class="tx-actions">
                     <button type="button" class="btn-sm" data-fatura-note="${C.escapeHtml(it.desc)}" data-note-m="${m}" data-note-v="${it.val}" title="Anotação">📝</button>
                     ${it.isSimul ? `<button type="button" class="btn-sm" data-fatura-confirm-sim="${m}" data-confirm-desc="${C.escapeHtml(it.desc)}" data-confirm-group="${C.escapeHtml(it.group || it.desc)}">Confirmar</button>` : `<button type="button" class="btn-sm" data-fatura-edit="${m}" data-edit-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-edit-extra="${it.isExtra ? it.extraIdx : ''}">Editar</button>`}
-                    <button type="button" class="btn-sm danger" data-fatura-del="${m}" data-del-desc="${C.escapeHtml(it.desc)}" data-del-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-del-extra="${it.isExtra ? it.extraIdx : ''}" data-del-sim="${it.isSimul ? C.escapeHtml(it.group || it.desc) : ''}">Excluir</button>
+                    <button type="button" class="btn-sm danger" data-fatura-del="${m}" data-del-desc="${C.escapeHtml(it.desc)}" data-del-val="${it.val}" data-del-base="${it.isBase ? C.escapeHtml(it.key) : ''}" data-del-extra="${it.isExtra ? it.extraIdx : ''}" data-del-sim="${it.isSimul ? C.escapeHtml(it.group || it.desc) : ''}">Excluir</button>
                   </div>
                 </div>
               </div>
@@ -3844,12 +3928,14 @@
     const cfg = loadCloudConfig();
     let changed = false;
     let ok = true;
-    if (cfg.maracajuUrl && cfg.maracajuToken) {
+    // Maracaju (VA/VR migrado) e Faturas (arquivado) só sincronizam quando acionados manualmente em Backup,
+    // evitando reimportar itens antigos ou simulados já excluídos ao abrir o app.
+    if (!silent && cfg.maracajuUrl && cfg.maracajuToken) {
       const r = await syncMaracajuSource(silent);
       if (!r.ok) ok = false;
       if (r.changed) changed = true;
     }
-    if (cfg.faturasUrl && cfg.faturasToken) {
+    if (!silent && cfg.faturasUrl && cfg.faturasToken) {
       const r = await syncFaturasSource(silent);
       if (!r.ok) ok = false;
       if (r.changed) changed = true;
@@ -6298,12 +6384,16 @@
         const key = delF.dataset.delBase;
         const extraIdx = delF.dataset.delExtra;
         const simGroup = delF.dataset.delSim;
+        const delDesc = delF.dataset.delDesc || '';
+        const delVal = delF.dataset.delVal;
         if (simGroup) {
-          const removed = f.simItems.filter((s) => (s.group || s.d) === simGroup);
-          f.simItems = f.simItems.filter((s) => (s.group || s.d) !== simGroup);
+          const { removed, addedKeys } = F.deleteSimItems(f, simGroup, delDesc, delVal);
           saveState();
           renderFaturasMonths(f);
-          showUndoToast('Simulação removida da fatura.', () => { f.simItems.push(...removed); });
+          showUndoToast('Simulação removida da fatura.', () => {
+            if (f.deletedSimKeys) addedKeys.forEach((k) => { delete f.deletedSimKeys[k]; });
+            f.simItems.push(...removed);
+          });
         } else if (key) {
           const hadPrev = Object.prototype.hasOwnProperty.call(f.overrides, key);
           const prevVal = f.overrides[key];
@@ -6317,9 +6407,19 @@
         } else if (extraIdx !== '') {
           const idx = Number(extraIdx);
           const [removed] = f.extraItems.splice(idx, 1);
+          const exKey = removed ? F.extraItemKey(removed) : '';
+          if (exKey) {
+            if (!f.deletedExtraKeys || typeof f.deletedExtraKeys !== 'object') f.deletedExtraKeys = {};
+            f.deletedExtraKeys[exKey] = Date.now();
+          }
           saveState();
           renderFaturasMonths(f);
-          if (removed) showUndoToast('Item excluído da fatura.', () => { f.extraItems.splice(idx, 0, removed); });
+          if (removed) {
+            showUndoToast('Item excluído da fatura.', () => {
+              if (exKey && f.deletedExtraKeys) delete f.deletedExtraKeys[exKey];
+              f.extraItems.splice(idx, 0, removed);
+            });
+          }
         }
         return;
       }
@@ -7922,6 +8022,17 @@
       const el = document.getElementById(id);
       if (el) el.addEventListener('change', saveBillAlertPrefs);
     });
+    ['billAlertEmailMatheus', 'billAlertEmailScarlet', 'billAlertEmailInput'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('blur', saveBillAlertPrefs);
+      el.addEventListener('input', () => {
+        const val = String(el.value || '').trim();
+        if (!val || /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(val) || id === 'billAlertEmailInput') {
+          saveBillAlertPrefs();
+        }
+      });
+    });
     const btnGoAlertsCfg = document.getElementById('btnGoBillAlertsConfig');
     if (btnGoAlertsCfg) {
       btnGoAlertsCfg.addEventListener('click', openBillAlertsConfig);
@@ -8169,18 +8280,21 @@
   }
   window.addEventListener('online', () => {
     if (cloudConfigValid(loadCloudConfig())) {
-      if (cloudSyncTimer) scheduleCloudSync(500);
+      if (cloudSyncTimer || loadCloudConfig().pendingLocalPush) scheduleCloudSync(80);
       else syncMainCloud({ auto: true, reason: 'resume' });
     }
   });
+  window.addEventListener('pagehide', flushPendingCloudBackup);
   window.addEventListener('pageshow', syncTodayDateIfNeeded);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      syncTodayDateIfNeeded();
-      if (cloudConfigValid(loadCloudConfig())) {
-        if (cloudSyncTimer) scheduleCloudSync(800);
-        else syncMainCloud({ auto: true, reason: 'resume' });
-      }
+    if (document.hidden) {
+      flushPendingCloudBackup();
+      return;
+    }
+    syncTodayDateIfNeeded();
+    if (cloudConfigValid(loadCloudConfig())) {
+      if (cloudSyncTimer || loadCloudConfig().pendingLocalPush) scheduleCloudSync(80);
+      else syncMainCloud({ auto: true, reason: 'resume' });
     }
   });
 })();
