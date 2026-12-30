@@ -507,20 +507,22 @@
     }, typeof delayMs === 'number' ? delayMs : 2000);
   }
 
-  // Per\u00edodo vis\u00edvel: do primeiro m\u00eas com lan\u00e7amentos (extrato, contas, metas, notas, faturas, Fisio da Scarlet) at\u00e9 12 meses \u00e0 frente.
+  // Per\u00edodo vis\u00edvel: de setembro de 2026 at\u00e9 o m\u00eas mais distante com dados ou 24 meses \u00e0 frente.
   function ymIndex(year, monthIdx) {
     return year * 12 + monthIdx;
   }
 
+  // O acervo do app começa em setembro de 2026; meses anteriores ficam fora do seletor.
+  const PERIOD_FLOOR = ymIndex(2026, 8);
+
   function getPeriodBounds() {
     const cur = ymIndex(now.getFullYear(), now.getMonth());
-    let min = cur;
-    let max = cur + 24;
+    const min = PERIOD_FLOOR;
+    let max = Math.max(cur + 24, PERIOD_FLOOR + 24);
     const feed = (key) => {
       const m = /^(\d{4})-(\d{2})$/.exec(String(key || ''));
       if (!m) return;
       const v = ymIndex(Number(m[1]), Number(m[2]) - 1);
-      if (v < min) min = v;
       if (v > max) max = v;
     };
     (state.transactions || []).forEach((tx) => feed(String(tx.date || '').slice(0, 7)));
@@ -551,7 +553,7 @@
   function getYearOptions() {
     const { min, max } = getPeriodBounds();
     const years = [];
-    for (let y = Math.floor(min / 12) - 1; y <= Math.floor(max / 12) + 1; y++) years.push(y);
+    for (let y = Math.floor(min / 12); y <= Math.floor(max / 12) + 1; y++) years.push(y);
     if (!years.includes(ui.year)) years.push(ui.year);
     return years.sort((a, b) => a - b);
   }
@@ -559,10 +561,12 @@
   function renderPeriodBar() {
     const years = getYearOptions();
     const currentLabel = `${C.MONTHS[ui.month].name} de ${ui.year}`;
+    const atFloor = ymIndex(ui.year, ui.month) <= PERIOD_FLOOR;
     const yearChips = years
       .map((y) => `<button type="button" class="year-chip${y === ui.year ? ' active' : ''}" data-year="${y}">${y}</button>`)
       .join('');
     const monthBtns = C.MONTHS.map((m) => {
+      if (ymIndex(ui.year, m.idx) < PERIOD_FLOOR) return '';
       const active = m.idx === ui.month ? ' active' : '';
       return `<button type="button" class="month-chip${active}" data-month="${m.idx}" style="background:${m.tint}">${m.short}</button>`;
     }).join('');
@@ -575,7 +579,7 @@
             <div class="period-current serif">${C.escapeHtml(currentLabel)}</div>
           </div>
           <div class="month-nav" role="group" aria-label="Navegar meses">
-            <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior">‹</button>
+            <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior"${atFloor ? ' disabled' : ''}>‹</button>
             <button type="button" class="btn-sm" data-period-today>Hoje</button>
             <button type="button" class="btn-sm" data-period-step="1" aria-label="Próximo mês">›</button>
           </div>
@@ -2068,6 +2072,10 @@
   }
 
   function render() {
+    if (ymIndex(ui.year, ui.month) < PERIOD_FLOOR) {
+      ui.year = 2026;
+      ui.month = 8;
+    }
     document.getElementById('storageAlert').classList.toggle('hidden', !ui.storageBlocked);
 
     const who = ui.ownerFilter === 'matheus'
@@ -2935,7 +2943,7 @@
   }
 
   function shiftPeriod(months) {
-    const idx = ymIndex(ui.year, ui.month) + Number(months || 0);
+    const idx = Math.max(PERIOD_FLOOR, ymIndex(ui.year, ui.month) + Number(months || 0));
     ui.year = Math.floor(idx / 12);
     ui.month = ((idx % 12) + 12) % 12;
     render();

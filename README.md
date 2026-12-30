@@ -3,7 +3,7 @@
 PWA minimalista para controle financeiro pessoal e do casal Scarlet e Matheus, construído em HTML, CSS, JavaScript puro e gráficos em SVG. A identidade visual usa apenas o monograma **S & M**.
 
 ## Funcionalidades
-- **Início:** saudação dinâmica, seletor de pessoa (`Todos`, `Matheus`, `Scarlet`), seletor de período com anos e os 12 meses em sequência, destaque de **Livre para gastar** e valor diário restante, 4 cartões de resumo, consolidado por pessoa, gráfico de rosca SVG por categoria, próximas contas e últimos lançamentos. Modo **Ocultar valores** com botão fixo e persistente.
+- **Início:** saudação dinâmica, seletor de pessoa (`Todos`, `Matheus`, `Scarlet`), seletor de período com anos e meses em sequência a partir de setembro de 2026, destaque de **Livre para gastar** e valor diário restante, 4 cartões de resumo, consolidado por pessoa, gráfico de rosca SVG por categoria, próximas contas e últimos lançamentos. Modo **Ocultar valores** com botão fixo e persistente.
 - **Extrato:** lista cronológica do mês com filtro de receitas/despesas, forma de pagamento (`Débito`, `PIX`, `Dinheiro`, `Cartão Crédito`, `Outro`), tag de categorização inteligente, edição, exclusão com **Desfazer** e navegação anterior/próximo mês.
 - **Orçamento:** limite mensal por categoria propagado para os meses seguintes com alertas de 85% e acima do limite. Categorias padrão e personalizadas.
 - **Metas:** aportes/retiradas, plano diário/semanal/mensal, ritmo atual (90 dias / mín. 30 dias) e histórico editável.
