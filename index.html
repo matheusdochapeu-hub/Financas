@@ -691,6 +691,12 @@
       border: 1px solid var(--line-soft);
       font-size: 12px;
     }
+    .items-mini.purchase-items-scroll { max-height: 240px; overflow-y: auto; }
+    .purchase-item-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+    .purchase-item-row:first-of-type { border-top: 0; }
+    .purchase-item-main { min-width: 0; }
+    .purchase-item-main strong { display: block; overflow-wrap: anywhere; }
+    .purchase-item-main .page-sub { margin: 2px 0 0; }
 
     /* Cartões, Faturas & Categorização Geral */
     .fatura-kpi-grid {
@@ -1249,6 +1255,7 @@
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
             <button type="button" class="btn" id="btnOpenQrScanner">Ler QR Code</button>
+            <button type="button" class="btn-ghost" id="btnPasteSefazDirect">Colar da SEFAZ</button>
             <button type="button" class="btn-ghost" id="btnOpenNewPurchase">Lançar compra / nota</button>
             <button type="button" class="btn-ghost" id="btnRecoverPurchases">Recuperar notas</button>
           </div>
@@ -1933,7 +1940,7 @@
         <video id="qrVideo" playsinline muted></video>
         <div class="qr-guide" aria-hidden="true"></div>
       </div>
-      <div id="qrStatusMsg" class="page-sub" style="margin-bottom:10px;">Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link da SEFAZ.</div>
+      <div id="qrStatusMsg" class="page-sub" style="margin-bottom:10px;">Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link. Se os itens não vierem, abra a nota na SEFAZ, copie os dados e toque em Colar da SEFAZ.</div>
       <div class="qr-actions">
         <button type="button" class="btn-sm" id="btnStartQrCam">Ligar câmera</button>
         <label class="btn-sm" style="cursor:pointer;">
@@ -1943,12 +1950,13 @@
         <button type="button" class="btn-sm" id="btnQrPasteSefaz">Colar da SEFAZ</button>
       </div>
       <div class="field">
-        <label for="qrManualInput">URL da SEFAZ, chave de 44 dígitos ou HTML da nota</label>
-        <textarea id="qrManualInput" class="textarea" style="min-height:74px;" placeholder="https://www.nfce.fazenda.sp.gov.br/... ou HTML"></textarea>
+        <label for="qrManualInput">URL da SEFAZ, chave de 44 dígitos, HTML ou texto copiado da nota</label>
+        <textarea id="qrManualInput" class="textarea" style="min-height:74px;" placeholder="Cole o link, a chave ou o texto copiado da página da SEFAZ"></textarea>
       </div>
       <div class="qr-manual-actions">
         <button type="button" class="btn" id="btnParseQrManual">Ler dados da nota</button>
         <button type="button" class="btn-ghost" id="btnQrOpenSefaz">Abrir na SEFAZ</button>
+        <button type="button" class="btn-ghost hidden" id="btnQrContinueWithoutItems">Continuar sem itens</button>
       </div>
     </div>
   </div>
@@ -2040,6 +2048,7 @@
       </div>
       <p class="page-sub" style="margin-top:0;">Escolha como quer lançar a nota ou compra.</p>
       <button type="button" class="more-link" id="btnBenefitsQuickQr">📷 Ler QR Code</button>
+      <button type="button" class="more-link" id="btnBenefitsQuickPaste">📋 Colar da SEFAZ</button>
       <button type="button" class="more-link" id="btnBenefitsQuickManual">🧾 Lançar compra ou nota</button>
     </div>
   </div>

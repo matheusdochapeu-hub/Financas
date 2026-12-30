@@ -182,8 +182,24 @@ function getBackupMeta_() {
   return { updatedAt: full.updatedAt, hash: full.hash, size: full.size, chunks: full.chunks, hasData: full.hasData };
 }
 
-function doGet() {
-  return jsonOut_({ ok: false, error: 'Use POST com token.' });
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    if (params.action === 'fetchNfce') {
+      if (!checkRateLimit_()) return jsonOut_({ ok: false, error: 'Muitas tentativas. Aguarde.' });
+      if (!isAuthorized_(params.token)) return jsonOut_({ ok: false, error: 'Não autorizado.' });
+      try {
+        return jsonOut_({ ok: true, html: fetchNfcePageHtml_(params.url) });
+      } catch (nfceErr) {
+        Logger.log(nfceErr);
+        return jsonOut_({ ok: false, error: 'Não foi possível buscar a NFC-e na SEFAZ.' });
+      }
+    }
+    return jsonOut_({ ok: false, error: 'Use POST com token.' });
+  } catch (err) {
+    Logger.log(err);
+    return jsonOut_({ ok: false, error: 'Erro interno ao processar a requisição.' });
+  }
 }
 
 function doPost(e) {

@@ -728,12 +728,293 @@
     };
   }
 
+  function makeCopiedTextItem(rawName, code, quantityText, unitText, unitPrice, totalPrice) {
+    const qty = parseFloat(String(quantityText == null ? '1' : quantityText).replace(',', '.')) || 1;
+    const unit = String(unitText || 'UN').replace(/[0-9]/g, '').trim().toUpperCase() || 'UN';
+    const unitVal = Number(unitPrice) || 0;
+    const totalVal = Number(totalPrice) > 0 ? Number(totalPrice) : round2(qty * unitVal);
+    return {
+      name: String(rawName || 'Produto').replace(/\s+/g, ' ').trim().slice(0, 120),
+      code: String(code || ''),
+      quantity: qty,
+      unit,
+      unitPrice: round2(unitVal),
+      totalPrice: round2(totalVal)
+    };
+  }
+
+  // Interpreta o texto copiado da página da SEFAZ, de um cupom ou de um PDF.
+  function parseNfceDanfeText(rawText) {
+    if (!rawText || typeof rawText !== 'string' || !rawText.trim()) {
+      return { success: false, marketName: 'Supermercado', cnpj: '', date: localDateStr(), time: '', nfeKey: '', total: 0, paymentMethod: 'va', items: [] };
+    }
+    const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const fullText = lines.join(' ');
+    let marketName = '';
+    let cnpj = '';
+    let dateStr = '';
+    let timeStr = '';
+    let nfeKey = '';
+    let total = 0;
+    let paymentMethod = 'va';
+    const items = [];
+
+    const payMatch = fullText.match(/(?:FORMA\s+PAGAMENTO|Forma\s+de\s+Pagamento|PAGAMENTO|FORM[AS]\s+PAG[A-Z]+)[\s\S]*?(Cart[aãe]o\s+de\s+Cr[eé]dit[o]?|Cr[eé]dit[o]?|Cart[aãe]o\s+de\s+D[eé]bit[o]?|D[eé]bit[o]?|Dinheiro|Pix|Alimenta[cç][aã]o|Refei[cç][aã]o)/i) ||
+      fullText.match(/\b(Cart[aãe]o\s+de\s+Cr[eé]dit[o]?|Cr[eé]dito?|Cart[aãe]o\s+de\s+D[eé]bit[o]?|D[eé]bito?|Dinheiro|Pix|Alimenta[cç][aã]o|Refei[cç][aã]o)\b/i);
+    if (payMatch) paymentMethod = mapPaymentMethodToApp(payMatch[1]);
+
+    const keyLine = lines.find((l) => /^\d(?:[\s.\-]*\d){43}$/.test(l));
+    if (keyLine) {
+      nfeKey = keyLine.replace(/\D/g, '');
+    } else {
+      const keyAfter = fullText.match(/(?:Chave\s+de\s+acesso|CHAVE\s+DE\s+ACESSO)[\s\S]{0,120}?(\d(?:[\s.\-]*\d){43})/i);
+      if (keyAfter) nfeKey = keyAfter[1].replace(/\D/g, '');
+    }
+
+    const cnpjMatch = fullText.match(/CNPJ:\s*([0-9\.\/\-]+)/i);
+    if (cnpjMatch) cnpj = cnpjMatch[1].trim();
+
+    const explicitTimeMatch = fullText.match(/\d{2}[\/\-\.]\d{2}[\/\-\.]\d{2,4}\s+([012]\d:[0-5]\d(?::[0-5]\d)?)/) ||
+      fullText.match(/(?:Emiss\s*[aã]\s*o|Data\/Hora|Data|Hora)[\s\S]*?([012]\d:[0-5]\d(?::[0-5]\d)?)/i) ||
+      fullText.match(/\b([012]\d:[0-5]\d(?::[0-5]\d)?)\b/);
+    if (explicitTimeMatch) timeStr = explicitTimeMatch[1].trim();
+
+    const dateMatch = fullText.match(/(?:Emiss\s*[aã]\s*o|Data\/Hora|Data):\s*(\d{2})[\/\-\.](\d{2})[\/\-\.](\d{2,4})/i) ||
+      fullText.match(/(\d{2})[\/\-\.](\d{2})[\/\-\.](\d{2,4})/);
+    if (dateMatch) {
+      const day = dateMatch[1];
+      const month = dateMatch[2];
+      let year = dateMatch[3];
+      if (year.length === 2) year = `20${year}`;
+      dateStr = `${year}-${month}-${day}`;
+    }
+
+    if (cnpj) marketName = guessMarketNameFromCnpj(cnpj);
+    if (!marketName) {
+      for (let i = 0; i < lines.length; i++) {
+        if (/CNPJ:/i.test(lines[i])) {
+          for (let k = i - 1; k >= Math.max(0, i - 3); k--) {
+            const candidate = lines[k].trim();
+            if (candidate.length > 2 && !/^(?:COMPROVANTE|DOCUMENTO|EXTRATO|DANFE|NFC-E|CUPOM|NOTA)/i.test(candidate)) {
+              if (/CARREFOUR/i.test(candidate)) marketName = 'Carrefour';
+              else if (/PAO DE ACUCAR|EXTRA/i.test(candidate)) marketName = 'Pão de Açúcar';
+              else if (/ASSAI/i.test(candidate)) marketName = 'Assaí Atacadista';
+              else if (/ATACADAO/i.test(candidate)) marketName = 'Atacadão';
+              else if (/\bDIA\b/i.test(candidate)) marketName = 'Supermercado Dia';
+              else marketName = candidate;
+              break;
+            }
+          }
+          if (!marketName && lines[i + 1] && lines[i + 1].length > 2 && !/^(?:RUA|AV|AVENIDA|EMISSAO|DATA)/i.test(lines[i + 1])) {
+            marketName = lines[i + 1].trim();
+          }
+          break;
+        }
+      }
+    }
+    if (!marketName) marketName = 'Supermercado';
+
+    const totalMatch = fullText.match(/(?:V[ae]lor\s+(?:[ae@]\s+)?pagar|Tot[ae]l\s+(?:[ae@]\s+)?pagar|Valor\s+a\s+pagar|Total\s+a\s+pagar)\s*(?:R\$\s*|RS\s*|KS\s*|\$)?\s*:?\s*(?:R\$\s*|RS\s*|KS\s*|\$)?\s*([\d\.,]+)/i) ||
+      fullText.match(/(?:V[ae]lor\s+Tot[ae]l(?:\s+bruto|\s+l[ií]quido)?|Valor\s+total(?:\s+bruto|\s+l[ií]quido)?|Total\s+Geral|Total\s+L[ií]quido|Vlr\.?\s*Total|VALOR\s+PAGO)\s*(?:R\$\s*|RS\s*|KS\s*|\$)?\s*:?\s*(?:R\$\s*|RS\s*|KS\s*|\$)?\s*([\d\.,]+)/i) ||
+      fullText.match(/\b(?:TOTAL|TOTEL)\s*(?:R\$\s*|RS\s*|KS\s*|\$)\s*:?\s*([\d\.,]+)/i) ||
+      rawText.match(/^\s*(?:TOTAL|TOTEL)\s*(?::\s*)?(?:R\$\s*|RS\s*|\$)?\s*([\d\.,]+)\s*$/im);
+    if (totalMatch) total = parseCurrencyVal(totalMatch[1]);
+
+    // Estratégia 1: blocos no padrão da página da SEFAZ/NFC-e.
+    const blockPattern = /([A-Za-z0-9\u00C0-\u00FF][^\n\r(]*?)\s*\(\s*C\s*[oó]?\s*d(?:igo)?\.?:?\s*([A-Za-z0-9_-]+)\s*\)[\s\S]*?(?:Qtde|Qtd|Quant)\.?:?\s*([\d\.,]+)(?:[\s\S]*?UN\.?:?\s*([A-Za-z0-9]+))?[\s\S]*?(?:Vl\.?\s*Unit\.?:?\s*([\d\.,]+))[\s\S]*?(?:Vl\.?\s*Total\s*([\d\.,]+)|(?=[\w\s\u00C0-\u00FF]+\(\s*C\s*[oó]?\s*d|Qtd\. total|Valor total|$))/gi;
+    let blockMatch;
+    while ((blockMatch = blockPattern.exec(rawText)) !== null) {
+      const rawName = blockMatch[1].trim().replace(/\s+/g, ' ');
+      const code = blockMatch[2].trim();
+      const qty = blockMatch[3].trim();
+      const unit = blockMatch[4] ? blockMatch[4].trim().toLowerCase().replace(/[0-9]/g, '') : 'un';
+      const unitPrice = parseCurrencyVal(blockMatch[5]);
+      const totalPrice = blockMatch[6] ? parseCurrencyVal(blockMatch[6]) : round2(unitPrice * (parseFloat(qty.replace(',', '.')) || 1));
+      if (rawName && (unitPrice > 0 || totalPrice > 0)) {
+        items.push(makeCopiedTextItem(rawName, code, qty, unit, unitPrice, totalPrice));
+      }
+    }
+
+    // Estratégia 2: linha por linha com cabeçalho de código e linhas de valores.
+    if (!items.length) {
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const codeMatch = line.match(/^(.*?)\s*\(\s*C\s*[oó]?\s*d(?:igo)?\.?:?\s*([A-Za-z0-9_-]+)\s*\)/i);
+        if (!codeMatch) continue;
+        const rawName = codeMatch[1].trim();
+        const code = codeMatch[2].trim();
+        let qty = '1';
+        let unit = 'un';
+        let unitPrice = 0;
+        let totalPrice = 0;
+        const sameLineQty = line.match(/(?:Qtde|Qtd|Quant)\.?:?\s*([\d\.,]+)\s*(?:UN\.?:?\s*([A-Za-z0-9]+))?\s*(?:Vl\.?\s*Unit\.?:?\s*([\d\.,]+))?(?:\s+([\d\.,]+))?/i);
+        if (sameLineQty) {
+          qty = sameLineQty[1].trim();
+          if (sameLineQty[2]) unit = sameLineQty[2].trim().toLowerCase().replace(/[0-9]/g, '');
+          if (sameLineQty[3]) unitPrice = parseCurrencyVal(sameLineQty[3]);
+          if (sameLineQty[4]) totalPrice = parseCurrencyVal(sameLineQty[4]);
+        }
+        if (unitPrice === 0 && totalPrice === 0) {
+          for (let j = i + 1; j < Math.min(i + 6, lines.length); j++) {
+            const nextLine = lines[j];
+            if (/\(\s*C\s*[oó]?\s*d(?:igo)?\.?:?/i.test(nextLine)) break;
+            const qtyMatch = nextLine.match(/(?:Qtde|Qtd|Quant)\.?:?\s*([\d\.,]+)\s*(?:UN\.?:?\s*([A-Za-z0-9]+))?\s*(?:Vl\.?\s*Unit\.?:?\s*([\d\.,]+))?(?:\s+([\d\.,]+))?/i);
+            if (qtyMatch) {
+              qty = qtyMatch[1].trim();
+              if (qtyMatch[2]) unit = qtyMatch[2].trim().toLowerCase().replace(/[0-9]/g, '');
+              if (qtyMatch[3]) unitPrice = parseCurrencyVal(qtyMatch[3]);
+              if (qtyMatch[4]) totalPrice = parseCurrencyVal(qtyMatch[4]);
+              break;
+            }
+            if (/^Vl\.\s*Total$/i.test(nextLine) && lines[j + 1]) {
+              const candidateVal = parseCurrencyVal(lines[j + 1]);
+              if (candidateVal > 0) totalPrice = candidateVal;
+            } else {
+              const totalInline = nextLine.match(/^Vl\.\s*Total\s*([\d\.,]+)$/i);
+              if (totalInline) totalPrice = parseCurrencyVal(totalInline[1]);
+            }
+          }
+        }
+        if (totalPrice === 0 && unitPrice > 0) {
+          totalPrice = round2((parseFloat(qty.replace(',', '.')) || 1) * unitPrice);
+        }
+        if (rawName && (unitPrice > 0 || totalPrice > 0)) {
+          items.push(makeCopiedTextItem(rawName, code, qty, unit, unitPrice, totalPrice));
+        }
+      }
+    }
+
+    // Fallback 1: produtos sem código, mas com a linha Qtde / Vl. Unit.
+    if (!items.length) {
+      for (let i = 0; i < lines.length; i++) {
+        const qtyMatch = lines[i].match(/(?:Qtde|Qtd|Quant)\.?:?\s*([\d\.,]+)\s*(?:UN\.?:?\s*([A-Za-z0-9]+))?\s*(?:Vl\.?\s*Unit\.?:?\s*([\d\.,]+))?(?:\s+([\d\.,]+))?/i);
+        if (qtyMatch && i > 0 && qtyMatch[3]) {
+          const rawName = lines[i - 1].replace(/^\d+\s+/, '').trim();
+          if (!/CNPJ|Total|Emissão|Chave|Consumidor|Danfe|NFC-e|Rua|Avenida/i.test(rawName) && rawName.length > 2) {
+            const qty = qtyMatch[1].trim();
+            const unit = qtyMatch[2] ? qtyMatch[2].trim().toLowerCase().replace(/[0-9]/g, '') : 'un';
+            const unitPrice = parseCurrencyVal(qtyMatch[3]);
+            const totalPrice = qtyMatch[4] ? parseCurrencyVal(qtyMatch[4]) : round2((parseFloat(qty.replace(',', '.')) || 1) * unitPrice);
+            if (unitPrice > 0) items.push(makeCopiedTextItem(rawName, '', qty, unit, unitPrice, totalPrice));
+          }
+        }
+      }
+    }
+
+    // Fallback 2: formato de cupom térmico, com quantidade, unitário e total na mesma linha.
+    if (!items.length) {
+      for (const line of lines) {
+        if (/DOCUMENTO|FISCAL|CONSUMIDOR|CHAVE|ACESSO|FAZENDA|SEFAZ|CNPJ|VALOR|PAGAMENTO|TOTAL|TOTEL|TRIBUTO|SERIE|PROTOCOLO|OBRIGADO|VOLTE|SIFAT|EMISS|DATA|HORA|IE:|IM:/i.test(line)) continue;
+        const thermalMatch = line.match(/^(?:(?:\d+|OCT|OUa|[A-Z]{1,3})\s+)?(?:(?:S?\d{3,6})\s+)?([A-Za-z\u00C0-\u00FF][A-Za-z0-9\s\.\,\-\/\%\(\)]+?)\s+([O0-9][\d\.,]*)\s*(?:[A-Za-z0-9]{1,3}\s*)?(?:[xX\*]\s*)?([0-9][\d\.,]*)\s+([0-9][\d\.,]*)$/);
+        if (!thermalMatch) continue;
+        const rawName = thermalMatch[1].replace(/^\d+\s+/, '').trim();
+        const num1 = parseFloat(thermalMatch[2].replace(/[Oo]/g, '0').replace(',', '.')) || 0;
+        const num2 = parseCurrencyVal(thermalMatch[3]);
+        const num3 = parseCurrencyVal(thermalMatch[4]);
+        let qty = 1;
+        let unit = 'un';
+        let unitPrice = 0;
+        let totalPrice = 0;
+        if (num1 > 0 && num2 > 0 && num3 > 0) {
+          if (Math.abs(num1 * num2 - num3) < 0.25 * num3) {
+            qty = num1; unitPrice = num2; totalPrice = num3; unit = qty < 1 ? 'kg' : 'un';
+          } else if (Math.abs(num2 - num3) < 0.15 * num3) {
+            qty = 1; unitPrice = num3; totalPrice = num3;
+          } else {
+            totalPrice = num3; unitPrice = num2; qty = num1;
+          }
+        } else if (num3 > 0) {
+          totalPrice = num3; unitPrice = num2 || num3; qty = num1 || 1;
+        }
+        if (rawName.length >= 2 && totalPrice > 0 && !/Valor|Pagar|Total|Subtotal|Troco|Desconto|Tributo|Chave|Cartao|Credit/i.test(rawName)) {
+          items.push(makeCopiedTextItem(rawName, '', qty, unit, unitPrice, totalPrice));
+        }
+      }
+    }
+
+    // Fallback 3: linhas compactas, como "PRODUTO 2 UN 12,50" ou "PRODUTO 12,50".
+    if (!items.length) {
+      const beforePriceInvalidName = /Extrato|Cupom|Fiscal|SAT|CF-e|NFC-e|DANFE|Consumidor|CPF|CNPJ|Inscri[çc]|Valor|Pagar|Total|Subtotal|Troco|Desconto|Tributo|Chave|Cartao|Cartão|Credit|Debito|Débito|Dinheiro|Pix|Forma|Serie|Série|Numero|Número|Protocolo|Emiss|Rua|\bR\b|\bR\.\b|Avenida|\bAv\b|Rodovia|Bairro|Vila|Cep|Telefone|Tel|Data|Hora|Atendente|Caixa|Operador|Obrigado|Volte\s+Sempre|Item|C[oó]d|Descri/i;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        const sameLine = line.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s+(UN|KG|LT|CX|PC|G|ML|FD|BD)\s*(?:[xX*]\s*)?([\d.,]+)$/i);
+        if (sameLine) {
+          const rawName = sameLine[1].replace(/^\d{3,14}\s+/, '').trim();
+          const qty = sameLine[2];
+          const unit = sameLine[3].toLowerCase();
+          const unitPrice = parseCurrencyVal(sameLine[4]);
+          if (rawName.length > 2 && unitPrice > 0 && !beforePriceInvalidName.test(rawName)) {
+            items.push(makeCopiedTextItem(rawName, '', qty, unit, unitPrice, round2((parseFloat(qty.replace(',', '.')) || 1) * unitPrice)));
+          }
+          continue;
+        }
+        const xMatch = line.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s*[xX*]\s*([\d.,]+)$/);
+        if (xMatch) {
+          const rawName = xMatch[1].replace(/^\d{3,14}\s+/, '').trim();
+          const qty = xMatch[2];
+          const unitPrice = parseCurrencyVal(xMatch[3]);
+          if (rawName.length > 2 && unitPrice > 0 && !beforePriceInvalidName.test(rawName)) {
+            items.push(makeCopiedTextItem(rawName, '', qty, 'un', unitPrice, round2((parseFloat(qty.replace(',', '.')) || 1) * unitPrice)));
+          }
+          continue;
+        }
+        const altQtyMatch = line.match(/^(\d+(?:[.,]\d+)?)\s+(UN|KG|LT|CX|PC|G|ML|FD|BD)\s*(?:[xX*]\s*)?([\d.,]+)$/i);
+        if (altQtyMatch && i > 0) {
+          const rawName = lines[i - 1].replace(/^\d+\s+/, '').trim();
+          const qty = altQtyMatch[1];
+          const unit = altQtyMatch[2].toLowerCase();
+          const unitPrice = parseCurrencyVal(altQtyMatch[3]);
+          if (rawName.length > 2 && unitPrice > 0 && !/Valor|Pagar|Total|Subtotal|Troco|Desconto/i.test(rawName)) {
+            items.push(makeCopiedTextItem(rawName, '', qty, unit, unitPrice, round2((parseFloat(qty.replace(',', '.')) || 1) * unitPrice)));
+          }
+          continue;
+        }
+        if (!/CNPJ|Total|Emissão|Chave|Consumidor|Danfe|NFC-e|Tributos|Protocolo|Ambiente|Via|IE:|IM:|IE\b|Cartao|Cartão|Crédito|Credito|Débito|Debito|Dinheiro|Pix|Pagamento|Forma/i.test(line)) {
+          const directPriceMatch = line.match(/^(?:(?:\d+\s+)+)?([A-Za-z\u00C0-\u00FF][A-Za-z0-9\s\.\,\-\/\%\(\)]+?)\s+(?:R\$\s*)?(\d+[\.,]\d{2})$/);
+          if (directPriceMatch) {
+            const rawName = directPriceMatch[1].trim();
+            const price = parseCurrencyVal(directPriceMatch[2]);
+            if (rawName.length > 2 && price > 0 && !/Valor|Pagar|Total|Subtotal|Troco|Desconto|Tributo|Data|Emiss|Cartao|Credit|Debito|Pix|Forma/i.test(rawName)) {
+              items.push(makeCopiedTextItem(rawName, '', 1, 'un', price, price));
+            }
+          }
+        }
+      }
+    }
+
+    const deduped = dedupeRepeatedItemBlocks(items);
+    if (deduped.length !== items.length) {
+      items.length = 0;
+      items.push(...deduped);
+    }
+    if (total <= 0 && items.length) total = round2(items.reduce((sum, it) => sum + (it.totalPrice || 0), 0));
+    if (!items.length && total > 0) {
+      items.push(makeCopiedTextItem(`Compra no ${marketName || 'Mercado'}`, 'ITEM_TOTAL', '1', 'UN', total, total));
+    }
+
+    return {
+      success: true,
+      marketName: marketName || 'Supermercado',
+      cnpj: cnpj ? formatCnpj(cnpj) : '',
+      date: dateStr || localDateStr(),
+      time: timeStr,
+      nfeKey,
+      total: round2(total),
+      paymentMethod,
+      items
+    };
+  }
+
   function parseNfceQrCodeText(rawText) {
     if (!rawText || typeof rawText !== 'string') throw new Error('QR Code vazio.');
     const text = rawText.trim();
     if (text.includes('<tr') || text.includes('txtTit') || text.includes('txtTopo')) {
       const parsed = parseNfceHtml(text);
       if (parsed && (parsed.items.length || parsed.total > 0)) return parsed;
+    }
+    if (!/^https?:\/\//i.test(text) && !/<html|<table|<tr|txtTit|txtTopo|class=/i.test(text) && /(?:CNPJ\s*:|NFC-?e|Cupom|Nota\s+Fiscal|Chave\s+de\s+acesso|Qtde|Valor\s+a\s+pagar|Forma\s+de\s+pagamento|TOTAL)/i.test(text)) {
+      const fromText = parseNfceDanfeText(text);
+      if (fromText && (fromText.items.length || fromText.total > 0)) return fromText;
     }
 
     let chNFe = '';
@@ -811,50 +1092,152 @@
     const baseInfo = url && url.startsWith('http') ? parseNfceQrCodeText(url) : {};
     if (!url || !isAllowedNfceFetchUrl(url)) return { ...baseInfo, success: false };
 
+    const safeNfceUrl = String(url).replace(/\|/g, '%7C').replace(/ /g, '%20');
+    const fetchErrors = [];
+    let consultationFinished = false;
+
+    const withTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`${label}: tempo esgotado`)), ms);
+      promise.then(
+        (value) => { clearTimeout(timer); resolve(value); },
+        (err) => { clearTimeout(timer); reject(err); }
+      );
+    });
+
     const parseIfReceipt = (html, source) => {
       if (!html || !/txtTopo|txtTit|Item\s*\+\s*\d+|totalNumb|NFC-e|Nota Fiscal/i.test(html)) return null;
       const parsed = parseNfceHtml(html);
       if (!parsed || (!parsed.items.length && parsed.total <= 0)) return null;
-      return { ...baseInfo, ...parsed, success: true, rawUrl: url, source };
+      return { ...baseInfo, ...parsed, success: true, rawUrl: url, source, fetchedAutomatically: true };
     };
 
-    const attempts = [];
-    if (opts.sheetsUrl && /^https:\/\/script\.google\.com\/macros\/s\//.test(opts.sheetsUrl)) {
-      attempts.push((async () => {
-        const safeNfceUrl = String(url).replace(/\|/g, '%7C').replace(/ /g, '%20');
-        const res = await fetch(opts.sheetsUrl, {
+    async function tryAppsScript(method) {
+      if (!opts.sheetsUrl) throw new Error('Apps Script não configurado.');
+      let res;
+      if (method === 'GET') {
+        const target = new URL(opts.sheetsUrl);
+        target.searchParams.set('action', 'fetchNfce');
+        target.searchParams.set('token', opts.sheetsToken || '');
+        target.searchParams.set('url', url);
+        res = await fetch(target.toString(), { method: 'GET' });
+      } else {
+        res = await fetch(opts.sheetsUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'fetchNfce', url: safeNfceUrl, token: opts.sheetsToken || '' })
         });
-        const data = await res.json();
-        const parsed = data && data.html ? parseIfReceipt(data.html, 'apps-script') : null;
-        if (!parsed) throw new Error('Apps Script sem cupom');
-        return parsed;
-      })());
+      }
+      if (!res.ok) throw new Error(`Apps Script: HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || data.ok === false || !data.html) {
+        const msg = (data && data.error) || 'Apps Script respondeu sem o cupom.';
+        const err = new Error(msg);
+        if (/Ação desconhecida|Acao desconhecida|Use POST com token/i.test(msg)) err.code = 'BRIDGE_OUTDATED';
+        throw err;
+      }
+      const parsed = parseIfReceipt(data.html, 'apps-script');
+      if (!parsed) throw new Error('Apps Script respondeu, mas sem os dados do cupom.');
+      return parsed;
     }
 
-    attempts.push((async () => {
-      const safeUrl = String(url).replace(/\|/g, '%7C').replace(/ /g, '%20');
+    async function tryAppsScriptWithRetry(method, maxAttempts = 3) {
+      let lastError = null;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          return await tryAppsScript(method);
+        } catch (err) {
+          lastError = err;
+          if (err && err.code === 'BRIDGE_OUTDATED') throw err;
+          if (attempt === maxAttempts - 1) break;
+          if (consultationFinished) throw lastError;
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+      }
+      throw lastError || new Error('Apps Script sem cupom.');
+    }
+
+    async function tryJinaReader() {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 10000);
       try {
-        const res = await fetch(`https://r.jina.ai/${safeUrl}`, {
+        const res = await fetch(`https://r.jina.ai/${safeNfceUrl}`, {
+          method: 'GET',
           headers: { Accept: 'text/plain', 'X-Return-Format': 'html' },
           signal: ctrl.signal
         });
+        if (!res.ok) throw new Error(`Leitor automático: HTTP ${res.status}`);
         const html = await res.text();
-        const parsed = parseIfReceipt(html, 'r.jina.ai');
-        if (!parsed) throw new Error('Jina sem cupom');
+        const parsed = parseIfReceipt(html, 'leitor-automatico');
+        if (!parsed) throw new Error('O leitor automático não reconheceu o cupom.');
+        return parsed;
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw new Error('Leitor automático: tempo esgotado.');
+        throw err;
+      } finally { clearTimeout(timer); }
+    }
+
+    async function tryDirect() {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const res = await fetch(url, {
+          signal: ctrl.signal,
+          headers: { Accept: 'text/html,application/xhtml+xml,application/xml' }
+        });
+        if (!res.ok) throw new Error(`Conexão direta: HTTP ${res.status}`);
+        const html = await res.text();
+        const parsed = parseIfReceipt(html, 'conexao-direta');
+        if (!parsed) throw new Error('A página veio sem os dados do cupom.');
         return parsed;
       } finally { clearTimeout(timer); }
-    })());
+    }
+
+    async function tryAllOrigins() {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      try {
+        const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`, { signal: ctrl.signal });
+        if (!res.ok) throw new Error(`Proxy alternativo: HTTP ${res.status}`);
+        const html = await res.text();
+        const parsed = parseIfReceipt(html, 'proxy-alternativo');
+        if (!parsed) throw new Error('O proxy alternativo não trouxe o cupom.');
+        return parsed;
+      } finally { clearTimeout(timer); }
+    }
+
+    const attempts = [];
+    if (opts.sheetsUrl && /^https:\/\/script\.google\.com\/macros\/s\//.test(opts.sheetsUrl)) {
+      attempts.push(tryAppsScriptWithRetry('POST', 3));
+      attempts.push(tryAppsScriptWithRetry('GET', 3));
+    }
+    attempts.push(tryJinaReader());
+    attempts.push(tryDirect());
+    attempts.push(tryAllOrigins());
 
     try {
-      return await Promise.any(attempts);
-    } catch {
-      return { ...baseInfo, success: true, needsManualPaste: true };
+      const winner = await withTimeout(
+        Promise.any(attempts.map((p) => p.catch((err) => {
+          fetchErrors.push(err && err.message ? err.message : String(err));
+          throw err;
+        }))).then((result) => {
+          consultationFinished = true;
+          return result;
+        }),
+        25000,
+        'Consulta automática'
+      );
+      if (winner) return winner;
+    } catch (err) {
+      consultationFinished = true;
+      if (err && err.message) fetchErrors.push(err.message);
     }
+
+    return {
+      ...baseInfo,
+      success: true,
+      needsManualPaste: true,
+      fetchErrors
+    };
   }
 
   const api = {
@@ -891,6 +1274,7 @@
     mapPaymentMethodToApp,
     dedupeRepeatedItemBlocks,
     parseNfceHtml,
+    parseNfceDanfeText,
     parseNfceQrCodeText,
     isAllowedNfceFetchUrl,
     fetchNfceDetailsOnline

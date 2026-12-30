@@ -30,6 +30,7 @@
     qrInterval: null,
     qrScanBusy: false,
     lastQrUrl: '',
+    lastQrInfo: null,
     storageBlocked: false,
     confirmDeleteGoalId: null,
     confirmDeleteBillId: null,
@@ -3066,6 +3067,27 @@
     copyBtn.textContent = url ? 'Copiar link da SEFAZ' : 'Copiar chave da nota';
   }
 
+  function renderPurchaseItemsPreview() {
+    const itemsBox = document.getElementById('purchaseItemsPreview');
+    if (!itemsBox) return;
+    const items = Array.isArray(ui.pendingPurchaseItems) ? ui.pendingPurchaseItems : [];
+    if (!items.length) {
+      itemsBox.innerHTML = '';
+      itemsBox.classList.add('hidden');
+      return;
+    }
+    itemsBox.classList.add('purchase-items-scroll');
+    itemsBox.innerHTML = `<div class="page-sub" style="margin:0 0 4px;">Itens da nota · ${items.length}</div>` + items.map((it) => {
+      const qty = Number(it.quantity) > 0 ? Number(it.quantity) : 1;
+      const unit = String(it.unit || 'UN');
+      const total = Number(it.totalPrice) || 0;
+      const unitPrice = Number(it.unitPrice) || (qty > 0 ? total / qty : total);
+      const qtyLabel = qty.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+      return `<div class="purchase-item-row"><div class="purchase-item-main"><strong>${C.escapeHtml(cleanUiText(it.name || it.description || 'Produto'))}</strong><div class="page-sub">${qtyLabel} ${C.escapeHtml(unit)} × ${C.escapeHtml(B.formatCurrencyBRL(unitPrice))}</div></div><strong>${C.escapeHtml(B.formatCurrencyBRL(total))}</strong></div>`;
+    }).join('');
+    itemsBox.classList.remove('hidden');
+  }
+
   function openPurchaseModal(p) {
     document.getElementById('purchaseFormError').classList.add('hidden');
     ui.pendingPurchaseItems = p && Array.isArray(p.items) ? p.items.slice() : [];
@@ -3101,13 +3123,7 @@
       document.getElementById('purchaseSplitAmt1').value = '';
     }
     updatePurchaseSefazBox();
-    const itemsBox = document.getElementById('purchaseItemsPreview');
-    if (ui.pendingPurchaseItems.length) {
-      itemsBox.textContent = `${ui.pendingPurchaseItems.length} itens extraídos da nota serão salvos junto.`;
-      itemsBox.classList.remove('hidden');
-    } else {
-      itemsBox.classList.add('hidden');
-    }
+    renderPurchaseItemsPreview();
     updateSplitPreview();
     syncAllChipSelects();
     document.getElementById('purchaseModal').classList.remove('hidden');
@@ -3139,11 +3155,27 @@
     if (video) video.srcObject = null;
   }
 
-  function openQrScannerModal() {
+  function openQrScannerModal(options) {
+    const opts = options || {};
+    const statusEl = document.getElementById('qrStatusMsg');
+    ui.lastQrInfo = null;
+    ui.lastQrUrl = '';
     document.getElementById('qrManualInput').value = '';
-    document.getElementById('qrStatusMsg').textContent = 'Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link da SEFAZ.';
+    document.getElementById('btnQrContinueWithoutItems').classList.add('hidden');
+    statusEl.textContent = 'Aponte a câmera para o QR Code da nota, envie uma foto ou cole o link. Se os itens não vierem, abra a nota na SEFAZ, copie os dados e toque em Colar da SEFAZ.';
     document.getElementById('qrModal').classList.remove('hidden');
-    startQrCamera();
+    if (opts.startCamera === false) {
+      stopQrCamera();
+      statusEl.textContent = 'Toque em Colar da SEFAZ para ler os dados copiados.';
+    } else {
+      startQrCamera();
+    }
+  }
+
+  function openQrPasteFlow() {
+    openQrScannerModal({ startCamera: false });
+    document.getElementById('qrStatusMsg').textContent = 'Lendo os dados copiados da SEFAZ…';
+    pasteSefazFromClipboard();
   }
 
   function looksLikeNfceCode(text) {
@@ -3151,9 +3183,29 @@
     const t = text.trim();
     if (/[?&](?:p|chaveConsulta|chNFe)=\d{44}/i.test(t)) return true;
     if (/\d{44}/.test(t.replace(/[\s.\-]/g, ''))) return true;
-    if (t.includes('<tr') || t.includes('txtTit') || t.includes('txtTopo')) return true;
+    if (t.includes('<tr') || t.includes('txtTit') || t.includes('txtTopo') || /<table|<html/i.test(t)) return true;
+    if (t.includes('CNPJ:') || /CNPJ\s*:/i.test(t)) {
+      if (/(?:NFC-?e|Cupom|Nota\s+Fiscal|Chave\s+de\s+acesso|Valor\s+a\s+pagar|Forma\s+de\s+pagamento|Qtde)/i.test(t)) return true;
+    }
+    if (/(?:Qtde|Qtd|Quant)\.?\s*:/i.test(t) && /(?:Vl\.?\s*Unit|Vl\.?\s*Total|Valor\s+a\s+pagar|Valor\s+Total)/i.test(t)) return true;
+    if (/(?:NFC-?e|Cupom\s+Fiscal|Nota\s+Fiscal)/i.test(t) && /(?:R\$|Valor|TOTAL)/i.test(t)) return true;
     if (/^https?:\/\//i.test(t) && /(nfce|fazenda|sefaz|consulta|qrcode)/i.test(t)) return true;
     return false;
+  }
+
+  function mergeNfceFallback(base, parsed) {
+    const b = base && typeof base === 'object' ? base : {};
+    const p = parsed && typeof parsed === 'object' ? parsed : {};
+    const out = { ...b, ...p };
+    if (!out.rawUrl) out.rawUrl = b.rawUrl || '';
+    if (!out.nfeKey) out.nfeKey = b.nfeKey || '';
+    if (!out.cnpj) out.cnpj = b.cnpj || '';
+    if (!out.marketName || /^Supermercado(?:\s|\(|$)/i.test(out.marketName)) out.marketName = b.marketName || out.marketName || 'Supermercado';
+    if (!Number(out.total) && Number(b.total)) out.total = Number(b.total);
+    if (!Array.isArray(out.items) || !out.items.length) out.items = Array.isArray(b.items) ? b.items : [];
+    if (!out.date) out.date = b.date || '';
+    if (!out.paymentMethod) out.paymentMethod = b.paymentMethod || 'va';
+    return out;
   }
 
   async function processScannedText(rawText) {
@@ -3164,18 +3216,35 @@
         statusEl.textContent = 'Esse QR Code não parece ser de uma NFC-e. Aponte para o QR do cupom fiscal.';
         return;
       }
+      document.getElementById('btnQrContinueWithoutItems').classList.add('hidden');
       let parsed = B.parseNfceQrCodeText(rawText);
+      if (parsed.rawUrl) {
+        ui.lastQrInfo = parsed;
+      } else {
+        parsed = mergeNfceFallback(ui.lastQrInfo, parsed);
+      }
       if (parsed.rawUrl) ui.lastQrUrl = parsed.rawUrl;
       else if (/^https?:\/\//i.test(String(rawText || '').trim())) ui.lastQrUrl = String(rawText).trim();
       if (parsed.rawUrl && !parsed.items.length) {
+        ui.lastQrInfo = parsed;
+        stopQrCamera();
         statusEl.textContent = 'QR lido! Buscando itens da nota na SEFAZ…';
         const cfg = loadCloudConfig();
         const online = await B.fetchNfceDetailsOnline(parsed.rawUrl, { sheetsUrl: cfg.url, sheetsToken: cfg.token });
         if (online && (online.items.length || online.total > 0)) parsed = online;
       }
+      if (Array.isArray(parsed.items) && parsed.items.length) {
+        stopQrCamera();
+        document.getElementById('qrModal').classList.add('hidden');
+        openPurchaseModal(parsed);
+        return;
+      }
       stopQrCamera();
-      document.getElementById('qrModal').classList.add('hidden');
-      openPurchaseModal(parsed);
+      ui.lastQrInfo = parsed;
+      document.getElementById('btnQrContinueWithoutItems').classList.remove('hidden');
+      statusEl.textContent = parsed.rawUrl
+        ? 'QR lido, mas a SEFAZ não entregou os itens. Abra a nota, copie os dados da página e toque em Colar da SEFAZ. Se preferir, use Continuar sem itens.'
+        : 'Não encontrei os itens da nota. Abra a nota na SEFAZ, copie os dados da página e toque em Colar da SEFAZ. Se preferir, use Continuar sem itens.';
     } catch (err) {
       statusEl.textContent = err && err.message ? err.message : 'Não foi possível ler os dados da nota.';
     }
@@ -3298,27 +3367,65 @@
     reader.readAsDataURL(file);
   }
 
+  async function readClipboardNfceContent() {
+    if (navigator.clipboard && navigator.clipboard.read) {
+      try {
+        const clipItems = await navigator.clipboard.read();
+        let plain = '';
+        for (const item of clipItems) {
+          if (item.types.includes('text/html')) {
+            try {
+              const blob = await item.getType('text/html');
+              const html = await blob.text();
+              if (looksLikeNfceCode(html) && /<table|txtTit|Item\s*\+|<tr/i.test(html)) {
+                let valid = false;
+                try {
+                  const parsedHtml = B && B.parseNfceQrCodeText ? B.parseNfceQrCodeText(html) : null;
+                  valid = Boolean(parsedHtml && ((parsedHtml.items && parsedHtml.items.length) || Number(parsedHtml.total) > 0));
+                } catch (_) {}
+                if (valid) return { text: html, isHtml: true };
+              }
+            } catch (_) {}
+          }
+          if (item.types.includes('text/plain')) {
+            try {
+              const blob = await item.getType('text/plain');
+              plain = await blob.text();
+            } catch (_) {}
+          }
+        }
+        if (plain) return { text: plain, isHtml: false };
+      } catch (_) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      const text = await navigator.clipboard.readText();
+      return text ? { text, isHtml: false } : null;
+    }
+    return null;
+  }
+
   async function pasteSefazFromClipboard() {
     const statusEl = document.getElementById('qrStatusMsg');
-    if (!navigator.clipboard || !navigator.clipboard.readText) {
-      statusEl.textContent = 'Seu navegador não permite colar automaticamente. Cole o link ou o HTML no campo abaixo.';
+    if (!navigator.clipboard) {
+      statusEl.textContent = 'Seu navegador não permite colar automaticamente. Cole o link, o texto ou o HTML no campo abaixo.';
       return;
     }
     try {
-      const text = await navigator.clipboard.readText();
-      if (!text || !text.trim()) {
-        statusEl.textContent = 'A área de transferência está vazia. Copie o link ou o HTML da nota na SEFAZ e tente novamente.';
+      const content = await readClipboardNfceContent();
+      if (!content || !content.text || !content.text.trim()) {
+        statusEl.textContent = 'A área de transferência está vazia. Copie os dados da nota na SEFAZ e tente novamente.';
         return;
       }
-      document.getElementById('qrManualInput').value = text.trim();
+      const text = content.text.trim();
+      if (!content.isHtml) document.getElementById('qrManualInput').value = text;
       if (looksLikeNfceCode(text)) {
-        statusEl.textContent = 'Conteúdo da SEFAZ encontrado! Lendo a nota…';
-        processScannedText(text.trim());
+        statusEl.textContent = content.isHtml ? 'Dados da SEFAZ encontrados no HTML! Lendo a nota…' : 'Conteúdo da SEFAZ encontrado! Lendo a nota…';
+        processScannedText(text);
       } else {
-        statusEl.textContent = 'O texto colado não parece ser uma nota da SEFAZ. Confira o link ou o HTML.';
+        statusEl.textContent = 'O texto colado não parece ser uma nota da SEFAZ. Confira o link, o texto ou o HTML.';
       }
     } catch {
-      statusEl.textContent = 'Não foi possível ler a área de transferência. Cole o link ou o HTML no campo abaixo.';
+      statusEl.textContent = 'Não foi possível ler a área de transferência. Cole o link, o texto ou o HTML no campo abaixo.';
     }
   }
 
@@ -4750,7 +4857,8 @@
     });
 
     // QR Code Modal
-    document.getElementById('btnOpenQrScanner').addEventListener('click', openQrScannerModal);
+    document.getElementById('btnOpenQrScanner').addEventListener('click', () => openQrScannerModal());
+    document.getElementById('btnPasteSefazDirect').addEventListener('click', openQrPasteFlow);
 
     // FAB contextual da aba VA & VR
     document.getElementById('btnCloseBenefitsQuickAdd').addEventListener('click', () => document.getElementById('benefitsQuickAddModal').classList.add('hidden'));
@@ -4760,6 +4868,10 @@
     document.getElementById('btnBenefitsQuickQr').addEventListener('click', () => {
       document.getElementById('benefitsQuickAddModal').classList.add('hidden');
       openQrScannerModal();
+    });
+    document.getElementById('btnBenefitsQuickPaste').addEventListener('click', () => {
+      document.getElementById('benefitsQuickAddModal').classList.add('hidden');
+      openQrPasteFlow();
     });
     document.getElementById('btnBenefitsQuickManual').addEventListener('click', () => {
       document.getElementById('benefitsQuickAddModal').classList.add('hidden');
@@ -4787,6 +4899,11 @@
     });
     document.getElementById('btnQrPasteSefaz').addEventListener('click', pasteSefazFromClipboard);
     document.getElementById('btnQrOpenSefaz').addEventListener('click', openSefazFromQrModal);
+    document.getElementById('btnQrContinueWithoutItems').addEventListener('click', () => {
+      stopQrCamera();
+      document.getElementById('qrModal').classList.add('hidden');
+      openPurchaseModal(ui.lastQrInfo ? { ...ui.lastQrInfo } : null);
+    });
 
     document.getElementById('btnCopySefazLink').addEventListener('click', async () => {
       const url = document.getElementById('purchaseNfeUrl').value.trim();

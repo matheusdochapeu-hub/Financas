@@ -302,6 +302,128 @@ test('NFC-e QR Code parser e importação de backup do Maracaju preservam dados 
   assert.ok(merged.state.deletedPurchaseIds.nfe_deleted);
 });
 
+test('NFC-e copiada da SEFAZ: extrai itens, quantidades e valores do texto', () => {
+  const copied = `
+CARREFOUR COMERCIO E INDUSTRIA LTDA
+CNPJ: 45.543.915/0280-00
+RUA MUNICIPAL , 252 , , IPIRANGA , RIBEIRAO PRETO , SP
+ACUCAR REF CARAVELAS (Código: SS010604 )
+Qtde.:1 UN: un9 Vl. Unit.: 3,19
+Vl. Total
+3,19
+CHA MATE LEAO LIMA T (Código: SS012261 )
+Qtde.:1 UN: un9 Vl. Unit.: 18,29
+Vl. Total
+18,29
+Valor a pagar R$:
+21,48
+Forma de pagamento:
+Vale Alimentação
+Número: 161500 Série: 11 Emissão: 03/11/2026 09:41:43 - Via Consumidor
+Chave de acesso:
+3526 1145 5439 1502 8000 6501 1000 1615 0017 4886 5489
+`;
+  const parsed = B.parseNfceDanfeText(copied);
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.marketName, 'Carrefour');
+  assert.equal(parsed.total, 21.48);
+  assert.equal(parsed.paymentMethod, 'va');
+  assert.equal(parsed.date, '2026-11-03');
+  assert.equal(parsed.nfeKey, '35261145543915028000650110001615001748865489');
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.items[0].name, 'ACUCAR REF CARAVELAS');
+  assert.equal(parsed.items[0].quantity, 1);
+  assert.equal(parsed.items[0].unit, 'UN');
+  assert.equal(parsed.items[0].unitPrice, 3.19);
+  assert.equal(parsed.items[0].totalPrice, 3.19);
+  assert.equal(parsed.items[1].name, 'CHA MATE LEAO LIMA T');
+  assert.equal(parsed.items[1].quantity, 1);
+  assert.equal(parsed.items[1].unitPrice, 18.29);
+
+  const routed = B.parseNfceQrCodeText(copied);
+  assert.equal(routed.items.length, 2);
+  assert.equal(routed.total, 21.48);
+});
+
+test('NFC-e em texto de cupom térmico: quantidade com três casas é preservada', () => {
+  const coupon = [
+    'PADARIA E MERCEARIA IRMAOS ARAUJO LTDA',
+    'CNPJ: 50.489.095/0001-27 IE: 582124501110 IM: 428201',
+    'R. CONSTITUICAO, 1365 VILA TIBERIO',
+    'RIBEIRAO PRETO CEP: 14050470',
+    'DOCUMENTO AUXILIAR DA NOTA FISCAL CONSUMIDOR ELETRONICA',
+    'IT. COD DESCRICAO MERCADORIA QTD. UN UNITARIO TOTAL',
+    '001 3000 CAFE DA MANHA 0.442KG 59,90 26.48',
+    '002 3076 SUCO MIX JARRA 1UN 17.90 17.90',
+    '003 7079 CAPPUCCINO GELADO COM 1UN 13.50 13.50',
+    '004 3000 CAFE DA MANHA 0.22KG 59.90 13.18',
+    'Qtde. total de itens: 4',
+    'Valor Total R$ 71.06',
+    'Valor a Pagar R$ 71.06',
+    'FORMA PAGAMENTO VALOR PAGO R$',
+    'Cartao de Credit 71.06',
+    'Consulte pela chave de acesso em https://www.nfce.fazenda.sp.gov.br/consulta',
+    '3526 1150 4890 9500 0127 6500 1000 0505 0411 0103 2350',
+    'NFC-e No. 000050504 Serie 1 07/11/2026 10:32:35'
+  ].join('\n');
+  const parsed = B.parseNfceDanfeText(coupon);
+  assert.equal(parsed.marketName, 'Padaria e Mercearia Irmãos Araújo');
+  assert.equal(parsed.total, 71.06);
+  assert.equal(parsed.paymentMethod, 'credito');
+  assert.equal(parsed.nfeKey, '35261150489095000127650010000505041101032350');
+  assert.equal(parsed.items.length, 4);
+  assert.equal(parsed.items[0].quantity, 0.442);
+  assert.equal(parsed.items[0].unit, 'KG');
+  assert.equal(parsed.items[0].unitPrice, 59.9);
+  assert.equal(parsed.items[0].totalPrice, 26.48);
+});
+
+test('NFC-e automática: Apps Script GET devolve os itens quando o POST está desatualizado', async () => {
+  const originalFetch = global.fetch;
+  const sheetsUrl = 'https://script.google.com/macros/s/teste/exec';
+  const html = `<html><body>
+    <div class="txtTopo">Mercado Teste</div>
+    <div>CNPJ: 11.222.333/0001-44</div>
+    <table id="tabResult">
+      <tr id="Item + 1"><td>
+        <span class="txtTit">ARROZ BRANCO</span>
+        <span class="Rqtd"><strong>Qtde.:</strong>2</span>
+        <span class="RUN"><strong>UN: </strong>UN</span>
+        <span class="RvlUnit"><strong>Vl. Unit.:</strong>10,00</span>
+        <span class="valor">20,00</span>
+      </td></tr>
+    </table>
+    <div id="totalNota"><span class="totalNumb txtMax">20,00</span></div>
+    <div id="linhaTotal"><label class="tx">Vale Alimentação</label></div>
+  </body></html>`;
+  global.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : String(input);
+    const method = (init && init.method) || 'GET';
+    if (url === sheetsUrl && method === 'POST') {
+      return { ok: true, status: 200, json: async () => ({ ok: false, error: 'Ação desconhecida.' }), text: async () => '' };
+    }
+    if (url.startsWith(sheetsUrl) && method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ ok: true, html }), text: async () => '' };
+    }
+    return { ok: true, status: 200, text: async () => '<html>bloqueado</html>', json: async () => ({}) };
+  };
+  try {
+    const result = await B.fetchNfceDetailsOnline(
+      'https://www.nfce.fazenda.sp.gov.br/consulta?p=35261145543915028000650110001615001748865499|2|1|1|AABBCCDDEEFF',
+      { sheetsUrl, sheetsToken: 'token_teste' }
+    );
+    assert.equal(result.needsManualPaste, undefined);
+    assert.equal(result.source, 'apps-script');
+    assert.equal(result.items.length, 1);
+    assert.equal(result.items[0].name, 'ARROZ BRANCO');
+    assert.equal(result.items[0].quantity, 2);
+    assert.equal(result.items[0].totalPrice, 20);
+    assert.equal(result.total, 20);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
 test('Faturas: histórico completo, calculadora NPV, combo e parcelas finalizando', () => {
   const f = F.createEmptyFaturasData();
   assert.equal(F.BASE_ITEMS.length, 90);
