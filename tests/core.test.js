@@ -894,3 +894,100 @@ test('orçamento soma VA/VR, lista itens por descrição e aceita emoji/categori
   assert.equal(backupRes.state.categoryEdits.casa.emoji, '🏡');
   assert.equal(backupRes.state.purchases[1].category, 'pets');
 });
+
+test('contas fixas preservam meses anteriores e aplicam novo vencimento/valor nos meses seguintes', () => {
+  const state = C.createEmptyState();
+  state.bills = [{
+    id: 'bill_alu',
+    name: 'Aluguel',
+    amountCents: 200000,
+    dueDay: 5,
+    category: 'casa',
+    owner: 'casal',
+    variableAmount: false,
+    startMonth: '2026-10',
+    active: true,
+    revisions: {
+      '2027-01': {
+        name: 'Aluguel Reajustado',
+        amountCents: 225000,
+        dueDay: 18,
+        category: 'casa',
+        owner: 'casal',
+        variableAmount: false
+      }
+    }
+  }];
+
+  const dec = C.getMonthBillsStatus(state, 2026, 11, 'todos', new Date(2026, 11, 2))[0];
+  assert.equal(dec.name, 'Aluguel');
+  assert.equal(dec.effectiveDay, 5);
+  assert.equal(dec.effectiveAmountCents, 200000);
+
+  const jan = C.getMonthBillsStatus(state, 2027, 0, 'todos', new Date(2026, 11, 2))[0];
+  assert.equal(jan.name, 'Aluguel Reajustado');
+  assert.equal(jan.effectiveDay, 18);
+  assert.equal(jan.effectiveAmountCents, 225000);
+
+  const fev = C.getMonthBillsStatus(state, 2027, 1, 'todos', new Date(2026, 11, 2))[0];
+  assert.equal(fev.effectiveDay, 18);
+  assert.equal(fev.effectiveAmountCents, 225000);
+
+  const backupRes = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(backupRes.ok, true);
+  assert.equal(backupRes.state.bills[0].revisions['2027-01'].dueDay, 18);
+  assert.equal(backupRes.state.bills[0].revisions['2027-01'].amountCents, 225000);
+});
+
+test('contas aceitam mês futuro específico, opção única e data para acabar', () => {
+  const state = C.createEmptyState();
+  state.bills = [
+    {
+      id: 'bill_iptu_unico',
+      name: 'IPTU Cota Única',
+      amountCents: 95000,
+      dueDay: 15,
+      category: 'casa',
+      owner: 'casal',
+      variableAmount: false,
+      startMonth: '2027-03',
+      recurring: false,
+      endMonth: ''
+    },
+    {
+      id: 'bill_curso',
+      name: 'Curso Semestral',
+      amountCents: 40000,
+      dueDay: 10,
+      category: 'lazer',
+      owner: 'matheus',
+      variableAmount: false,
+      startMonth: '2027-02',
+      recurring: true,
+      endMonth: '2027-04'
+    }
+  ];
+
+  // Jan/2027: nenhuma das duas começou
+  assert.equal(C.getMonthBillsStatus(state, 2027, 0, 'todos', new Date(2027, 0, 1)).length, 0);
+
+  // Fev/2027: apenas Curso Semestral
+  const fev = C.getMonthBillsStatus(state, 2027, 1, 'todos', new Date(2027, 1, 1));
+  assert.deepEqual(fev.map((b) => b.id), ['bill_curso']);
+
+  // Mar/2027: ambas aparecem
+  const mar = C.getMonthBillsStatus(state, 2027, 2, 'todos', new Date(2027, 2, 1));
+  assert.deepEqual(mar.map((b) => b.id), ['bill_curso', 'bill_iptu_unico']);
+
+  // Abr/2027: IPTU único sumiu; Curso Semestral ainda está no último mês (endMonth = 2027-04)
+  const abr = C.getMonthBillsStatus(state, 2027, 3, 'todos', new Date(2027, 3, 1));
+  assert.deepEqual(abr.map((b) => b.id), ['bill_curso']);
+
+  // Mai/2027: Curso Semestral já encerrou em Abr/2027
+  assert.equal(C.getMonthBillsStatus(state, 2027, 4, 'todos', new Date(2027, 4, 1)).length, 0);
+
+  const backupRes = C.validateBackupPayload(JSON.stringify(state));
+  assert.equal(backupRes.ok, true);
+  assert.equal(backupRes.state.bills[0].recurring, false);
+  assert.equal(backupRes.state.bills[1].endMonth, '2027-04');
+});

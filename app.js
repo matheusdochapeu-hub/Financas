@@ -95,6 +95,7 @@
     goalOwner: 'casal',
     investmentOwner: 'casal',
     billOwner: 'casal',
+    billRecurring: true,
     moveType: 'deposit',
     benefitsCycle: null,
     notesScope: 'cycle',
@@ -1021,7 +1022,10 @@
       if (v > max) max = v;
     };
     (state.transactions || []).forEach((tx) => feed(String(tx.date || '').slice(0, 7)));
-    (state.bills || []).forEach((b) => feed(b.startMonth));
+    (state.bills || []).forEach((b) => {
+      feed(b.startMonth);
+      if (b.endMonth) feed(b.endMonth);
+    });
     Object.keys(state.billPayments || {}).forEach(feed);
     (state.goals || []).forEach((g) => (g.history || []).forEach((h) => feed(String(h.date || '').slice(0, 7))));
     (state.purchases || []).forEach((p) => feed(p.monthKey || String(p.date || '').slice(0, 7)));
@@ -1618,6 +1622,9 @@
           </div>
         ` : '';
 
+        const recMeta = b.recurring === false
+          ? ' · somente este mês'
+          : (b.endMonth ? ` · até ${b.endMonth.split('-').reverse().join('/')}` : '');
         return `
           <div class="tx-row" style="flex-wrap:wrap;">
             <div class="tx-main">
@@ -1626,7 +1633,7 @@
                 <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
                 <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
                 ${paidInfo}
-                <span>Dia ${b.effectiveDay}${b.variableAmount ? ' · valor variável' : ''}</span>
+                <span>Dia ${b.effectiveDay}${b.variableAmount ? ' · valor variável' : ''}${C.escapeHtml(recMeta)}</span>
               </div>
             </div>
             <div class="tx-right">
@@ -1667,7 +1674,10 @@
             </div>
             <div class="tx-right">
               <div class="tx-amt">${C.escapeHtml(C.formatBRL(b.effectiveAmountCents))}</div>
-              <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${b.status === 'paid' ? 'Desmarcar' : 'Pagar'}</button>
+              <div class="tx-actions">
+                <button type="button" class="btn-sm" data-toggle-bill="${C.escapeHtml(b.id)}">${b.status === 'paid' ? 'Desmarcar' : 'Pagar'}</button>
+                <button type="button" class="btn-sm" data-edit-bill="${C.escapeHtml(b.id)}">Editar</button>
+              </div>
             </div>
           </div>
         `;
@@ -3641,8 +3651,10 @@
   }
 
   function showUndoToast(label, undoFn) {
-    ui.lastUndo = undoFn;
+    ui.lastUndo = undoFn || null;
     document.getElementById('undoText').textContent = label;
+    const undoBtn = document.getElementById('btnUndoDelete');
+    if (undoBtn) undoBtn.classList.toggle('hidden', !undoFn);
     const toast = document.getElementById('undoToast');
     toast.classList.remove('hidden');
     clearTimeout(ui.undoTimer);
@@ -4174,26 +4186,67 @@
     document.getElementById('goalMoveAmount').focus();
   }
 
+  function syncBillRecurrenceUi(editingBill) {
+    document.querySelectorAll('[data-bill-recurring]').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.billRecurring === 'true') === ui.billRecurring);
+    });
+    const endWrap = document.getElementById('billEndMonthWrap');
+    if (endWrap) endWrap.classList.toggle('hidden', !ui.billRecurring);
+    const startLbl = document.getElementById('billStartMonthLabel');
+    if (startLbl) startLbl.textContent = ui.billRecurring ? 'Mês inicial' : 'Mês da conta';
+    const scopeWrap = document.getElementById('billEditScopeWrap');
+    if (scopeWrap) {
+      const hasEditId = editingBill !== undefined
+        ? Boolean(editingBill)
+        : Boolean(document.getElementById('billEditId').value);
+      scopeWrap.classList.toggle('hidden', !(hasEditId && ui.billRecurring));
+    }
+  }
+
   function openBillModal(bill) {
     document.getElementById('billFormError').classList.add('hidden');
+    const curKey = C.getMonthKey(ui.year, ui.month);
+    const viewBill = bill ? C.resolveBillForMonth(bill, curKey) : null;
     const catSel = document.getElementById('billCategory');
-    populateBillCategories(bill && bill.category ? bill.category : 'casa');
+    populateBillCategories(viewBill && viewBill.category ? viewBill.category : 'casa');
 
     document.getElementById('billPresetGrid').innerHTML = C.BILL_PRESETS.map((p) =>
       `<button type="button" class="preset-btn" data-bill-preset="${C.escapeHtml(p.id)}">${C.escapeHtml(p.name)}</button>`
     ).join('') + '<button type="button" class="preset-btn" data-bill-preset="outra">Outra</button>';
 
-    if (bill) {
+    const scopeSel = document.getElementById('billEditScope');
+    const startEl = document.getElementById('billStartMonth');
+    const endEl = document.getElementById('billEndMonth');
+
+    if (bill && viewBill) {
       document.getElementById('billModalTitle').textContent = 'Editar conta fixa';
       document.getElementById('billEditId').value = bill.id;
-      document.getElementById('billName').value = bill.name;
-      document.getElementById('billAmount').value = (bill.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      document.getElementById('billDueDay').value = bill.dueDay;
-      catSel.value = bill.category || 'casa';
-      document.getElementById('billVariable').checked = Boolean(bill.variableAmount);
-      ui.billOwner = bill.owner || 'casal';
+      document.getElementById('billName').value = viewBill.name;
+      document.getElementById('billAmount').value = (viewBill.amountCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      document.getElementById('billDueDay').value = viewBill.dueDay;
+      catSel.value = viewBill.category || 'casa';
+      document.getElementById('billVariable').checked = Boolean(viewBill.variableAmount);
+      ui.billOwner = viewBill.owner || 'casal';
+      ui.billRecurring = bill.recurring !== false;
+      if (startEl) startEl.value = bill.startMonth || curKey;
+      if (endEl) endEl.value = bill.endMonth || '';
+      if (scopeSel) {
+        const nextIdx = ymIndex(ui.year, ui.month) + 1;
+        const nextY = Math.floor(nextIdx / 12);
+        const nextM = ((nextIdx % 12) + 12) % 12;
+        const curLabel = `${C.MONTHS[ui.month].short}/${ui.year}`;
+        const nextLabel = `${C.MONTHS[nextM].short}/${nextY}`;
+        const isPaidCur = Boolean(state.billPayments && state.billPayments[curKey] && state.billPayments[curKey][bill.id]);
+        scopeSel.innerHTML = `
+          <option value="from_current">Este mês (${C.escapeHtml(curLabel)}) e seguintes</option>
+          <option value="from_next">Próximos meses (a partir de ${C.escapeHtml(nextLabel)})</option>
+          <option value="all">Todos os meses (desde o início)</option>
+        `;
+        scopeSel.value = isPaidCur ? 'from_next' : 'from_current';
+        rebuildChipSelect(scopeSel);
+      }
     } else {
-      document.getElementById('billModalTitle').textContent = 'Nova conta fixa';
+      document.getElementById('billModalTitle').textContent = 'Nova conta';
       document.getElementById('billEditId').value = '';
       document.getElementById('billName').value = '';
       document.getElementById('billAmount').value = '';
@@ -4201,8 +4254,12 @@
       catSel.value = 'casa';
       document.getElementById('billVariable').checked = false;
       ui.billOwner = ui.ownerFilter === 'todos' ? 'casal' : ui.ownerFilter;
+      ui.billRecurring = true;
+      if (startEl) startEl.value = curKey;
+      if (endEl) endEl.value = '';
     }
     document.querySelectorAll('[data-bill-owner]').forEach((b) => b.classList.toggle('active', b.dataset.billOwner === ui.billOwner));
+    syncBillRecurrenceUi(Boolean(bill));
     syncChipSelect(catSel);
     document.getElementById('billModal').classList.remove('hidden');
     document.getElementById('billName').focus();
@@ -6257,6 +6314,12 @@
         document.querySelectorAll('[data-bill-owner]').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
+    document.querySelectorAll('[data-bill-recurring]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billRecurring = btn.dataset.billRecurring === 'true';
+        syncBillRecurrenceUi();
+      });
+    });
     document.getElementById('billForm').addEventListener('submit', (e) => {
       e.preventDefault();
       const errEl = document.getElementById('billFormError');
@@ -6265,6 +6328,12 @@
       const dueDay = Number(document.getElementById('billDueDay').value);
       const category = document.getElementById('billCategory').value;
       const variableAmount = document.getElementById('billVariable').checked;
+      const curKey = C.getMonthKey(ui.year, ui.month);
+      const startMonthEl = document.getElementById('billStartMonth');
+      const endMonthEl = document.getElementById('billEndMonth');
+      const startMonth = startMonthEl && /^\d{4}-\d{2}$/.test(startMonthEl.value) ? startMonthEl.value : curKey;
+      const rawEnd = endMonthEl ? endMonthEl.value.trim() : '';
+      const endMonth = ui.billRecurring ? rawEnd : '';
 
       if (!name) {
         errEl.textContent = 'Informe o nome da conta.';
@@ -6281,16 +6350,77 @@
         errEl.classList.remove('hidden');
         return;
       }
+      if (endMonth && !/^\d{4}-\d{2}$/.test(endMonth)) {
+        errEl.textContent = 'Informe um mês final válido.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (endMonth && endMonth < startMonth) {
+        errEl.textContent = 'O mês final não pode ser anterior ao mês inicial.';
+        errEl.classList.remove('hidden');
+        return;
+      }
 
       const editId = document.getElementById('billEditId').value;
       if (editId) {
         const idx = (state.bills || []).findIndex((b) => b.id === editId);
         if (idx !== -1) {
-          state.bills[idx] = { ...state.bills[idx], name, amountCents, dueDay, category, owner: ui.billOwner, variableAmount };
+          const existing = state.bills[idx];
+          const patch = { name, amountCents, dueDay, category, owner: ui.billOwner, variableAmount };
+          const scopeSel = document.getElementById('billEditScope');
+          const scope = ui.billRecurring ? (scopeSel ? scopeSel.value : 'from_current') : 'all';
+          if (scope === 'all') {
+            const nextBill = {
+              ...existing,
+              ...patch,
+              startMonth,
+              recurring: ui.billRecurring,
+              endMonth
+            };
+            delete nextBill.revisions;
+            state.bills[idx] = nextBill;
+          } else {
+            const nextIdx = ymIndex(ui.year, ui.month) + 1;
+            const nextKey = `${Math.floor(nextIdx / 12)}-${String((((nextIdx % 12) + 12) % 12) + 1).padStart(2, '0')}`;
+            const targetKey = scope === 'from_next' ? nextKey : curKey;
+            if (!startMonth || targetKey <= startMonth) {
+              const nextRevs = {};
+              if (existing.revisions && typeof existing.revisions === 'object') {
+                Object.keys(existing.revisions).forEach((mk) => {
+                  if (mk < targetKey) nextRevs[mk] = existing.revisions[mk];
+                });
+              }
+              const nextBill = {
+                ...existing,
+                ...patch,
+                startMonth,
+                recurring: ui.billRecurring,
+                endMonth
+              };
+              if (Object.keys(nextRevs).length) nextBill.revisions = nextRevs;
+              else delete nextBill.revisions;
+              state.bills[idx] = nextBill;
+            } else {
+              const nextRevs = {};
+              if (existing.revisions && typeof existing.revisions === 'object') {
+                Object.keys(existing.revisions).forEach((mk) => {
+                  if (mk < targetKey) nextRevs[mk] = existing.revisions[mk];
+                });
+              }
+              nextRevs[targetKey] = patch;
+              state.bills[idx] = {
+                ...existing,
+                startMonth,
+                recurring: ui.billRecurring,
+                endMonth,
+                revisions: nextRevs
+              };
+            }
+          }
         }
       } else {
         state.bills = state.bills || [];
-        state.bills.push({
+        const newBill = {
           id: 'bill_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
           name,
           amountCents,
@@ -6298,10 +6428,25 @@
           category,
           owner: ui.billOwner,
           variableAmount,
-          startMonth: C.getMonthKey(ui.year, ui.month),
+          startMonth,
+          recurring: ui.billRecurring,
+          endMonth,
           active: true,
           createdAt: Date.now()
-        });
+        };
+        state.bills.push(newBill);
+        saveState();
+        document.getElementById('billModal').classList.add('hidden');
+        render();
+        if (startMonth !== curKey) {
+          const [sy, sm] = startMonth.split('-').map(Number);
+          const mName = C.MONTHS[sm - 1] ? C.MONTHS[sm - 1].short : String(sm).padStart(2, '0');
+          showUndoToast(`Conta agendada para ${mName}/${sy}.`, () => {
+            const bi = (state.bills || []).findIndex((x) => x.id === newBill.id);
+            if (bi !== -1) state.bills.splice(bi, 1);
+          });
+        }
+        return;
       }
       saveState();
       document.getElementById('billModal').classList.add('hidden');

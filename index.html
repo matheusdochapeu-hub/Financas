@@ -2261,10 +2261,35 @@
           </div>
         </div>
         <div class="field">
+          <label>Frequência</label>
+          <div class="seg-row">
+            <button type="button" class="seg-btn active" data-bill-recurring="true">Repete todo mês</button>
+            <button type="button" class="seg-btn" data-bill-recurring="false">Somente neste mês</button>
+          </div>
+        </div>
+        <div class="seg-row">
+          <div class="field" style="margin:0;">
+            <label for="billStartMonth" id="billStartMonthLabel">Mês inicial</label>
+            <input id="billStartMonth" class="input" type="month" required>
+          </div>
+          <div class="field" id="billEndMonthWrap" style="margin:0;">
+            <label for="billEndMonth">Termina em (opcional)</label>
+            <input id="billEndMonth" class="input" type="month">
+          </div>
+        </div>
+        <div class="field">
           <label class="check-row">
             <input id="billVariable" type="checkbox">
             <span>Valor muda todo mês · perguntar valor real ao pagar</span>
           </label>
+        </div>
+        <div class="field hidden" id="billEditScopeWrap">
+          <label for="billEditScope">Aplicar alterações em</label>
+          <select id="billEditScope" class="select">
+            <option value="from_current">Este mês e meses seguintes</option>
+            <option value="from_next">Somente nos próximos meses</option>
+            <option value="all">Todos os meses (desde o início)</option>
+          </select>
         </div>
         <div id="billFormError" class="status-msg err hidden"></div>
         <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar conta</button>

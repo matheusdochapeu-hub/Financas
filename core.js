@@ -688,6 +688,18 @@
     return { savedCents, targetCents, remainingCents, pct, plan, pace };
   }
 
+  function resolveBillForMonth(bill, monthKey) {
+    if (!bill || typeof bill !== 'object') return bill;
+    const revMap = bill.revisions;
+    if (!revMap || typeof revMap !== 'object' || Array.isArray(revMap)) return bill;
+    const keys = Object.keys(revMap)
+      .filter((k) => /^\d{4}-\d{2}$/.test(k) && (!monthKey || k <= monthKey))
+      .sort();
+    if (!keys.length) return bill;
+    const patch = revMap[keys[keys.length - 1]];
+    return patch && typeof patch === 'object' ? { ...bill, ...patch } : bill;
+  }
+
   function getMonthBillsStatus(state, year, month, ownerFilter, refDate) {
     const monthKey = getMonthKey(year, month);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -698,10 +710,16 @@
 
     for (const b of state.bills || []) {
       if (!b || b.active === false) continue;
-      if (b.startMonth && b.startMonth > monthKey) continue;
-      if (owner !== 'todos' && (b.owner || 'casal') !== owner) continue;
+      const isRecurring = b.recurring !== false;
+      if (b.startMonth) {
+        if (!isRecurring && monthKey !== b.startMonth) continue;
+        if (monthKey < b.startMonth) continue;
+      }
+      if (isRecurring && b.endMonth && monthKey > b.endMonth) continue;
+      const resolved = resolveBillForMonth(b, monthKey);
+      if (owner !== 'todos' && (resolved.owner || 'casal') !== owner) continue;
 
-      const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(b.dueDay) || 1));
+      const effectiveDay = Math.max(1, Math.min(daysInMonth, Number(resolved.dueDay) || 1));
       const dueDateISO = `${monthKey}-${String(effectiveDay).padStart(2, '0')}`;
       const payment = paidMap[b.id] || null;
       let status = 'pending';
@@ -715,11 +733,16 @@
       }
 
       list.push({
-        ...b,
+        ...resolved,
+        id: b.id,
+        startMonth: b.startMonth,
+        recurring: isRecurring,
+        endMonth: b.endMonth || '',
+        revisions: b.revisions,
         effectiveDay,
         dueDateISO,
         payment,
-        effectiveAmountCents: payment ? payment.amountCents : (b.amountCents || 0),
+        effectiveAmountCents: payment ? payment.amountCents : (resolved.amountCents || 0),
         status,
         statusLabel
       });
@@ -727,6 +750,21 @@
 
     list.sort((a, b) => a.effectiveDay - b.effectiveDay || a.name.localeCompare(b.name, 'pt-BR'));
     return list;
+  }
+
+  function sanitizeBillCoreFields(raw, validExpenseIds, validOwners) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (!Number.isInteger(raw.amountCents) || raw.amountCents <= 0 || raw.amountCents > MAX_AMOUNT_CENTS) return null;
+    const dueDay = Number(raw.dueDay);
+    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) return null;
+    return {
+      name: String(raw.name || 'Conta').trim().slice(0, 80) || 'Conta',
+      amountCents: raw.amountCents,
+      dueDay,
+      category: validExpenseIds.has(raw.category) ? raw.category : 'casa',
+      owner: validOwners.has(raw.owner) ? raw.owner : 'casal',
+      variableAmount: Boolean(raw.variableAmount)
+    };
   }
 
   function sanitizeBills(rawBills, customCategories) {
@@ -738,24 +776,33 @@
     const validOwners = new Set(OWNERS.map((o) => o.id));
     const safe = [];
     for (const b of rawBills) {
-      if (!b || typeof b !== 'object') continue;
-      if (!Number.isInteger(b.amountCents) || b.amountCents <= 0 || b.amountCents > MAX_AMOUNT_CENTS) continue;
-      const dueDay = Number(b.dueDay);
-      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) continue;
-      safe.push({
+      const fields = sanitizeBillCoreFields(b, validExpenseIds, validOwners);
+      if (!fields) continue;
+      const startMonth = typeof b.startMonth === 'string' && /^\d{4}-\d{2}$/.test(b.startMonth) ? b.startMonth : '';
+      const recurring = startMonth ? b.recurring !== false : true;
+      const rawEnd = typeof b.endMonth === 'string' && /^\d{4}-\d{2}$/.test(b.endMonth) ? b.endMonth : '';
+      const endMonth = recurring && rawEnd && (!startMonth || rawEnd >= startMonth) ? rawEnd : '';
+      const rec = {
         id: typeof b.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(b.id)
           ? b.id
           : 'bill_' + Math.random().toString(36).slice(2, 10),
-        name: String(b.name || 'Conta').trim().slice(0, 80) || 'Conta',
-        amountCents: b.amountCents,
-        dueDay,
-        category: validExpenseIds.has(b.category) ? b.category : 'casa',
-        owner: validOwners.has(b.owner) ? b.owner : 'casal',
-        variableAmount: Boolean(b.variableAmount),
-        startMonth: typeof b.startMonth === 'string' && /^\d{4}-\d{2}$/.test(b.startMonth) ? b.startMonth : '',
+        ...fields,
+        startMonth,
+        recurring,
+        endMonth,
         active: b.active !== false,
         createdAt: Number.isFinite(b.createdAt) ? b.createdAt : Date.now()
-      });
+      };
+      if (b.revisions && typeof b.revisions === 'object' && !Array.isArray(b.revisions)) {
+        const cleanRev = {};
+        for (const mk of Object.keys(b.revisions)) {
+          if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+          const revFields = sanitizeBillCoreFields(b.revisions[mk], validExpenseIds, validOwners);
+          if (revFields) cleanRev[mk] = revFields;
+        }
+        if (Object.keys(cleanRev).length) rec.revisions = cleanRev;
+      }
+      safe.push(rec);
     }
     return safe;
   }
@@ -1404,6 +1451,7 @@
     setCategoryBudgetCents,
     calcBudgetStatusList,
     calcGoalMetrics,
+    resolveBillForMonth,
     getMonthBillsStatus,
     validateBackupPayload,
     mergeMaracajuBackupPayload,
