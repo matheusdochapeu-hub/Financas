@@ -6489,7 +6489,7 @@
     const statusEl = document.getElementById('qrStatusMsg');
     try {
       if (!looksLikeNfceCode(rawText)) {
-        statusEl.textContent = 'Esse QR Code não parece ser de uma NFC-e. Aponte para o QR do cupom fiscal.';
+        statusEl.textContent = 'Esse QR Code não parece ser de uma NFC-e ou SAT. Aponte para o QR do cupom fiscal.';
         return;
       }
       document.getElementById('btnQrContinueWithoutItems').classList.add('hidden');
@@ -6499,28 +6499,66 @@
       } else {
         parsed = mergeNfceFallback(ui.lastQrInfo, parsed);
       }
-      if (parsed.rawUrl) ui.lastQrUrl = parsed.rawUrl;
-      else if (/^https?:\/\//i.test(String(rawText || '').trim())) ui.lastQrUrl = String(rawText).trim();
+      if (parsed.rawUrl) {
+        ui.lastQrUrl = parsed.rawUrl;
+        const manualEl = document.getElementById('qrManualInput');
+        if (manualEl && !manualEl.value.trim()) manualEl.value = parsed.rawUrl;
+      } else if (/^https?:\/\//i.test(String(rawText || '').trim())) {
+        ui.lastQrUrl = String(rawText).trim();
+      } else if (parsed.portalUrl) {
+        ui.lastQrUrl = parsed.portalUrl;
+      }
+
+      // SAT CF-e (São Paulo, modelo 59) não possui URL pública com itens — já traz mercado, data e valor total no próprio QR
+      if (parsed.isSatCfe && !parsed.rawUrl && Number(parsed.total) > 0 && !parsed.items.length) {
+        stopQrCamera();
+        document.getElementById('qrModal').classList.add('hidden');
+        openPurchaseModal(parsed);
+        return;
+      }
+
+      let onlineResult = null;
       if (parsed.rawUrl && !parsed.items.length) {
         ui.lastQrInfo = parsed;
         stopQrCamera();
-        statusEl.textContent = 'QR lido! Buscando itens da nota na SEFAZ…';
+        statusEl.textContent = 'QR lido! Consultando itens da nota na SEFAZ…';
         const cfg = loadCloudConfig();
-        const online = await B.fetchNfceDetailsOnline(parsed.rawUrl, { sheetsUrl: cfg.url, sheetsToken: cfg.token });
-        if (online && (online.items.length || online.total > 0)) parsed = online;
+        onlineResult = await B.fetchNfceDetailsOnline(parsed.rawUrl, { sheetsUrl: cfg.url, sheetsToken: cfg.token });
+        if (onlineResult && ((onlineResult.items && onlineResult.items.length) || Number(onlineResult.total) > 0)) {
+          parsed = mergeNfceFallback(parsed, onlineResult);
+        }
       }
+
       if (Array.isArray(parsed.items) && parsed.items.length) {
         stopQrCamera();
         document.getElementById('qrModal').classList.add('hidden');
         openPurchaseModal(parsed);
         return;
       }
+
       stopQrCamera();
       ui.lastQrInfo = parsed;
       document.getElementById('btnQrContinueWithoutItems').classList.remove('hidden');
-      statusEl.textContent = parsed.rawUrl
-        ? 'QR lido, mas a SEFAZ não entregou os itens. Abra a nota, copie os dados da página e toque em Colar da SEFAZ. Se preferir, use Continuar sem itens.'
-        : 'Não encontrei os itens da nota. Abra a nota na SEFAZ, copie os dados da página e toque em Colar da SEFAZ. Se preferir, use Continuar sem itens.';
+
+      const errCode = onlineResult && onlineResult.errorCode ? String(onlineResult.errorCode) : '';
+      const isCaptcha = Boolean(onlineResult && (onlineResult.captchaRequired || errCode === 'SEFAZ_CAPTCHA'));
+      const cfg = loadCloudConfig();
+      if (isCaptcha) {
+        statusEl.textContent = 'QR lido! A SEFAZ pediu verificação humana (CAPTCHA). Toque em "Abrir na SEFAZ", resolva na página, copie os dados e toque em "Colar da SEFAZ" (ou use "Continuar sem itens").';
+      } else if (errCode === 'SEFAZ_AUTH_REQUIRED') {
+        statusEl.textContent = 'QR lido, mas o Apps Script ainda precisa de permissão externa: execute "autorizarNfce" uma vez no Apps Script e reimplante. Por enquanto, toque em "Abrir na SEFAZ", copie a nota e use "Colar da SEFAZ".';
+      } else if (errCode === 'BRIDGE_OUTDATED') {
+        statusEl.textContent = 'QR lido, mas o Apps Script da planilha está em uma versão antiga. Reimplante o apps_script.gs atualizado — ou toque em "Abrir na SEFAZ", copie a nota e use "Colar da SEFAZ".';
+      } else if (parsed.rawUrl && !cloudConfigValid(cfg)) {
+        statusEl.textContent = 'QR lido! Para busca automática na SEFAZ, conecte a planilha em Backup e conexões. Você pode tocar em "Abrir na SEFAZ", copiar a nota e usar "Colar da SEFAZ" (ou "Continuar sem itens").';
+      } else if (parsed.rawUrl) {
+        const firstReason = onlineResult && Array.isArray(onlineResult.fetchErrors) && onlineResult.fetchErrors.length
+          ? ` (${onlineResult.fetchErrors[0]})`
+          : '';
+        statusEl.textContent = `QR lido, mas a SEFAZ não entregou os itens automaticamente${firstReason}. Toque em "Abrir na SEFAZ", copie os dados da página e toque em "Colar da SEFAZ" — ou use "Continuar sem itens".`;
+      } else {
+        statusEl.textContent = 'Não encontrei os itens da nota. Toque em "Abrir na SEFAZ", copie os dados da página e toque em "Colar da SEFAZ" — ou use "Continuar sem itens".';
+      }
     } catch (err) {
       statusEl.textContent = err && err.message ? err.message : 'Não foi possível ler os dados da nota.';
     }
@@ -6571,15 +6609,18 @@
 
       ui.qrInterval = setInterval(async () => {
         if (!ui.qrStream || video.readyState < 2 || !ctx || ui.qrScanBusy) return;
-        const size = Math.min(720, Math.min(video.videoWidth || 0, video.videoHeight || 0));
-        if (!size) return;
+        const vw = video.videoWidth || 0;
+        const vh = video.videoHeight || 0;
+        if (!vw || !vh) return;
         ui.qrScanBusy = true;
         try {
-          canvas.width = size;
-          canvas.height = size;
-          const sx = Math.round((video.videoWidth - size) / 2);
-          const sy = Math.round((video.videoHeight - size) / 2);
-          ctx.drawImage(video, sx, sy, size, size, 0, 0, size, size);
+          // Escaneia o quadro completo em resolução proporcional para não cortar QR Codes deslocados
+          const scale = Math.min(1, 900 / Math.max(vw, vh));
+          const cw = Math.max(120, Math.round(vw * scale));
+          const ch = Math.max(120, Math.round(vh * scale));
+          canvas.width = cw;
+          canvas.height = ch;
+          ctx.drawImage(video, 0, 0, vw, vh, 0, 0, cw, ch);
           let foundValue = '';
           if (detector) {
             try {
@@ -6588,8 +6629,8 @@
             } catch (_) {}
           }
           if (!foundValue && typeof window.jsQR === 'function') {
-            const img = ctx.getImageData(0, 0, size, size);
-            const qr = window.jsQR(img.data, size, size, { inversionAttempts: 'attemptBoth' });
+            const img = ctx.getImageData(0, 0, cw, ch);
+            const qr = window.jsQR(img.data, cw, ch, { inversionAttempts: 'attemptBoth' });
             if (qr && qr.data) foundValue = qr.data;
           }
           if (foundValue) {
@@ -6636,8 +6677,10 @@
           return;
         }
         const regions = [
-          { sx: 0, sy: 0, sw: img.width, sh: img.height, max: 1100 },
-          { sx: 0, sy: Math.round(img.height * 0.45), sw: img.width, sh: Math.round(img.height * 0.55), max: 950 }
+          { sx: 0, sy: 0, sw: img.width, sh: img.height, max: 1200 },
+          { sx: 0, sy: Math.round(img.height * 0.45), sw: img.width, sh: Math.round(img.height * 0.55), max: 1000 },
+          { sx: Math.round(img.width * 0.15), sy: Math.round(img.height * 0.2), sw: Math.round(img.width * 0.7), sh: Math.round(img.height * 0.6), max: 950 },
+          { sx: 0, sy: 0, sw: img.width, sh: Math.round(img.height * 0.55), max: 1000 }
         ];
         for (const r of regions) {
           const scale = Math.min(1, r.max / Math.max(r.sw, r.sh));
@@ -6725,7 +6768,10 @@
   function openSefazFromQrModal() {
     const statusEl = document.getElementById('qrStatusMsg');
     const typed = document.getElementById('qrManualInput').value.trim();
-    const url = /^https?:\/\//i.test(typed) ? typed : (/^https?:\/\//i.test(ui.lastQrUrl || '') ? ui.lastQrUrl : '');
+    const fallbackPortal = ui.lastQrInfo && ui.lastQrInfo.portalUrl ? ui.lastQrInfo.portalUrl : '';
+    const url = /^https?:\/\//i.test(typed)
+      ? typed
+      : (/^https?:\/\//i.test(ui.lastQrUrl || '') ? ui.lastQrUrl : fallbackPortal);
     if (!url) {
       statusEl.textContent = 'Nenhum link da SEFAZ disponível. Leia o QR Code ou cole o link no campo abaixo.';
       return;

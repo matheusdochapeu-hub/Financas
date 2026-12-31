@@ -1766,3 +1766,111 @@ test('Renda variável: cotações Google Finance / GitHub Actions, ganho/perda %
   assert.match(wf, /scripts\/fetch-quotes\.mjs/);
   assert.equal(fs.existsSync(path.join(root, 'scripts', 'fetch-quotes.mjs')), true);
 });
+
+test('SEFAZ & QR Code: redirects relativos com cookies, multi-conta Apps Script, fallback texto/Jina, CAPTCHA e SAT CF-e SP', async () => {
+  const vm = require('node:vm');
+  const root = path.resolve(__dirname, '..');
+  const gsSrc = fs.readFileSync(path.join(root, 'apps_script.gs'), 'utf8');
+  const gsCtx = vm.createContext({});
+  vm.runInContext(gsSrc, gsCtx);
+
+  // 1) resolveRelativeUrl_ preserva o diretório /NFCeConsultaPublica/Paginas/ em redirects relativos da SEFAZ-SP
+  assert.equal(
+    gsCtx.resolveRelativeUrl_(
+      'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx?p=3526',
+      'ConsultaPublica.aspx?id=1'
+    ),
+    'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaPublica.aspx?id=1'
+  );
+  assert.equal(
+    gsCtx.resolveRelativeUrl_(
+      'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx',
+      '../Danfe/Exibir.aspx'
+    ),
+    'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Danfe/Exibir.aspx'
+  );
+  assert.equal(
+    gsCtx.resolveRelativeUrl_(
+      'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx',
+      '/NFCeConsultaPublica/Paginas/ConsultaDanfeNFCe.aspx'
+    ),
+    'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaDanfeNFCe.aspx'
+  );
+
+  // 2) extractSetCookies_ + buildCookieHeader_ preservam ASP.NET_SessionId e cookies de balanceador
+  const jar = {};
+  gsCtx.extractSetCookies_({
+    'Set-Cookie': [
+      'ASP.NET_SessionId=abc123; path=/; HttpOnly; Secure',
+      'BIGipServerSEFAZ=999888; path=/'
+    ]
+  }, jar);
+  const cookieHeader = gsCtx.buildCookieHeader_(jar);
+  assert.match(cookieHeader, /ASP\.NET_SessionId=abc123/);
+  assert.match(cookieHeader, /BIGipServerSEFAZ=999888/);
+
+  // 3) Detecção de CAPTCHA no Apps Script e no benefits.js
+  assert.equal(gsCtx.isCaptchaHtml_('<div class="g-recaptcha" data-sitekey="x">Não sou um robô</div>'), true);
+  assert.equal(gsCtx.isCaptchaHtml_('<table id="tabResult"><tr id="Item + 1"><span class="txtTit">ARROZ</span></tr></table>'), false);
+  assert.equal(B.looksLikeCaptchaPage('<div class="g-recaptcha"></div>'), true);
+
+  // 4) isValidAppsScriptBridgeUrl aceita URLs multi-conta (/macros/u/0/s/...) e Workspace
+  assert.equal(B.isValidAppsScriptBridgeUrl('https://script.google.com/macros/s/AKfycb12345/exec'), true);
+  assert.equal(B.isValidAppsScriptBridgeUrl('https://script.google.com/macros/u/1/s/AKfycb12345/exec'), true);
+  assert.equal(B.isValidAppsScriptBridgeUrl('https://script.google.com/a/macros/usp.br/s/AKfycb12345/exec'), true);
+  assert.equal(B.isValidAppsScriptBridgeUrl('https://script.google.com/macros/s/AKfycb12345/dev'), false);
+
+  // 5) SAT CF-e SP (modelo 59) sem URL é reconhecido com data, mercado e total prontos
+  const satQr = '35261245543915028000590001234560012341234567|20261230151022|145.50||ASSINATURA123';
+  const satParsed = B.parseNfceQrCodeText(satQr);
+  assert.equal(satParsed.isSatCfe, true);
+  assert.equal(satParsed.docModel, '59');
+  assert.equal(satParsed.date, '2026-12-30');
+  assert.equal(satParsed.total, 145.5);
+  assert.equal(satParsed.marketName, 'Carrefour');
+  assert.match(satParsed.portalUrl, /satsp\.fazenda\.sp\.gov\.br/);
+
+  // 6) fetchNfceDetailsOnline aceita URL multi-conta, faz fallback de texto no r.jina.ai e NÃO chama allorigins.win
+  const origFetch = global.fetch;
+  const calledUrls = [];
+  global.fetch = async (target) => {
+    const u = String(target);
+    calledUrls.push(u);
+    if (u.includes('script.google.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: false, code: 'SEFAZ_HTTP_503', error: 'SEFAZ indisponível' })
+      };
+    }
+    if (u.startsWith('https://r.jina.ai/')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => [
+          'CARREFOUR COMERCIO E INDUSTRIA LTDA',
+          'CNPJ: 45.543.915/0280-00',
+          'LEITE INTEGRAL (Código: 123)',
+          'Qtde.: 2 UN: UN Vl. Unit.: 5,49 Vl. Total 10,98',
+          'Valor a pagar R$: 10,98',
+          'Forma de pagamento: Vale Alimentação'
+        ].join('\n')
+      };
+    }
+    throw new Error('URL inesperada: ' + u);
+  };
+  try {
+    const res = await B.fetchNfceDetailsOnline(
+      'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaQRCode.aspx?p=35261245543915028000650010000123451000123456|2|1|1|ABC',
+      { sheetsUrl: 'https://script.google.com/macros/u/1/s/AKfycb12345/exec', sheetsToken: 'tok_1234567890123456' }
+    );
+    assert.equal(res.fetchedAutomatically, true);
+    assert.equal(res.items.length, 1);
+    assert.equal(res.items[0].name, 'LEITE INTEGRAL');
+    assert.equal(res.total, 10.98);
+    assert.ok(calledUrls.some((u) => u.includes('/macros/u/1/s/')));
+    assert.equal(calledUrls.some((u) => u.includes('allorigins.win')), false);
+  } finally {
+    global.fetch = origFetch;
+  }
+});

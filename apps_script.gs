@@ -61,44 +61,202 @@ function isAllowedNfceUrl_(url) {
   return /(^|\.)gov\.br$/.test(host);
 }
 
-function fetchNfcePageHtml_(targetUrl) {
-  let normalized = String(targetUrl || '').trim().replace(/\|/g, '%7C').replace(/ /g, '%20');
-  if (!normalized) throw new Error('URL da NFC-e não fornecida.');
+function resolveRelativeUrl_(baseUrl, location) {
+  const loc = String(location || '').trim();
+  if (!loc) return '';
+  if (/^https?:\/\//i.test(loc)) return loc;
+  const m = String(baseUrl || '').match(/^(https?:\/\/[^\/?#]+)([^?#]*)/i);
+  if (!m) return '';
+  const origin = m[1];
+  const basePath = m[2] || '/';
+  if (loc.indexOf('//') === 0) return 'https:' + loc;
+  if (loc.charAt(0) === '/') return origin + loc;
+  const lastSlash = basePath.lastIndexOf('/');
+  const baseDir = lastSlash >= 0 ? basePath.slice(0, lastSlash + 1) : '/';
+  const rawJoined = baseDir + loc;
+  const qIdx = rawJoined.indexOf('?');
+  const hIdx = rawJoined.indexOf('#');
+  let splitIdx = -1;
+  if (qIdx !== -1 && hIdx !== -1) splitIdx = Math.min(qIdx, hIdx);
+  else if (qIdx !== -1) splitIdx = qIdx;
+  else if (hIdx !== -1) splitIdx = hIdx;
+  const pathPart = splitIdx === -1 ? rawJoined : rawJoined.slice(0, splitIdx);
+  const tailPart = splitIdx === -1 ? '' : rawJoined.slice(splitIdx);
+  const segments = pathPart.split('/');
+  const resolved = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (resolved.length) resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+  const trailingSlash = pathPart.endsWith('/') && resolved.length ? '/' : '';
+  return origin + '/' + resolved.join('/') + trailingSlash + tailPart;
+}
+
+function extractSetCookies_(headersObj, cookieJar) {
+  if (!headersObj || typeof headersObj !== 'object') return;
+  const keys = Object.keys(headersObj);
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() !== 'set-cookie') continue;
+    const raw = headersObj[keys[i]];
+    const list = Array.isArray(raw) ? raw : [raw];
+    for (let j = 0; j < list.length; j++) {
+      const pair = String(list[j] || '').split(';')[0].trim();
+      const eq = pair.indexOf('=');
+      if (eq > 0) {
+        const name = pair.slice(0, eq).trim();
+        const val = pair.slice(eq + 1).trim();
+        if (name) cookieJar[name] = val;
+      }
+    }
+  }
+}
+
+function buildCookieHeader_(cookieJar) {
+  const keys = Object.keys(cookieJar || {});
+  if (!keys.length) return '';
+  return keys.map(function (k) { return k + '=' + cookieJar[k]; }).join('; ');
+}
+
+function isCaptchaHtml_(html) {
+  const s = String(html || '');
+  if (!s) return false;
+  if (/txtTit|Item\s*\+\s*\d+|tabResult|totalNumb\s+txtMax/i.test(s)) return false;
+  return /g-recaptcha|h-captcha|cf-turnstile|recaptcha\/api|challenges\.cloudflare|n[ãa]o\s+sou\s+um\s+rob[ôo]|digite\s+os\s+caracteres\s+da\s+imagem/i.test(s);
+}
+
+function normalizeNfceRequestUrl_(rawUrl) {
+  let normalized = String(rawUrl || '')
+    .replace(/[\r\n\t]+/g, '')
+    .replace(/&amp;/gi, '&')
+    .trim();
+  if (!normalized) return '';
+  // Evita dupla codificação de %7C, mas codifica pipes crus e espaços
+  normalized = normalized.replace(/\|/g, '%7C').replace(/ /g, '%20');
   if (/^http:\/\//i.test(normalized)) normalized = normalized.replace(/^http:\/\//i, 'https://');
+  return normalized;
+}
+
+function fetchNfcePageHtml_(targetUrl) {
+  const normalized = normalizeNfceRequestUrl_(targetUrl);
+  if (!normalized) throw new Error('URL da NFC-e não fornecida.');
   if (!isAllowedNfceUrl_(normalized)) throw new Error('Apenas URLs oficiais (.gov.br) são permitidas.');
 
   let currentUrl = normalized;
   let resp = null;
-  for (let hop = 0; hop < 4; hop++) {
-    resp = UrlFetchApp.fetch(currentUrl, {
+  let prevUrl = '';
+  const cookieJar = {};
+
+  const doFetch = function (urlToFetch, headers, allowInsecureSsl) {
+    const opts = {
       muteHttpExceptions: true,
       followRedirects: false,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml'
+      headers: headers
+    };
+    if (allowInsecureSsl) opts.validateHttpsCertificates = false;
+    return UrlFetchApp.fetch(urlToFetch, opts);
+  };
+
+  for (let hop = 0; hop < 6; hop++) {
+    const reqHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      'Cache-Control': 'no-cache'
+    };
+    const cookieStr = buildCookieHeader_(cookieJar);
+    if (cookieStr) reqHeaders.Cookie = cookieStr;
+    if (prevUrl) reqHeaders.Referer = prevUrl;
+
+    try {
+      resp = doFetch(currentUrl, reqHeaders, false);
+    } catch (fetchErr) {
+      const msg = String(fetchErr && fetchErr.message ? fetchErr.message : fetchErr);
+      if (/certificate|ssl|handshake|pkix|tls/i.test(msg)) {
+        // Portais SEFAZ estaduais frequentemente usam cadeia ICP-Brasil não presente no truststore padrão da JVM
+        resp = doFetch(currentUrl, reqHeaders, true);
+      } else {
+        throw fetchErr;
       }
-    });
+    }
+
+    const allHeaders = (typeof resp.getAllHeaders === 'function' ? resp.getAllHeaders() : resp.getHeaders()) || {};
+    extractSetCookies_(allHeaders, cookieJar);
+
     const code = resp.getResponseCode();
     if (code >= 300 && code < 400) {
-      const hs = resp.getHeaders() || {};
-      let next = String(hs.Location || hs.location || '');
+      const rawLoc = allHeaders.Location || allHeaders.location || '';
+      const locStr = Array.isArray(rawLoc) ? String(rawLoc[0] || '') : String(rawLoc || '');
+      if (!locStr) break;
+      let next = resolveRelativeUrl_(currentUrl, locStr);
       if (!next) break;
-      if (!/^https?:\/\//i.test(next)) {
-        const bm = currentUrl.match(/^https:\/\/[^\/]+/i);
-        if (!bm) break;
-        next = bm[0] + (next.charAt(0) === '/' ? '' : '/') + next;
-      }
       if (/^http:\/\//i.test(next)) next = next.replace(/^http:\/\//i, 'https://');
+      next = next.replace(/\|/g, '%7C').replace(/ /g, '%20');
       if (!isAllowedNfceUrl_(next)) throw new Error('Redirecionamento não permitido.');
+      prevUrl = currentUrl;
       currentUrl = next;
       continue;
     }
     break;
   }
+
   const finalCode = resp.getResponseCode();
-  const text = resp.getContentText('UTF-8');
-  if (finalCode >= 300) throw new Error('Falha HTTP ' + finalCode);
+  const finalHeaders = resp.getHeaders() || {};
+  const contentType = String(finalHeaders['Content-Type'] || finalHeaders['content-type'] || '');
+  const charsetMatch = contentType.match(/charset=([a-zA-Z0-9._-]+)/i);
+  const charset = charsetMatch ? charsetMatch[1].toUpperCase() : 'UTF-8';
+  let text = '';
+  try {
+    text = resp.getContentText(charset);
+  } catch (encErr) {
+    text = resp.getContentText('UTF-8');
+  }
+  if (finalCode >= 300) throw new Error('SEFAZ_HTTP_' + finalCode);
+  if (isCaptchaHtml_(text)) throw new Error('SEFAZ_CAPTCHA');
   return text;
+}
+
+function classifyNfceError_(err) {
+  const msg = String(err && err.message ? err.message : err || '');
+  if (/SEFAZ_CAPTCHA/i.test(msg)) {
+    return {
+      code: 'SEFAZ_CAPTCHA',
+      error: 'A SEFAZ pediu verificação humana (CAPTCHA). Abra a nota na SEFAZ, copie os dados e toque em Colar da SEFAZ.'
+    };
+  }
+  if (/permission|script\.external_request|não tem permissão|permiss[aã]o/i.test(msg)) {
+    return {
+      code: 'SEFAZ_AUTH_REQUIRED',
+      error: 'Apps Script sem permissão externa. Execute a função autorizarNfce uma vez no editor do Apps Script.'
+    };
+  }
+  const httpM = msg.match(/SEFAZ_HTTP_(\d{3})/);
+  if (httpM) {
+    return {
+      code: 'SEFAZ_HTTP_' + httpM[1],
+      error: 'A SEFAZ respondeu com erro HTTP ' + httpM[1] + '.'
+    };
+  }
+  if (/timed?\s*out|timeout|tempo/i.test(msg)) {
+    return {
+      code: 'SEFAZ_TIMEOUT',
+      error: 'A SEFAZ demorou demais para responder (timeout).'
+    };
+  }
+  if (/apenas urls oficiais|redirecionamento não permitido/i.test(msg)) {
+    return {
+      code: 'SEFAZ_INVALID_URL',
+      error: msg
+    };
+  }
+  return {
+    code: 'SEFAZ_FETCH_FAILED',
+    error: 'Não foi possível buscar a NFC-e na SEFAZ.'
+  };
 }
 
 function autorizarNfce() {
@@ -680,7 +838,8 @@ function doGet(e) {
         return jsonOut_({ ok: true, html: fetchNfcePageHtml_(params.url) });
       } catch (nfceErr) {
         Logger.log(nfceErr);
-        return jsonOut_({ ok: false, error: 'Não foi possível buscar a NFC-e na SEFAZ.' });
+        const info = classifyNfceError_(nfceErr);
+        return jsonOut_({ ok: false, code: info.code, error: info.error });
       }
     }
     return jsonOut_({ ok: false, error: 'Use POST com token.' });
@@ -708,7 +867,8 @@ function doPost(e) {
         return jsonOut_({ ok: true, html: fetchNfcePageHtml_(body.url) });
       } catch (nfceErr) {
         Logger.log(nfceErr);
-        return jsonOut_({ ok: false, error: 'Não foi possível buscar a NFC-e na SEFAZ.' });
+        const info = classifyNfceError_(nfceErr);
+        return jsonOut_({ ok: false, code: info.code, error: info.error });
       }
     }
 

@@ -8,6 +8,18 @@
 
 ---
 
+## [2026-12-31 17:42] - Correção completa da conexão QR Code ↔ SEFAZ e UX do modal Adicionar nota (`financas-pwa-v53`)
+
+### Alterações
+- **Conexão QR Code → SEFAZ (`apps_script.gs`, `benefits.js`, `app.js`):**
+  - **Redirects relativos e sessão ASP.NET (`apps_script.gs`):** corrigido `fetchNfcePageHtml_` com `resolveRelativeUrl_` (antes `ConsultaPublica.aspx` apagava `/NFCeConsultaPublica/Paginas/` virando 404) e cookie jar (`extractSetCookies_` / `buildCookieHeader_`) para preservar `ASP.NET_SessionId` e cookies de balanceador em até 6 redirects; adicionado `Accept-Language: pt-BR`, detecção de charset (`ISO-8859-1`/`UTF-8`), retry automático com `validateHttpsCertificates: false` apenas em erro de certificado ICP-Brasil em domínios `.gov.br`, detecção de CAPTCHA (`isCaptchaHtml_`) e classificação de erros (`classifyNfceError_`: `SEFAZ_CAPTCHA`, `SEFAZ_AUTH_REQUIRED`, `SEFAZ_HTTP_*`, `SEFAZ_TIMEOUT`).
+  - **Bridge Apps Script e fallback `r.jina.ai` (`benefits.js`):** `isValidAppsScriptBridgeUrl` agora aceita URLs multi-conta (`/macros/u/N/s/...`) e Workspace (`/a/macros/.../s/...`); removidas chamadas sempre bloqueadas pela CSP (`tryDirect` e `tryAllOrigins`); eliminada rajada de 6 requisições simultâneas (POST inteligente + fallback GET com `redirect: 'follow'`); `tryJinaReader` simplificado sem preflight CORS (`X-Return-Format` removido) e `parseIfReceipt` + `parseNfceHtml` agora fazem fallback automático para `parseNfceDanfeText` quando o retorno vier em texto/Markdown ou layout diferente da SEFAZ.
+  - **SAT CF-e SP (modelo 59), leitor e diagnósticos (`benefits.js`, `app.js`):** QR Codes de SAT SP (`chave|YYYYMMDDHHMMSS|valor|...`) abrem direto o formulário com mercado, CNPJ, data e total preenchidos; URL lida preenche `#qrManualInput` e `portalUrl` habilita **Abrir na SEFAZ** mesmo com chave de 44 dígitos; mensagens claras indicam exatamente a causa (CAPTCHA, `autorizarNfce` pendente, Apps Script desatualizado ou não configurado); câmera agora lê o frame inteiro proporcional (sem cortar QR deslocado) e foto do cupom varre 4 regiões.
+- **UX do modal Adicionar nota (`index.html`):** substituídos os 3 botões sem estilo `.more-link` por cartões de ação `.quick-action-btn` (largura total, ícone, título, descrição e destaque primário em **Ler QR Code**).
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v53`; **52/52 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-30 15:18] - Cotações de renda variável (Google Finance + GitHub Actions) e ganho/perda % em Investimentos (`financas-pwa-v52`)
 
 ### Alterações

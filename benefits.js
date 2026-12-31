@@ -758,11 +758,37 @@
 
     const deduped = dedupeRepeatedItemBlocks(items);
     if (totalAmount <= 0) {
-      const tm = htmlString.match(/totalNumb\s+txtMax[^>]*>([\d,.]+)</i);
+      const tm = htmlString.match(/totalNumb\s+txtMax[^>]*>([\d,.]+)</i)
+        || htmlString.match(/Valor\s+a\s+pagar[\s\S]{0,160}?([\d.]*,\d{2})/i)
+        || htmlString.match(/Valor\s+total\s+R\$[\s\S]{0,120}?([\d.]*,\d{2})/i);
       if (tm) totalAmount = parseCurrencyVal(tm[1]);
       else if (deduped.length) totalAmount = round2(deduped.reduce((s, it) => s + (it.totalPrice || 0), 0));
     }
     if (!marketName && cnpj) marketName = guessMarketNameFromCnpj(cnpj) || `Mercado (${cnpj})`;
+
+    // Fallback: se o HTML veio em outro layout da SEFAZ e não capturou itens/total via seletores, extrai texto limpo e aplica parseNfceDanfeText
+    if (!deduped.length && totalAmount <= 0) {
+      const stripped = htmlString
+        .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+        .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+        .replace(/<\/(?:tr|div|p|li|h[1-6]|br|table|section)>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;|&#160;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/[ \t]+/g, ' ');
+      const fromText = parseNfceDanfeText(stripped);
+      if (fromText && (fromText.items.length || fromText.total > 0)) {
+        return {
+          ...fromText,
+          marketName: marketName || fromText.marketName || 'Supermercado',
+          cnpj: cnpj || fromText.cnpj,
+          date: date || fromText.date,
+          time: time || fromText.time,
+          nfeKey: accessKey || fromText.nfeKey
+        };
+      }
+    }
 
     return {
       success: true,
@@ -1056,7 +1082,7 @@
 
   function parseNfceQrCodeText(rawText) {
     if (!rawText || typeof rawText !== 'string') throw new Error('QR Code vazio.');
-    const text = rawText.trim();
+    const text = rawText.replace(/&amp;/gi, '&').trim();
     if (text.includes('<tr') || text.includes('txtTit') || text.includes('txtTopo')) {
       const parsed = parseNfceHtml(text);
       if (parsed && (parsed.items.length || parsed.total > 0)) return parsed;
@@ -1077,10 +1103,14 @@
     let dateStr = '';
     let cnpj = '';
     let total = 0;
+    let docModel = '';
+    let ufCode = '';
     if (chNFe.length === 44) {
+      ufCode = chNFe.slice(0, 2);
       const aa = chNFe.slice(2, 4);
       const mm = chNFe.slice(4, 6);
       cnpj = chNFe.slice(6, 20);
+      docModel = chNFe.slice(20, 22); // '65' = NFC-e, '59' = SAT CF-e (SP)
       if (Number(mm) >= 1 && Number(mm) <= 12) {
         const now = new Date();
         dateStr = (`20${aa}` === String(now.getFullYear()) && mm === String(now.getMonth() + 1).padStart(2, '0'))
@@ -1107,15 +1137,26 @@
       }
     }
 
+    const cleanRawUrl = /^https?:\/\//i.test(text) ? text.replace(/[\r\n\t]+/g, '').trim() : '';
+    const isSatCfe = !cleanRawUrl && (docModel === '59' || (/^\d{44}\|\d{14}\|/.test(text)));
+    const portalUrl = cleanRawUrl || (ufCode === '35' && docModel === '65'
+      ? 'https://www.nfce.fazenda.sp.gov.br/NFCeConsultaPublica/Paginas/ConsultaPublica.aspx'
+      : (ufCode === '35' && docModel === '59'
+        ? 'https://satsp.fazenda.sp.gov.br/COMSAT/Public/ConsultaPublica/ConsultaPublicaCfe.aspx'
+        : ''));
+
     if (chNFe) {
       const known = RECOVERABLE_PURCHASES.find((r) => r.nfeKey === chNFe);
-      if (known) return JSON.parse(JSON.stringify({ ...known, success: true, rawUrl: text.startsWith('http') ? text : '' }));
+      if (known) return JSON.parse(JSON.stringify({ ...known, success: true, rawUrl: cleanRawUrl, portalUrl }));
     }
 
     const marketName = guessMarketNameFromCnpj(cnpj) || (cnpj ? `Supermercado (${formatCnpj(cnpj)})` : 'Supermercado');
     return {
       success: true,
-      rawUrl: text.startsWith('http') ? text : '',
+      rawUrl: cleanRawUrl,
+      portalUrl,
+      isSatCfe,
+      docModel,
       nfeKey: chNFe,
       cnpj: cnpj ? formatCnpj(cnpj) : '',
       marketName,
@@ -1136,13 +1177,27 @@
     }
   }
 
+  function isValidAppsScriptBridgeUrl(rawUrl) {
+    return /^https:\/\/script\.google\.com\/(?:a\/macros\/[a-zA-Z0-9.-]+\/|macros\/(?:u\/\d+\/)?)s\/[a-zA-Z0-9_-]+\/exec(?:[/?#].*)?$/i.test(String(rawUrl || '').trim());
+  }
+
+  function looksLikeCaptchaPage(text) {
+    const s = String(text || '');
+    if (!s) return false;
+    if (/txtTit|Item\s*\+\s*\d+|tabResult|totalNumb\s+txtMax/i.test(s)) return false;
+    return /g-recaptcha|h-captcha|cf-turnstile|recaptcha\/api|challenges\.cloudflare|n[ãa]o\s+sou\s+um\s+rob[ôo]|digite\s+os\s+caracteres\s+da\s+imagem/i.test(s);
+  }
+
   async function fetchNfceDetailsOnline(url, options) {
     const opts = options || {};
-    const baseInfo = url && url.startsWith('http') ? parseNfceQrCodeText(url) : {};
-    if (!url || !isAllowedNfceFetchUrl(url)) return { ...baseInfo, success: false };
+    const cleanUrl = String(url || '').replace(/[\r\n\t]+/g, '').replace(/&amp;/gi, '&').trim();
+    const baseInfo = cleanUrl && /^https?:\/\//i.test(cleanUrl) ? parseNfceQrCodeText(cleanUrl) : {};
+    if (!cleanUrl || !isAllowedNfceFetchUrl(cleanUrl)) return { ...baseInfo, success: false };
 
-    const safeNfceUrl = String(url).replace(/\|/g, '%7C').replace(/ /g, '%20');
+    const safeNfceUrl = cleanUrl.replace(/\|/g, '%7C').replace(/ /g, '%20');
     const fetchErrors = [];
+    let errorCode = '';
+    let captchaRequired = false;
     let consultationFinished = false;
 
     const withTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
@@ -1153,53 +1208,106 @@
       );
     });
 
-    const parseIfReceipt = (html, source) => {
-      if (!html || !/txtTopo|txtTit|Item\s*\+\s*\d+|totalNumb|NFC-e|Nota Fiscal/i.test(html)) return null;
-      const parsed = parseNfceHtml(html);
-      if (!parsed || (!parsed.items.length && parsed.total <= 0)) return null;
-      return { ...baseInfo, ...parsed, success: true, rawUrl: url, source, fetchedAutomatically: true };
+    const parseIfReceipt = (payloadText, source) => {
+      if (!payloadText || typeof payloadText !== 'string') return null;
+      if (looksLikeCaptchaPage(payloadText)) {
+        captchaRequired = true;
+        if (!errorCode) errorCode = 'SEFAZ_CAPTCHA';
+        return null;
+      }
+      const looksHtml = /<html|<table|<tr|txtTopo|txtTit|Item\s*\+\s*\d+|totalNumb/i.test(payloadText);
+      if (looksHtml) {
+        const parsed = parseNfceHtml(payloadText);
+        if (parsed && (parsed.items.length || parsed.total > 0)) {
+          return { ...baseInfo, ...parsed, success: true, rawUrl: cleanUrl, source, fetchedAutomatically: true };
+        }
+      }
+      if (/(?:CNPJ\s*:|Qtde|Vl\.?\s*Unit|Valor\s+a\s+pagar|Valor\s+total|NFC-?e|Nota\s+Fiscal)/i.test(payloadText)) {
+        const parsedText = parseNfceDanfeText(payloadText);
+        if (parsedText && (parsedText.items.length || parsedText.total > 0)) {
+          return { ...baseInfo, ...parsedText, success: true, rawUrl: cleanUrl, source, fetchedAutomatically: true };
+        }
+      }
+      return null;
     };
 
     async function tryAppsScript(method) {
       if (!opts.sheetsUrl) throw new Error('Apps Script não configurado.');
-      let res;
-      if (method === 'GET') {
-        const target = new URL(opts.sheetsUrl);
-        target.searchParams.set('action', 'fetchNfce');
-        target.searchParams.set('token', opts.sheetsToken || '');
-        target.searchParams.set('url', url);
-        res = await fetch(target.toString(), { method: 'GET' });
-      } else {
-        res = await fetch(opts.sheetsUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'fetchNfce', url: safeNfceUrl, token: opts.sheetsToken || '' })
-        });
-      }
-      if (!res.ok) throw new Error(`Apps Script: HTTP ${res.status}`);
-      const data = await res.json();
-      if (!data || data.ok === false || !data.html) {
-        const msg = (data && data.error) || 'Apps Script respondeu sem o cupom.';
-        const err = new Error(msg);
-        if (/Ação desconhecida|Acao desconhecida|Use POST com token/i.test(msg)) err.code = 'BRIDGE_OUTDATED';
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 14000);
+      try {
+        let res;
+        if (method === 'GET') {
+          const target = new URL(opts.sheetsUrl);
+          target.searchParams.set('action', 'fetchNfce');
+          target.searchParams.set('token', opts.sheetsToken || '');
+          target.searchParams.set('url', safeNfceUrl);
+          res = await fetch(target.toString(), { method: 'GET', redirect: 'follow', signal: ctrl.signal });
+        } else {
+          res = await fetch(opts.sheetsUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'fetchNfce', url: safeNfceUrl, token: opts.sheetsToken || '' }),
+            redirect: 'follow',
+            signal: ctrl.signal
+          });
+        }
+        if (!res.ok) throw new Error(`Apps Script: HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data || data.ok === false || !data.html) {
+          const msg = (data && data.error) || 'Apps Script respondeu sem o cupom.';
+          const err = new Error(msg);
+          if (data && data.code) err.code = String(data.code);
+          else if (/Ação desconhecida|Acao desconhecida|Use POST com token/i.test(msg)) err.code = 'BRIDGE_OUTDATED';
+          else if (/autorizarNfce|permiss/i.test(msg)) err.code = 'SEFAZ_AUTH_REQUIRED';
+          else if (/CAPTCHA|rob[ôo]/i.test(msg)) err.code = 'SEFAZ_CAPTCHA';
+          throw err;
+        }
+        const parsed = parseIfReceipt(data.html, 'apps-script');
+        if (!parsed) {
+          if (captchaRequired) {
+            const cErr = new Error('A SEFAZ pediu verificação humana (CAPTCHA).');
+            cErr.code = 'SEFAZ_CAPTCHA';
+            throw cErr;
+          }
+          throw new Error('Apps Script respondeu, mas sem os dados do cupom.');
+        }
+        return parsed;
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw new Error('Apps Script: tempo esgotado.');
         throw err;
+      } finally {
+        clearTimeout(timer);
       }
-      const parsed = parseIfReceipt(data.html, 'apps-script');
-      if (!parsed) throw new Error('Apps Script respondeu, mas sem os dados do cupom.');
-      return parsed;
     }
 
-    async function tryAppsScriptWithRetry(method, maxAttempts = 3) {
+    async function tryAppsScriptSmart() {
       let lastError = null;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      // Tenta POST primeiro (com 1 retry rápido em erro transitório), evitando rajada simultânea na SEFAZ
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          return await tryAppsScript(method);
+          return await tryAppsScript('POST');
         } catch (err) {
           lastError = err;
-          if (err && err.code === 'BRIDGE_OUTDATED') throw err;
-          if (attempt === maxAttempts - 1) break;
-          if (consultationFinished) throw lastError;
-          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          if (err && err.code) {
+            errorCode = err.code;
+            if (err.code === 'SEFAZ_CAPTCHA') { captchaRequired = true; throw err; }
+            if (err.code === 'SEFAZ_AUTH_REQUIRED') throw err;
+            if (err.code === 'BRIDGE_OUTDATED') break; // Tenta GET abaixo (pode ser versão antiga com doGet)
+          }
+          if (attempt === 0 && !consultationFinished) {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+          }
+        }
+      }
+      // Fallback para GET (compatibilidade com implantações que só atendem GET ou erro de redirect no POST)
+      if (!consultationFinished) {
+        try {
+          return await tryAppsScript('GET');
+        } catch (getErr) {
+          if (getErr && getErr.code && !errorCode) errorCode = getErr.code;
+          if (getErr && getErr.code === 'SEFAZ_CAPTCHA') captchaRequired = true;
+          lastError = getErr;
         }
       }
       throw lastError || new Error('Apps Script sem cupom.');
@@ -1207,17 +1315,24 @@
 
     async function tryJinaReader() {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 10000);
+      const timer = setTimeout(() => ctrl.abort(), 11000);
       try {
+        // Requisição CORS simples (sem headers customizados que disparam preflight OPTIONS)
         const res = await fetch(`https://r.jina.ai/${safeNfceUrl}`, {
           method: 'GET',
-          headers: { Accept: 'text/plain', 'X-Return-Format': 'html' },
           signal: ctrl.signal
         });
         if (!res.ok) throw new Error(`Leitor automático: HTTP ${res.status}`);
-        const html = await res.text();
-        const parsed = parseIfReceipt(html, 'leitor-automatico');
-        if (!parsed) throw new Error('O leitor automático não reconheceu o cupom.');
+        const text = await res.text();
+        const parsed = parseIfReceipt(text, 'leitor-automatico');
+        if (!parsed) {
+          if (captchaRequired) {
+            const cErr = new Error('A SEFAZ pediu verificação humana (CAPTCHA).');
+            cErr.code = 'SEFAZ_CAPTCHA';
+            throw cErr;
+          }
+          throw new Error('O leitor automático não reconheceu o cupom.');
+        }
         return parsed;
       } catch (err) {
         if (err && err.name === 'AbortError') throw new Error('Leitor automático: tempo esgotado.');
@@ -1225,66 +1340,40 @@
       } finally { clearTimeout(timer); }
     }
 
-    async function tryDirect() {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      try {
-        const res = await fetch(url, {
-          signal: ctrl.signal,
-          headers: { Accept: 'text/html,application/xhtml+xml,application/xml' }
-        });
-        if (!res.ok) throw new Error(`Conexão direta: HTTP ${res.status}`);
-        const html = await res.text();
-        const parsed = parseIfReceipt(html, 'conexao-direta');
-        if (!parsed) throw new Error('A página veio sem os dados do cupom.');
-        return parsed;
-      } finally { clearTimeout(timer); }
-    }
-
-    async function tryAllOrigins() {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
-      try {
-        const res = await fetch(`https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`, { signal: ctrl.signal });
-        if (!res.ok) throw new Error(`Proxy alternativo: HTTP ${res.status}`);
-        const html = await res.text();
-        const parsed = parseIfReceipt(html, 'proxy-alternativo');
-        if (!parsed) throw new Error('O proxy alternativo não trouxe o cupom.');
-        return parsed;
-      } finally { clearTimeout(timer); }
-    }
-
     const attempts = [];
-    if (opts.sheetsUrl && /^https:\/\/script\.google\.com\/macros\/s\//.test(opts.sheetsUrl)) {
-      attempts.push(tryAppsScriptWithRetry('POST', 3));
-      attempts.push(tryAppsScriptWithRetry('GET', 3));
+    if (isValidAppsScriptBridgeUrl(opts.sheetsUrl)) {
+      attempts.push(tryAppsScriptSmart());
     }
     attempts.push(tryJinaReader());
-    attempts.push(tryDirect());
-    attempts.push(tryAllOrigins());
 
     try {
       const winner = await withTimeout(
         Promise.any(attempts.map((p) => p.catch((err) => {
+          if (err && err.code && !errorCode) errorCode = err.code;
+          if (err && err.code === 'SEFAZ_CAPTCHA') captchaRequired = true;
           fetchErrors.push(err && err.message ? err.message : String(err));
           throw err;
         }))).then((result) => {
           consultationFinished = true;
           return result;
         }),
-        25000,
+        20000,
         'Consulta automática'
       );
       if (winner) return winner;
     } catch (err) {
       consultationFinished = true;
-      if (err && err.message) fetchErrors.push(err.message);
+      if (err && err.message && !/All promises were rejected/i.test(err.message)) {
+        fetchErrors.push(err.message);
+      }
     }
 
     return {
       ...baseInfo,
       success: true,
       needsManualPaste: true,
+      captchaRequired,
+      errorCode,
       fetchErrors
     };
   }
@@ -1326,6 +1415,8 @@
     parseNfceDanfeText,
     parseNfceQrCodeText,
     isAllowedNfceFetchUrl,
+    isValidAppsScriptBridgeUrl,
+    looksLikeCaptchaPage,
     fetchNfceDetailsOnline
   };
 
