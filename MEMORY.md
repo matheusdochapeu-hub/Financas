@@ -8,6 +8,29 @@
 
 ---
 
+## [2027-01-02] - Gráficos, simulações salvas, exportação e resgate antecipado (`financas-pwa-v60`)
+
+### Alterações
+- **Resgate antecipado (`invest-sim.js`, `index.html`, `app.js`):** o simulador ganhou o checkbox **Simular resgate antecipado** dentro do formulário do título, com data do resgate, meses até o resgate e validação para exigir uma data futura anterior ao vencimento. O motor passa a usar o horizonte do resgate, mantém a taxa do produto e suprime a renda estimada de Tesouro RendA+ e Tesouro Educa+ quando o resgate ocorre antes da conversão. No modo antecipado, a coluna **Renda mensal hoje** do comparativo e o card de renda somem.
+- **Meses até o vencimento (`index.html`, `app.js`):** o formulário mostra o readout **Meses até o vencimento** e a dica do período; o resultado, o subtítulo do comparativo, o subtítulo dos gráficos, a lista de simulações salvas e as exportações também trazem os meses até o vencimento e, quando houver, os meses até o resgate.
+- **Simulações salvas (`core.js`, `index.html`, `app.js`):** novo campo `state.investmentSimulations` (até 100 cenários) em `createEmptyState`, com `sanitizeInvestmentSimulations` e preservação no backup/sincronização. O modal **Salvar simulação** pede o nome e mostra um resumo; a lista permite **Abrir** e **Excluir** com desfazer. Há botão de salvar no topo e no próprio card, e a lista mostra produto, vencimento, meses, resgate, valor final líquido e meta.
+- **Exportação (`app.js`, `index.html`):** o card de simulações salvas exporta **JSON** completo (entradas, taxas, datas, resgate e resultado calculado) e **CSV** com separador `;`, BOM, valores em reais com vírgula e colunas de meses até o vencimento/resgate. A CSP recebeu `blob:` em `connect-src` para liberar o download dos arquivos gerados no navegador.
+- **Gráficos comparativos (`index.html`, `app.js`):** o fim da página do simulador passou a ter um card com gráficos de barras de **Valor final líquido**, **Taxa líquida ao ano** e **Aporte mensal para a meta** (este último só aparece quando há meta). Os gráficos comparam os 15 produtos, usam cores por grupo, destacam o produto selecionado, ordenam pelo resultado e têm legenda própria.
+- **Layout e responsividade:** card de simulações salvas antes dos gráficos, botão de salvar no topo, modal e estilos de barras/listas; em telas de até 760 px os gráficos ficam em uma coluna e os itens salvos empilham. Teste mobile em 390 px sem overflow horizontal.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v60`; **59/59 testes passando** em `tests/core.test.js`. Teste de navegador cobriu resgate antecipado, meses até o vencimento, salvar/abrir, exclusão, exportação JSON/CSV, RendA+ sem renda no resgate antecipado e layout mobile, sem erros de console. Os downloads foram confirmados com `Browser.setDownloadBehavior` e caminho Windows.
+
+### Pendências
+- Nenhuma ação manual no Apps Script. O novo campo entra automaticamente no backup/sincronização na próxima gravação do estado.
+
+### Regras para próximos chats
+- Manter `state.investmentSimulations` sanitizado em `core.js` e preservado em `validateBackupPayload`; não remover o campo ao reorganizar o estado.
+- O resgate antecipado usa a mesma taxa do produto. Para simular venda com ágio ou deságio, o usuário deve ajustar a taxa do produto antes de resgatar.
+- Renda de Tesouro RendA+ e Tesouro Educa+ é suprimida no modo de resgate antecipado; não reintroduzir a coluna de renda no comparativo nesse modo.
+- Manter `blob:` em `connect-src` na CSP para a exportação de JSON/CSV funcionar.
+- Gráficos comparativos ficam no final da página do simulador; as simulações salvas ficam imediatamente antes deles.
+
+---
+
 ## [2027-01-02] - Removido o bloco “Como o cálculo é feito” do simulador (`financas-pwa-v59`)
 
 ### Alterações
