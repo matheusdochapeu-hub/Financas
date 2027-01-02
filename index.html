@@ -1586,14 +1586,16 @@
             </div>
 
             <div class="kpi-grid">
-              <div class="kpi-card green">
+              <button type="button" class="kpi-card green" id="kpiEntrouCard" data-home-kpi-detail="income">
                 <div class="kpi-lbl">↑ Entrou</div>
                 <div id="kpiEntrou" class="kpi-val serif">R$ 0,00</div>
-              </div>
-              <div class="kpi-card red">
+                <div id="kpiEntrouSub" class="kpi-sub">receitas no mês · toque para ver</div>
+              </button>
+              <button type="button" class="kpi-card red" id="kpiSaiuCard" data-home-kpi-detail="expense">
                 <div class="kpi-lbl">↓ Saiu</div>
                 <div id="kpiSaiu" class="kpi-val serif">R$ 0,00</div>
-              </div>
+                <div id="kpiSaiuSub" class="kpi-sub">gastos no mês · toque para ver</div>
+              </button>
               <button type="button" class="kpi-card yellow" id="kpiGuardadoCard" data-home-kpi-detail="invested">
                 <div class="kpi-lbl">◎ Investido</div>
                 <div id="kpiGuardado" class="kpi-val serif">R$ 0,00</div>

@@ -4879,6 +4879,20 @@
       document.getElementById('kpiSaiu').textContent = C.formatBRL(summary.saiuCents);
       document.getElementById('kpiGuardado').textContent = C.formatBRL(summary.guardadoCents);
       document.getElementById('kpiAPagar').textContent = C.formatBRL(summary.aPagarCents);
+      const incomeCount = (summary.list || []).filter((tx) => tx && tx.type === 'income').length;
+      const expenseCount = (summary.list || []).filter((tx) => tx && tx.type === 'expense').length;
+      const entrouSub = document.getElementById('kpiEntrouSub');
+      if (entrouSub) {
+        entrouSub.textContent = incomeCount > 0
+          ? `${incomeCount} ${incomeCount === 1 ? 'entrada' : 'entradas'} · ver detalhes`
+          : 'nenhuma entrada no mês';
+      }
+      const saiuSub = document.getElementById('kpiSaiuSub');
+      if (saiuSub) {
+        saiuSub.textContent = expenseCount > 0
+          ? `${expenseCount} ${expenseCount === 1 ? 'lançamento' : 'lançamentos'} · ver detalhes`
+          : 'nenhuma saída no mês';
+      }
       const guardSub = document.getElementById('kpiGuardadoSub');
       if (guardSub) {
         const cnt = summary.investedDetails ? summary.investedDetails.items.length : 0;
@@ -5023,7 +5037,50 @@
     const bodyEl = document.getElementById('kpiDetailBody');
     const actionsEl = document.getElementById('kpiDetailActions');
 
-    if (kind === 'bills') {
+    if (kind === 'income' || kind === 'expense') {
+      const isIncome = kind === 'income';
+      const items = (summary.list || []).filter((tx) => tx && tx.type === kind);
+      const totalCents = isIncome ? summary.entrouCents : summary.saiuCents;
+      titleEl.textContent = `${isIncome ? 'Entrou' : 'Saiu'} · ${monthTitle}`;
+      descEl.textContent = isIncome
+        ? 'Todas as entradas (receitas) lançadas no Extrato neste mês.'
+        : 'Todas as saídas (despesas) lançadas no Extrato neste mês.';
+      if (!items.length) {
+        bodyEl.innerHTML = `<div class="empty-txt">Nenhuma ${isIncome ? 'entrada' : 'saída'} lançada em ${C.escapeHtml(monthTitle)}.</div>`;
+      } else {
+        bodyEl.innerHTML = '<div class="tx-list">' + items.map((tx) => {
+          const cat = C.getCategoryInfo(tx.type, tx.category, state);
+          const ownerLabel = (C.OWNERS.find((o) => o.id === (tx.owner || 'casal')) || C.OWNERS[0]).label;
+          const pmInfo = tx.paymentMethod ? C.PAYMENT_METHODS_TX.find((p) => p.id === tx.paymentMethod) : null;
+          return `
+            <div class="tx-row">
+              <div class="tx-main">
+                <div class="tx-desc">${C.escapeHtml(tx.description || cat.label)}</div>
+                <div class="tx-meta">
+                  <span class="cat-tag"><span class="dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.label)}</span>
+                  <span class="owner-tag">${C.escapeHtml(ownerLabel)}</span>
+                  <span>${C.escapeHtml(C.formatDateBR(tx.date))}${pmInfo ? ` · ${C.escapeHtml(pmInfo.label)}` : ''}</span>
+                </div>
+              </div>
+              <div class="tx-right">
+                <div class="tx-amt ${isIncome ? 'income' : 'expense'}">${isIncome ? '+' : '−'} ${C.escapeHtml(C.formatBRL(tx.amountCents))}</div>
+                <div class="tx-actions">
+                  <button type="button" class="btn-sm" data-kpi-edit-tx="${C.escapeHtml(tx.id)}">Editar</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('') + `</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;margin-top:10px;border-top:1px solid var(--line);font-weight:700;">
+            <span>Total (${items.length} ${items.length === 1 ? 'lançamento' : 'lançamentos'})</span>
+            <span class="serif" style="font-size:17px;">${C.escapeHtml(C.formatBRL(totalCents))}</span>
+          </div>`;
+      }
+      actionsEl.innerHTML = `
+        <button type="button" class="btn-ghost" data-kpi-new-tx="${kind}" style="flex:1;">+ ${isIncome ? 'Nova entrada' : 'Nova saída'}</button>
+        <button type="button" class="btn" data-kpi-go-extrato="${kind}" style="flex:1;">Abrir no Extrato</button>
+      `;
+    } else if (kind === 'bills') {
       const pending = summary.pendingBills || [];
       titleEl.textContent = `A pagar · ${monthTitle}`;
       descEl.textContent = 'Soma das contas fixas de despesa ainda não marcadas como pagas neste mês (cadastradas na aba Contas).';
@@ -7433,6 +7490,38 @@
       const homeKpiDetail = e.target.closest('[data-home-kpi-detail]');
       if (homeKpiDetail) {
         openKpiDetailModal(homeKpiDetail.dataset.homeKpiDetail);
+        return;
+      }
+      const kpiEditTx = e.target.closest('[data-kpi-edit-tx]');
+      if (kpiEditTx) {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        const tx = (state.transactions || []).find((x) => x.id === kpiEditTx.dataset.kpiEditTx);
+        if (tx) openTxModal(tx);
+        return;
+      }
+      const kpiNewTx = e.target.closest('[data-kpi-new-tx]');
+      if (kpiNewTx) {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        const nextType = kpiNewTx.dataset.kpiNewTx === 'income' ? 'income' : 'expense';
+        openTxModal(null);
+        ui.modalType = nextType;
+        document.querySelectorAll('[data-tx-type]').forEach((b) => b.classList.toggle('active', b.dataset.txType === nextType));
+        updateTxDescriptionLabel(nextType);
+        refreshTxDescriptionSuggestions();
+        populatePaymentMethods(nextType);
+        populateModalCategories();
+        populateTxBillSelect('', '');
+        updateTxCategoryAutoHint();
+        updateTxBillField();
+        return;
+      }
+      const kpiGoExtrato = e.target.closest('[data-kpi-go-extrato]');
+      if (kpiGoExtrato) {
+        document.getElementById('kpiDetailModal').classList.add('hidden');
+        ui.typeFilter = kpiGoExtrato.dataset.kpiGoExtrato === 'income' ? 'income' : 'expense';
+        ui.tab = 'extrato';
+        render();
+        scrollActiveNavIntoView();
         return;
       }
       const kpiPayBill = e.target.closest('[data-kpi-pay-bill]');

@@ -1615,6 +1615,8 @@ test('Tela Início: exibe VA, VR, Fatura atual e Ganhos da Scarlet dentro do res
   assert.match(shellHtml, /id="kpiHomeVR"/);
   assert.match(shellHtml, /id="kpiHomeFatura"/);
   assert.match(shellHtml, /id="kpiHomeScarlet"/);
+  assert.match(shellHtml, /id="kpiEntrouCard"[^>]*data-home-kpi-detail="income"/);
+  assert.match(shellHtml, /id="kpiSaiuCard"[^>]*data-home-kpi-detail="expense"/);
 });
 
 test('Performance: SW stale-while-revalidate, jsQR lazy-load, render sob demanda por aba e cache de feriados', () => {

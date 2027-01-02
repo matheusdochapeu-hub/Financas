@@ -8,6 +8,15 @@
 
 ---
 
+## [2027-01-01 22:38] - Cards clicáveis Entrou e Saiu com detalhamento dos lançamentos (`financas-pwa-v54`)
+
+### Alterações
+- **Cards `↑ Entrou` e `↓ Saiu` clicáveis no Início (`index.html`, `app.js`):** convertidos para botões `#kpiEntrouCard` (`data-home-kpi-detail="income"`) e `#kpiSaiuCard` (`data-home-kpi-detail="expense"`) com contagem de entradas/lançamentos no subtexto, seguindo o mesmo padrão de **`◎ Investido`** e **`⏳ A pagar`**.
+- **Modal de detalhamento (`openKpiDetailModal` em `app.js`):** ao tocar em **Entrou** ou **Saiu**, abre `#kpiDetailModal` listando todos os lançamentos do mês (categoria, titular, data, forma de pagamento, valor e botão **Editar** direto em cada item), soma total no rodapé e botões **`+ Nova entrada` / `+ Nova saída`** e **`Abrir no Extrato`** (já filtrado para receitas ou despesas).
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v54`; **52/52 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2026-12-31 17:42] - Correção completa da conexão QR Code ↔ SEFAZ e UX do modal Adicionar nota (`financas-pwa-v53`)
 
 ### Alterações
