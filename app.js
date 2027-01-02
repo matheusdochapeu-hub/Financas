@@ -87,6 +87,8 @@
     fontBody: 'inter',
     fontHeading: 'fraunces',
     wallpaper: '',
+    deviceClosingUser: 'auto',
+    userPickedPeriod: false,
     year: now.getFullYear(),
     month: now.getMonth(),
     ownerFilter: 'todos',
@@ -182,6 +184,9 @@
     if (prefs && /^#[0-9a-fA-F]{6}$/.test(String(prefs.accent || ''))) ui.accent = prefs.accent;
     if (prefs && hasOwn(BODY_FONTS, prefs.fontBody)) ui.fontBody = prefs.fontBody;
     if (prefs && hasOwn(HEADING_FONTS, prefs.fontHeading)) ui.fontHeading = prefs.fontHeading;
+    if (prefs && ['auto', 'matheus', 'scarlet', 'calendar'].includes(prefs.deviceClosingUser)) {
+      ui.deviceClosingUser = prefs.deviceClosingUser;
+    }
     try {
       const savedWallpaper = localStorage.getItem(WALLPAPER_KEY);
       if (isWallpaperValue(savedWallpaper)) ui.wallpaper = savedWallpaper;
@@ -276,7 +281,8 @@
         theme: ui.theme,
         accent: ui.accent,
         fontBody: ui.fontBody,
-        fontHeading: ui.fontHeading
+        fontHeading: ui.fontHeading,
+        deviceClosingUser: ui.deviceClosingUser
       }));
     } catch {
       // Preferência visual; não bloqueia o app.
@@ -571,7 +577,79 @@
     reader.readAsDataURL(file);
   }
 
+  function renderMonthClosingSettings() {
+    const cfg = C.sanitizeMonthClosing(state && state.monthClosing);
+    const today = new Date();
+    const todayBR = C.formatDateBR(C.localDateISO(today));
+
+    const devSel = document.getElementById('settingDeviceClosingUser');
+    if (devSel) {
+      devSel.value = ['auto', 'matheus', 'scarlet', 'calendar'].includes(ui.deviceClosingUser)
+        ? ui.deviceClosingUser
+        : 'auto';
+      syncChipSelect(devSel);
+    }
+
+    const renderPerson = (key, cap) => {
+      const rule = cfg[key] || { mode: 'calendar_end', day: 1 };
+      const modeSel = document.getElementById(`settingClosing${cap}Mode`);
+      const dayWrap = document.getElementById(`settingClosing${cap}DayWrap`);
+      const dayLabel = document.getElementById(`settingClosing${cap}DayLabel`);
+      const dayInput = document.getElementById(`settingClosing${cap}Day`);
+      const quickHost = document.getElementById(`closingQuickDays${cap}`);
+      const badgeEl = document.getElementById(`closingBadge${cap}`);
+      const previewEl = document.getElementById(`settingClosing${cap}Preview`);
+
+      if (modeSel) {
+        modeSel.value = rule.mode;
+        syncChipSelect(modeSel);
+      }
+
+      const needsDay = rule.mode !== 'calendar_end';
+      if (dayWrap) dayWrap.classList.toggle('hidden', !needsDay);
+      if (needsDay && dayInput) {
+        const isBiz = rule.mode === 'next_business_day';
+        dayInput.min = '1';
+        dayInput.max = isBiz ? '23' : '28';
+        if (document.activeElement !== dayInput) dayInput.value = String(rule.day);
+        if (dayLabel) {
+          dayLabel.textContent = isBiz
+            ? 'Qual dia útil do mês seguinte? (1 a 23)'
+            : (rule.mode === 'same_fixed_day' ? 'Qual dia do próprio mês? (1 a 28)' : 'Qual dia do mês seguinte? (1 a 28)');
+        }
+        if (quickHost) {
+          const presets = isBiz
+            ? [1, 4, 5, 10, 15, 20]
+            : (rule.mode === 'same_fixed_day' ? [20, 25, 26, 28] : [1, 5, 10, 15, 20]);
+          quickHost.innerHTML = presets.map((d) =>
+            `<button type="button" class="btn-sm${rule.day === d ? ' active' : ''}" data-closing-quick="${key}:${d}">${isBiz ? `${d}º` : String(d)}</button>`
+          ).join('');
+        }
+      }
+
+      const active = C.getActivePeriodForDate(today, rule);
+      const rem = C.calcRemainingDays(active.year, active.month, today, rule);
+      const nextYM = active.month === 11
+        ? { year: active.year + 1, month: 0 }
+        : { year: active.year, month: active.month + 1 };
+      const nextBounds = C.getPeriodBoundsForMonth(nextYM.year, nextYM.month, rule);
+
+      if (badgeEl) {
+        badgeEl.textContent = `Mês atual: ${C.MONTHS[active.month].short}/${active.year}`;
+      }
+      if (previewEl) {
+        const activeLabel = `${C.MONTHS[active.month].name} de ${active.year}`;
+        const nextLabel = `${C.MONTHS[nextYM.month].short}/${nextYM.year}`;
+        previewEl.textContent = `Hoje (${todayBR}): exibe ${activeLabel} · encerra em ${C.formatDateBR(active.closeDateISO)} (${rem} ${rem === 1 ? 'dia restante' : 'dias restantes'}). Próximo: ${nextLabel} encerra em ${C.formatDateBR(nextBounds.closeDateISO)}.`;
+      }
+    };
+
+    renderPerson('matheus', 'Matheus');
+    renderPerson('scarlet', 'Scarlet');
+  }
+
   function renderSettingsUI() {
+    renderMonthClosingSettings();
     const themeSel = document.getElementById('settingTheme');
     if (themeSel) themeSel.value = ui.theme;
     const startSel = document.getElementById('settingStartTab');
@@ -742,6 +820,7 @@
     if (Object.keys(s.budgets || {}).length) return true;
     if (Object.keys(s.billPayments || {}).length) return true;
     if (s.billAlerts && (s.billAlerts.emailEnabled || s.billAlerts.scarletEmail || s.billAlerts.matheusEmail || (s.billAlerts.emails || []).length)) return true;
+    if (s.monthClosing && ((s.monthClosing.matheus && s.monthClosing.matheus.mode !== 'calendar_end') || (s.monthClosing.scarlet && s.monthClosing.scarlet.mode !== 'calendar_end'))) return true;
     if ((s.customCategories || []).length) return true;
     const f = s.faturas;
     if (f && ((f.extraItems || []).length || (f.simItems || []).length || (f.purchHist || []).length || (f.userCategories || []).length || (f.userCatRules || []).length)) return true;
@@ -923,6 +1002,11 @@
         pendingLocalPush: cleanedRemote
       });
       clearCloudConflict();
+      if (!ui.userPickedPeriod) {
+        const activePeriod = getActivePeriod();
+        ui.year = activePeriod.year;
+        ui.month = activePeriod.month;
+      }
       render();
     } finally {
       ui.restoringRemote = false;
@@ -1159,6 +1243,20 @@
   // O acervo do app começa em setembro de 2026; meses anteriores ficam fora do seletor.
   const PERIOD_FLOOR = ymIndex(2026, 8);
 
+  function getActiveClosingRule(ownerOverride) {
+    const owner = ownerOverride !== undefined ? ownerOverride : ui.ownerFilter;
+    return C.resolveClosingRule(state, owner, ui.deviceClosingUser);
+  }
+
+  function getActivePeriod(refDate, ownerOverride) {
+    const rule = getActiveClosingRule(ownerOverride);
+    const bounds = C.getActivePeriodForDate(refDate || new Date(), rule);
+    if (ymIndex(bounds.year, bounds.month) < PERIOD_FLOOR) {
+      return C.getPeriodBoundsForMonth(2026, 8, rule);
+    }
+    return bounds;
+  }
+
   function getPeriodBounds() {
     const cur = ymIndex(now.getFullYear(), now.getMonth());
     const min = PERIOD_FLOOR;
@@ -1211,6 +1309,11 @@
     const years = getYearOptions();
     const currentLabel = `${C.MONTHS[ui.month].name} de ${ui.year}`;
     const atFloor = ymIndex(ui.year, ui.month) <= PERIOD_FLOOR;
+    const closingRule = getActiveClosingRule();
+    const bounds = C.getPeriodBoundsForMonth(ui.year, ui.month, closingRule);
+    const closingNoteHtml = closingRule.mode !== 'calendar_end'
+      ? `<div class="period-closing-note">Encerra em ${C.escapeHtml(C.formatDateBR(bounds.closeDateISO))} · ${C.escapeHtml(C.formatClosingRuleLabel(closingRule))} (${C.escapeHtml(closingRule.profileLabel)})</div>`
+      : '';
     const yearChips = years
       .map((y) => `<button type="button" class="year-chip${y === ui.year ? ' active' : ''}" data-year="${y}">${y}</button>`)
       .join('');
@@ -1226,6 +1329,7 @@
           <div>
             <div class="period-caption">Período</div>
             <div class="period-current serif">${C.escapeHtml(currentLabel)}</div>
+            ${closingNoteHtml}
           </div>
           <div class="month-nav" role="group" aria-label="Navegar meses">
             <button type="button" class="btn-sm" data-period-step="-1" aria-label="Mês anterior"${atFloor ? ' disabled' : ''}>‹</button>
@@ -3915,8 +4019,9 @@
     const host = document.getElementById('reportProjection');
     if (!host) return;
     const today = new Date();
-    const year = today.getFullYear();
-    const month = today.getMonth();
+    const activePeriod = getActivePeriod(today);
+    const year = activePeriod.year;
+    const month = activePeriod.month;
     const monthKey = C.getMonthKey(year, month);
     const scope = ui.reportScope || 'all';
     const f = F ? F.ensureFaturasState(state) : null;
@@ -3925,20 +4030,24 @@
       .filter((it) => it.monthKey === key)
       .reduce((sum, it) => sum + Math.round((Number(it.valBRL) || 0) * 100), 0);
     const spent = sumCentsForMonth(monthKey);
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const day = Math.min(daysInMonth, Math.max(1, today.getDate()));
-    const projection = Math.round((spent / day) * daysInMonth);
+    const totalDays = Math.max(1, activePeriod.totalDays || new Date(year, month + 1, 0).getDate());
+    const todayISO = C.localDateISO(today);
+    const elapsedDays = Math.min(totalDays, Math.max(1, C.diffDaysISO(activePeriod.startISO, todayISO) + 1));
+    const projection = Math.round((spent / elapsedDays) * totalDays);
     const prevDate = new Date(year, month - 1, 1);
     const prevKey = C.getMonthKey(prevDate.getFullYear(), prevDate.getMonth());
     const prevSpent = sumCentsForMonth(prevKey);
     const diff = prevSpent > 0 ? ((projection - prevSpent) / prevSpent) * 100 : null;
-    const daysLeft = daysInMonth - day;
+    const daysLeft = Math.max(0, totalDays - elapsedDays);
     const scopeSubtitle = scope === 'all' ? 'Cartão de crédito + VA & VR + extrato' : `Filtro ativo: ${REPORT_SCOPE_LABELS[scope] || scope}`;
+    const projHeading = activePeriod.rule && activePeriod.rule.mode !== 'calendar_end'
+      ? `Projeção até o encerramento de ${C.MONTHS[month].name} (${C.formatDateBR(activePeriod.closeDateISO)})`
+      : `Projeção até o fim de ${C.MONTHS[month].name}`;
     host.innerHTML = `
       <div class="report-projection-hero">
-        <div class="page-sub" style="margin:0;">Projeção até o fim de ${C.escapeHtml(C.MONTHS[month].name)}</div>
+        <div class="page-sub" style="margin:0;">${C.escapeHtml(projHeading)}</div>
         <div class="report-projection-value serif">${C.escapeHtml(C.formatBRL(projection))}</div>
-        <div class="page-sub" style="margin:0;">${daysLeft} ${daysLeft === 1 ? 'dia restante' : 'dias restantes'} · média diária ${C.escapeHtml(C.formatBRL(Math.round(spent / day)))}</div>
+        <div class="page-sub" style="margin:0;">${daysLeft} ${daysLeft === 1 ? 'dia restante' : 'dias restantes'} · média diária ${C.escapeHtml(C.formatBRL(Math.round(spent / elapsedDays)))}</div>
         <div class="page-sub" style="margin:4px 0 0;">${C.escapeHtml(scopeSubtitle)}</div>
       </div>
       <div class="report-projection-row"><span>Gasto até agora</span><strong>${C.escapeHtml(C.formatBRL(spent))}</strong></div>
@@ -4862,16 +4971,23 @@
     // Renderização sob demanda: calcula e monta apenas a aba ativa (evita travar o boot e trocas de aba)
     const activeTab = ui.tab;
     if (activeTab === 'inicio') {
-      const summary = C.calcMonthSummary(state, ui.year, ui.month, ui.ownerFilter);
+      const closingRule = getActiveClosingRule();
+      const summary = C.calcMonthSummary(state, ui.year, ui.month, ui.ownerFilter, undefined, closingRule);
       const freeEl = document.getElementById('heroFreeValue');
       freeEl.textContent = C.formatBRL(summary.livreCents);
       freeEl.classList.toggle('neg', summary.isNegative);
 
       const dailyEl = document.getElementById('heroDailyText');
       if (summary.remainingDays > 0) {
-        dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'}, contando hoje`;
+        if (closingRule.mode !== 'calendar_end' && summary.periodBounds) {
+          dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'} (encerra em ${C.formatDateBR(summary.periodBounds.closeDateISO)})`;
+        } else {
+          dailyEl.textContent = `${C.formatBRL(summary.perDayCents)} por dia nos próximos ${summary.remainingDays} ${summary.remainingDays === 1 ? 'dia' : 'dias'}, contando hoje`;
+        }
       } else {
-        dailyEl.textContent = 'Mês encerrado';
+        dailyEl.textContent = closingRule.mode !== 'calendar_end' && summary.periodBounds
+          ? `Mês encerrado em ${C.formatDateBR(summary.periodBounds.closeDateISO)}`
+          : 'Mês encerrado';
       }
       document.getElementById('heroNegAlert').classList.toggle('hidden', !summary.isNegative);
 
@@ -5645,6 +5761,12 @@
     const today = new Date();
     if (today.getFullYear() === ui.year && today.getMonth() === ui.month) {
       return C.localDateISO(today);
+    }
+    const active = getActivePeriod(today);
+    if (ui.year === active.year && ui.month === active.month
+      && ymIndex(today.getFullYear(), today.getMonth()) > ymIndex(ui.year, ui.month)) {
+      const lastDay = new Date(ui.year, ui.month + 1, 0).getDate();
+      return `${ui.year}-${String(ui.month + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
     }
     return `${ui.year}-${String(ui.month + 1).padStart(2, '0')}-01`;
   }
@@ -6895,13 +7017,15 @@
     const idx = Math.max(PERIOD_FLOOR, ymIndex(ui.year, ui.month) + Number(months || 0));
     ui.year = Math.floor(idx / 12);
     ui.month = ((idx % 12) + 12) % 12;
+    ui.userPickedPeriod = true;
     render();
   }
 
   function goToToday() {
-    const today = new Date();
-    ui.year = today.getFullYear();
-    ui.month = today.getMonth();
+    const active = getActivePeriod(new Date());
+    ui.year = active.year;
+    ui.month = active.month;
+    ui.userPickedPeriod = false;
     render();
   }
 
@@ -7216,7 +7340,15 @@
 
     document.querySelectorAll('[data-owner-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const prevActive = getActivePeriod();
+        const wasOnActive = !ui.userPickedPeriod || (ui.year === prevActive.year && ui.month === prevActive.month);
         ui.ownerFilter = btn.dataset.ownerFilter;
+        if (wasOnActive) {
+          const nextActive = getActivePeriod();
+          ui.year = nextActive.year;
+          ui.month = nextActive.month;
+          ui.userPickedPeriod = false;
+        }
         render();
       });
     });
@@ -7232,12 +7364,14 @@
       const yearBtn = e.target.closest('[data-year]');
       if (yearBtn) {
         ui.year = Number(yearBtn.dataset.year);
+        ui.userPickedPeriod = true;
         render();
         return;
       }
       const btn = e.target.closest('[data-month]');
       if (btn) {
         ui.month = Number(btn.dataset.month);
+        ui.userPickedPeriod = true;
         render();
       }
     });
@@ -9831,6 +9965,68 @@
 
     // Configurações do app
     document.getElementById('btnOpenSettings').addEventListener('click', openSettings);
+
+    const syncPeriodAfterClosingChange = () => {
+      const active = getActivePeriod(new Date());
+      ui.year = active.year;
+      ui.month = active.month;
+      ui.userPickedPeriod = false;
+      renderPeriodBar();
+      renderMonthClosingSettings();
+    };
+    const devClosingSel = document.getElementById('settingDeviceClosingUser');
+    if (devClosingSel) {
+      devClosingSel.addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (!['auto', 'matheus', 'scarlet', 'calendar'].includes(val)) return;
+        ui.deviceClosingUser = val;
+        saveUiPrefs();
+        syncPeriodAfterClosingChange();
+      });
+    }
+    const updatePersonClosingRule = (personKey, patch) => {
+      const current = C.sanitizeMonthClosing(state && state.monthClosing);
+      const prevRule = current[personKey];
+      const nextMode = patch.mode !== undefined ? patch.mode : prevRule.mode;
+      let nextDay = patch.day !== undefined ? patch.day : prevRule.day;
+      if (patch.mode !== undefined && patch.day === undefined && patch.mode !== prevRule.mode) {
+        nextDay = patch.mode === 'next_business_day' ? 4 : (patch.mode === 'same_fixed_day' ? 25 : 5);
+      }
+      current[personKey] = C.sanitizeSingleMonthClosingRule({ mode: nextMode, day: nextDay });
+      state.monthClosing = current;
+      saveState();
+      syncPeriodAfterClosingChange();
+    };
+    [['matheus', 'Matheus'], ['scarlet', 'Scarlet']].forEach(([key, cap]) => {
+      const modeSel = document.getElementById(`settingClosing${cap}Mode`);
+      if (modeSel) {
+        modeSel.addEventListener('change', (e) => {
+          updatePersonClosingRule(key, { mode: e.target.value });
+        });
+      }
+      const dayInput = document.getElementById(`settingClosing${cap}Day`);
+      if (dayInput) {
+        const onDayChange = () => {
+          const val = parseInt(dayInput.value, 10);
+          if (!Number.isInteger(val) || val < 1) return;
+          updatePersonClosingRule(key, { day: val });
+        };
+        dayInput.addEventListener('change', onDayChange);
+        dayInput.addEventListener('input', onDayChange);
+      }
+      const quickHost = document.getElementById(`closingQuickDays${cap}`);
+      if (quickHost) {
+        quickHost.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-closing-quick]');
+          if (!btn) return;
+          const parts = String(btn.dataset.closingQuick || '').split(':');
+          const day = parseInt(parts[1], 10);
+          if (!Number.isInteger(day) || day < 1) return;
+          if (dayInput) dayInput.value = String(day);
+          updatePersonClosingRule(key, { day });
+        });
+      }
+    });
     document.getElementById('settingTheme').addEventListener('change', (e) => {
       const value = e.target.value;
       if (!['light', 'dark', 'auto'].includes(value)) return;
@@ -9953,17 +10149,21 @@
     const todayISO = C.localDateISO(today);
     if (todayISO !== lastActiveDateISO) {
       lastActiveDateISO = todayISO;
-      ui.year = today.getFullYear();
-      ui.month = today.getMonth();
+      const active = getActivePeriod(today);
+      ui.year = active.year;
+      ui.month = active.month;
+      ui.userPickedPeriod = false;
       render();
     }
   }
 
-  // Garante que toda abertura do app inicie na data de hoje.
+  // Garante que toda abertura do app inicie no período ativo conforme a regra de encerramento.
   {
     const openToday = new Date();
-    ui.year = openToday.getFullYear();
-    ui.month = openToday.getMonth();
+    const active = getActivePeriod(openToday);
+    ui.year = active.year;
+    ui.month = active.month;
+    ui.userPickedPeriod = false;
     lastActiveDateISO = C.localDateISO(openToday);
     if (window.location.hash === '#contas') ui.tab = 'contas';
   }

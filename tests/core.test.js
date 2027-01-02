@@ -1876,3 +1876,76 @@ test('SEFAZ & QR Code: redirects relativos com cookies, multi-conta Apps Script,
     global.fetch = origFetch;
   }
 });
+
+test('Encerramento do mês por usuário: 4º dia útil (07/01/2027), dia fixo seguinte, mesmo mês, resolução por titular e backup', () => {
+  // 1) Regra do Matheus: 4º dia útil do mês seguinte
+  const matheusRule = { mode: 'next_business_day', day: 4 };
+
+  // Em 01/01/2027, 4º dia útil de Jan/2027 é 07/01/2027 -> ainda exibe Dezembro/2026 com 6 dias restantes (01..06)
+  const activeJan1 = C.getActivePeriodForDate(new Date(2027, 0, 1), matheusRule);
+  assert.equal(activeJan1.year, 2026);
+  assert.equal(activeJan1.month, 11);
+  assert.equal(activeJan1.startISO, '2026-12-04');
+  assert.equal(activeJan1.closeDateISO, '2027-01-07');
+  assert.equal(activeJan1.lastActiveISO, '2027-01-06');
+  assert.equal(C.calcRemainingDays(2026, 11, new Date(2027, 0, 1), matheusRule), 6);
+
+  // Em 06/01/2027 (véspera do 4º dia útil): ainda Dezembro/2026, 1 dia restante
+  const activeJan6 = C.getActivePeriodForDate(new Date(2027, 0, 6), matheusRule);
+  assert.equal(activeJan6.monthKey, '2026-12');
+  assert.equal(C.calcRemainingDays(2026, 11, new Date(2027, 0, 6), matheusRule), 1);
+
+  // Em 07/01/2027 (4º dia útil): Dezembro/2026 encerra e vira para Janeiro/2027 (que encerra em 04/02/2027 -> 28 dias)
+  const activeJan7 = C.getActivePeriodForDate(new Date(2027, 0, 7), matheusRule);
+  assert.equal(activeJan7.monthKey, '2027-01');
+  assert.equal(activeJan7.closeDateISO, '2027-02-04');
+  assert.equal(C.calcRemainingDays(2026, 11, new Date(2027, 0, 7), matheusRule), 0);
+  assert.equal(C.calcRemainingDays(2027, 0, new Date(2027, 0, 7), matheusRule), 28);
+
+  // 2) Regra da Scarlet: dia fixo do mês seguinte (ex.: dia 5) vs fim do mês civil
+  const scarletFixed5 = { mode: 'next_fixed_day', day: 5 };
+  assert.equal(C.getActivePeriodForDate(new Date(2027, 0, 1), scarletFixed5).monthKey, '2026-12');
+  assert.equal(C.calcRemainingDays(2026, 11, new Date(2027, 0, 1), scarletFixed5), 4);
+  assert.equal(C.getActivePeriodForDate(new Date(2027, 0, 5), scarletFixed5).monthKey, '2027-01');
+
+  // 3) Dia fixo no próprio mês (ex.: encerra dia 25 -> dia 26 já é mês seguinte)
+  const sameDay25 = { mode: 'same_fixed_day', day: 25 };
+  assert.equal(C.getActivePeriodForDate(new Date(2026, 11, 25), sameDay25).monthKey, '2026-12');
+  assert.equal(C.calcRemainingDays(2026, 11, new Date(2026, 11, 25), sameDay25), 1);
+  assert.equal(C.getActivePeriodForDate(new Date(2026, 11, 26), sameDay25).monthKey, '2027-01');
+
+  // 4) Resolução por usuário + preferência local do aparelho na visão Todos
+  const st = C.createEmptyState();
+  st.monthClosing = {
+    matheus: { mode: 'next_business_day', day: 4 },
+    scarlet: { mode: 'next_fixed_day', day: 10 }
+  };
+  assert.equal(C.resolveClosingRule(st, 'matheus', 'scarlet').mode, 'next_business_day');
+  assert.equal(C.resolveClosingRule(st, 'matheus', 'scarlet').day, 4);
+  assert.equal(C.resolveClosingRule(st, 'scarlet', 'matheus').mode, 'next_fixed_day');
+  assert.equal(C.resolveClosingRule(st, 'scarlet', 'matheus').day, 10);
+  assert.equal(C.resolveClosingRule(st, 'todos', 'scarlet').mode, 'next_fixed_day');
+  assert.equal(C.resolveClosingRule(st, 'todos', 'matheus').mode, 'next_business_day');
+  assert.equal(C.resolveClosingRule(st, 'todos', 'calendar').mode, 'calendar_end');
+
+  // 5) calcMonthSummary usa a regra de encerramento para calcular remainingDays e perDayCents
+  st.transactions = [
+    { id: 'tx_sal', type: 'income', amountCents: 60000, category: 'salario_matheus', owner: 'matheus', description: 'Salário', date: '2026-12-04', createdAt: 1 }
+  ];
+  const summaryDecOnJan1 = C.calcMonthSummary(st, 2026, 11, 'matheus', new Date(2027, 0, 1), st.monthClosing.matheus);
+  assert.equal(summaryDecOnJan1.remainingDays, 6);
+  assert.equal(summaryDecOnJan1.perDayCents, 10000);
+  assert.equal(summaryDecOnJan1.periodBounds.closeDateISO, '2027-01-07');
+
+  // 6) validateBackupPayload preserva e sanitiza monthClosing (clamp de dia e modo inválido)
+  const backup = C.validateBackupPayload(JSON.stringify({
+    ...st,
+    monthClosing: {
+      matheus: { mode: 'next_business_day', day: 99 },
+      scarlet: { mode: 'invalido', day: -5 }
+    }
+  }));
+  assert.equal(backup.ok, true);
+  assert.deepEqual(backup.state.monthClosing.matheus, { mode: 'next_business_day', day: 23 });
+  assert.deepEqual(backup.state.monthClosing.scarlet, { mode: 'calendar_end', day: 1 });
+});

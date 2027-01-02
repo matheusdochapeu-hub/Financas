@@ -8,6 +8,16 @@
 
 ---
 
+## [2027-01-01 22:48] - Encerramento do mês configurável por usuário (`financas-pwa-v55`)
+
+### Alterações
+- **Regras de encerramento por usuário (`core.js`):** adicionado `state.monthClosing` (`matheus` e `scarlet`, sanitizado e preservado no backup/sync) suportando 4 modos: `calendar_end` (fim do mês civil), `next_business_day` (N-ésimo dia útil do mês seguinte, ex.: 4º dia útil → Dez/2026 encerra em `07/01/2027`), `next_fixed_day` (dia fixo do mês seguinte) e `same_fixed_day` (dia fixo no próprio mês). Adicionadas `resolveClosingRule`, `getPeriodBoundsForMonth`, `getActivePeriodForDate` e `formatClosingRuleLabel`; `calcRemainingDays` e `calcMonthSummary` agora usam o ciclo configurado.
+- **Configurações do app (`index.html`, `app.js`):** nova seção **Encerramento do mês (por usuário)** no topo de `#appSettingsCard` com configuração individual para **Matheus** e **Scarlet** (modo, dia, botões rápidos e prévia ao vivo da data de encerramento e dias restantes) + seletor local do aparelho **Na visão "Todos" deste aparelho, seguir** (`Automático`, `Regra do Matheus`, `Regra da Scarlet` ou `Mês civil`, salvo em `financas_ms_ui_v1` sem sobrescrever o outro celular).
+- **Visualização e navegação (`app.js`):** abertura do app, virada de dia (`syncTodayDateIfNeeded`), botão **Hoje**, alternância `Todos / Matheus / Scarlet`, legenda do seletor de período, contagem de dias/valor por dia no card **Livre para gastar**, data padrão de novos lançamentos no ciclo estendido e **Projeção do mês atual** em Relatórios passam a seguir a regra ativa de encerramento.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v55`; **53/53 testes passando** em `tests/core.test.js`.
+
+---
+
 ## [2027-01-01 22:38] - Cards clicáveis Entrou e Saiu com detalhamento dos lançamentos (`financas-pwa-v54`)
 
 ### Alterações

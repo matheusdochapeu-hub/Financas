@@ -97,6 +97,10 @@
       investments: [],
       bills: [],
       billPayments: {},
+      monthClosing: {
+        matheus: { mode: 'calendar_end', day: 1 },
+        scarlet: { mode: 'calendar_end', day: 1 }
+      },
       billAlerts: {
         inAppEnabled: true,
         emailEnabled: false,
@@ -424,15 +428,178 @@
       });
   }
 
-  function calcRemainingDays(year, month, refDate) {
-    const now = refDate || new Date();
-    const curY = now.getFullYear();
-    const curM = now.getMonth();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const MONTH_CLOSING_MODES = ['calendar_end', 'next_business_day', 'next_fixed_day', 'same_fixed_day'];
 
-    if (year < curY || (year === curY && month < curM)) return 0;
-    if (year > curY || (year === curY && month > curM)) return daysInMonth;
-    return Math.max(1, daysInMonth - now.getDate() + 1);
+  function shiftYearMonth(year, month, delta) {
+    const idx = year * 12 + month + delta;
+    return {
+      year: Math.floor(idx / 12),
+      month: ((idx % 12) + 12) % 12
+    };
+  }
+
+  function sanitizeSingleMonthClosingRule(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { mode: 'calendar_end', day: 1 };
+    }
+    const mode = MONTH_CLOSING_MODES.includes(raw.mode) ? raw.mode : 'calendar_end';
+    if (mode === 'calendar_end') return { mode: 'calendar_end', day: 1 };
+    const defaultDay = mode === 'next_business_day' ? 4 : (mode === 'same_fixed_day' ? 25 : 5);
+    const maxDay = mode === 'next_business_day' ? 23 : 28;
+    const num = Math.trunc(Number(raw.day));
+    const day = Number.isInteger(num) && num >= 1 ? Math.min(maxDay, num) : defaultDay;
+    return { mode, day };
+  }
+
+  function sanitizeMonthClosing(raw) {
+    const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    return {
+      matheus: sanitizeSingleMonthClosingRule(obj.matheus),
+      scarlet: sanitizeSingleMonthClosingRule(obj.scarlet)
+    };
+  }
+
+  function resolveClosingRule(state, ownerFilter, deviceClosingUser) {
+    const cfg = sanitizeMonthClosing(state && state.monthClosing);
+    if (ownerFilter === 'matheus') {
+      return { ...cfg.matheus, profile: 'matheus', profileLabel: 'Matheus' };
+    }
+    if (ownerFilter === 'scarlet') {
+      return { ...cfg.scarlet, profile: 'scarlet', profileLabel: 'Scarlet' };
+    }
+    const dev = String(deviceClosingUser || 'auto');
+    if (dev === 'matheus') {
+      return { ...cfg.matheus, profile: 'matheus', profileLabel: 'Matheus' };
+    }
+    if (dev === 'scarlet') {
+      return { ...cfg.scarlet, profile: 'scarlet', profileLabel: 'Scarlet' };
+    }
+    if (dev === 'calendar') {
+      return { mode: 'calendar_end', day: 1, profile: 'calendar', profileLabel: 'Mês civil' };
+    }
+    if (cfg.matheus.mode !== 'calendar_end' && cfg.scarlet.mode === 'calendar_end') {
+      return { ...cfg.matheus, profile: 'matheus', profileLabel: 'Matheus' };
+    }
+    if (cfg.scarlet.mode !== 'calendar_end' && cfg.matheus.mode === 'calendar_end') {
+      return { ...cfg.scarlet, profile: 'scarlet', profileLabel: 'Scarlet' };
+    }
+    if (cfg.matheus.mode !== 'calendar_end') {
+      return { ...cfg.matheus, profile: 'matheus', profileLabel: 'Matheus' };
+    }
+    return { mode: 'calendar_end', day: 1, profile: 'calendar', profileLabel: 'Mês civil' };
+  }
+
+  function formatClosingRuleLabel(rawRule) {
+    const rule = sanitizeSingleMonthClosingRule(rawRule);
+    if (rule.mode === 'next_business_day') return `${rule.day}º dia útil do mês seguinte`;
+    if (rule.mode === 'next_fixed_day') return `Dia ${rule.day} do mês seguinte`;
+    if (rule.mode === 'same_fixed_day') return `Dia ${rule.day} do próprio mês`;
+    return 'Fim do mês civil';
+  }
+
+  function getPeriodBoundsForMonth(year, month, rawRule) {
+    const rule = sanitizeSingleMonthClosingRule(rawRule);
+    const next = shiftYearMonth(year, month, 1);
+    const prev = shiftYearMonth(year, month, -1);
+
+    if (rule.mode === 'next_business_day') {
+      const startBiz = getNthBusinessDayOfMonth(year, month, rule.day);
+      const nextBiz = getNthBusinessDayOfMonth(next.year, next.month, rule.day);
+      return {
+        year,
+        month,
+        monthKey: getMonthKey(year, month),
+        rule,
+        startISO: startBiz.dateISO,
+        nextStartISO: nextBiz.dateISO,
+        closeDateISO: nextBiz.dateISO,
+        lastActiveISO: addDaysISO(nextBiz.dateISO, -1),
+        totalDays: Math.max(1, diffDaysISO(startBiz.dateISO, nextBiz.dateISO))
+      };
+    }
+
+    if (rule.mode === 'next_fixed_day') {
+      const startDays = new Date(year, month + 1, 0).getDate();
+      const startDay = Math.max(1, Math.min(startDays, rule.day));
+      const nextDays = new Date(next.year, next.month + 1, 0).getDate();
+      const nextDay = Math.max(1, Math.min(nextDays, rule.day));
+      const startISO = `${getMonthKey(year, month)}-${String(startDay).padStart(2, '0')}`;
+      const nextStartISO = `${getMonthKey(next.year, next.month)}-${String(nextDay).padStart(2, '0')}`;
+      return {
+        year,
+        month,
+        monthKey: getMonthKey(year, month),
+        rule,
+        startISO,
+        nextStartISO,
+        closeDateISO: nextStartISO,
+        lastActiveISO: addDaysISO(nextStartISO, -1),
+        totalDays: Math.max(1, diffDaysISO(startISO, nextStartISO))
+      };
+    }
+
+    if (rule.mode === 'same_fixed_day') {
+      const prevDays = new Date(prev.year, prev.month + 1, 0).getDate();
+      const prevCloseDay = Math.max(1, Math.min(prevDays, rule.day));
+      const prevCloseISO = `${getMonthKey(prev.year, prev.month)}-${String(prevCloseDay).padStart(2, '0')}`;
+      const startISO = addDaysISO(prevCloseISO, 1);
+      const curDays = new Date(year, month + 1, 0).getDate();
+      const curCloseDay = Math.max(1, Math.min(curDays, rule.day));
+      const lastActiveISO = `${getMonthKey(year, month)}-${String(curCloseDay).padStart(2, '0')}`;
+      const nextStartISO = addDaysISO(lastActiveISO, 1);
+      return {
+        year,
+        month,
+        monthKey: getMonthKey(year, month),
+        rule,
+        startISO,
+        nextStartISO,
+        closeDateISO: lastActiveISO,
+        lastActiveISO,
+        totalDays: Math.max(1, diffDaysISO(startISO, nextStartISO))
+      };
+    }
+
+    const startISO = `${getMonthKey(year, month)}-01`;
+    const nextStartISO = `${getMonthKey(next.year, next.month)}-01`;
+    const lastActiveISO = addDaysISO(nextStartISO, -1);
+    return {
+      year,
+      month,
+      monthKey: getMonthKey(year, month),
+      rule,
+      startISO,
+      nextStartISO,
+      closeDateISO: lastActiveISO,
+      lastActiveISO,
+      totalDays: Math.max(1, diffDaysISO(startISO, nextStartISO))
+    };
+  }
+
+  function getActivePeriodForDate(refDate, rawRule) {
+    const now = refDate || new Date();
+    const todayISO = localDateISO(now);
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const cur = getPeriodBoundsForMonth(y, m, rawRule);
+    if (todayISO < cur.startISO) {
+      const prev = shiftYearMonth(y, m, -1);
+      return getPeriodBoundsForMonth(prev.year, prev.month, rawRule);
+    }
+    if (todayISO >= cur.nextStartISO) {
+      const next = shiftYearMonth(y, m, 1);
+      return getPeriodBoundsForMonth(next.year, next.month, rawRule);
+    }
+    return cur;
+  }
+
+  function calcRemainingDays(year, month, refDate, closingRule) {
+    const now = refDate || new Date();
+    const bounds = getPeriodBoundsForMonth(year, month, closingRule);
+    const todayISO = localDateISO(now);
+    if (todayISO >= bounds.nextStartISO) return 0;
+    if (todayISO < bounds.startISO) return bounds.totalDays;
+    return Math.max(1, diffDaysISO(todayISO, bounds.nextStartISO));
   }
 
   function calcGoalMonthNetCents(goals, year, month, ownerFilter) {
@@ -534,7 +701,7 @@
     };
   }
 
-  function calcMonthSummary(state, year, month, ownerFilter, refDate) {
+  function calcMonthSummary(state, year, month, ownerFilter, refDate, closingRule) {
     const list = filterTransactions(state.transactions, year, month, ownerFilter);
     let entrouCents = 0;
     let saiuCents = 0;
@@ -559,7 +726,8 @@
 
     // Despesas do Extrato na categoria 'investimentos' já entram em saiuCents; evita desconto em duplicidade.
     const livreCents = entrouCents - saiuCents - investedDetails.extraOutflowCents - aPagarCents;
-    const remainingDays = calcRemainingDays(year, month, refDate);
+    const periodBounds = getPeriodBoundsForMonth(year, month, closingRule);
+    const remainingDays = calcRemainingDays(year, month, refDate, closingRule);
     const perDayCents = remainingDays > 0 ? Math.trunc(livreCents / remainingDays) : 0;
 
     return {
@@ -573,6 +741,7 @@
       pendingBillsCount: pendingBills.length,
       livreCents,
       remainingDays,
+      periodBounds,
       perDayCents,
       isNegative: livreCents < 0
     };
@@ -2257,6 +2426,7 @@
     state.investments = sanitizeInvestments(clean.investments);
     state.bills = sanitizeBills(clean.bills, customCategories);
     state.billPayments = sanitizeBillPayments(clean.billPayments);
+    state.monthClosing = sanitizeMonthClosing(clean.monthClosing);
     state.billAlerts = sanitizeBillAlerts(clean.billAlerts);
     state.purchases = sanitizePurchases(clean.purchases);
     state.benefits = sanitizeBenefits(clean.benefits);
@@ -2440,6 +2610,13 @@
     applyQuoteToInvestment,
     getMonthKey,
     filterTransactions,
+    MONTH_CLOSING_MODES,
+    sanitizeSingleMonthClosingRule,
+    sanitizeMonthClosing,
+    resolveClosingRule,
+    formatClosingRuleLabel,
+    getPeriodBoundsForMonth,
+    getActivePeriodForDate,
     calcRemainingDays,
     calcGoalMonthNetCents,
     calcInvestedMonthDetails,

@@ -1415,6 +1415,18 @@
     .tab-order-actions .btn-sm { min-width: 34px; padding: 4px 7px; }
     .tab-order-actions .btn-sm:disabled { opacity: .4; cursor: not-allowed; }
     .tab-order-footer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    .closing-users-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+    @media (max-width: 720px) { .closing-users-grid { grid-template-columns: 1fr; } }
+    .closing-user-box { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--bg); display: flex; flex-direction: column; gap: 10px; }
+    .closing-user-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .closing-user-title { font-size: 14px; font-weight: 700; color: var(--text); }
+    .closing-active-pill { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); white-space: nowrap; }
+    .closing-day-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .closing-day-row .input { width: 84px; flex: 0 0 auto; text-align: center; }
+    .closing-day-chips { display: flex; gap: 5px; flex-wrap: wrap; flex: 1; min-width: 0; }
+    .closing-day-chips .btn-sm.active { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); font-weight: 700; }
+    .closing-preview { font-size: 12px; line-height: 1.45; color: var(--muted); background: var(--surface); border: 1px solid var(--line-soft); border-radius: 9px; padding: 8px 10px; }
+    .period-closing-note { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
 
     /* Modal de ações rápidas (Adicionar nota VA & VR) */
     .quick-action-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
@@ -2282,7 +2294,75 @@
             <div class="card-head">
               <h2 class="card-title serif">Configurações do app</h2>
             </div>
-            <p class="page-sub" style="margin-top:0;">Aparência, fontes, papel de parede e navegação. As preferências ficam salvas neste aparelho.</p>
+            <p class="page-sub" style="margin-top:0;">Encerramento do mês, aparência, fontes, papel de parede e navegação.</p>
+
+            <div class="settings-section" id="monthClosingSettingsSection">
+              <div class="settings-heading">Encerramento do mês (por usuário)</div>
+              <p class="page-sub" style="margin:0 0 10px;">
+                Escolha quando o mês encerra para cada pessoa (ex.: 4º dia útil ao receber o salário). O mês exibido ao abrir o app, o botão <strong>Hoje</strong> e os dias restantes acompanham esse ajuste. As regras de cada pessoa sincronizam com a planilha.
+              </p>
+
+              <div class="field">
+                <label for="settingDeviceClosingUser">Na visão "Todos" deste aparelho, seguir:</label>
+                <select id="settingDeviceClosingUser" class="select">
+                  <option value="auto">Automático</option>
+                  <option value="matheus">Regra do Matheus</option>
+                  <option value="scarlet">Regra da Scarlet</option>
+                  <option value="calendar">Mês civil (último dia)</option>
+                </select>
+                <div class="page-sub">Fica salvo só neste aparelho. Ao filtrar por Matheus ou Scarlet no topo, vale sempre a regra de quem foi selecionado.</div>
+              </div>
+
+              <div class="closing-users-grid">
+                <div class="closing-user-box">
+                  <div class="closing-user-head">
+                    <span class="closing-user-title">Matheus</span>
+                    <span id="closingBadgeMatheus" class="closing-active-pill"></span>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="settingClosingMatheusMode">Quando o mês encerra</label>
+                    <select id="settingClosingMatheusMode" class="select">
+                      <option value="calendar_end">Fim do mês civil</option>
+                      <option value="next_business_day">Dia útil do mês seguinte</option>
+                      <option value="next_fixed_day">Dia fixo do mês seguinte</option>
+                      <option value="same_fixed_day">Dia fixo no próprio mês</option>
+                    </select>
+                  </div>
+                  <div id="settingClosingMatheusDayWrap" class="field hidden" style="margin-bottom:0;">
+                    <label id="settingClosingMatheusDayLabel" for="settingClosingMatheusDay">Dia</label>
+                    <div class="closing-day-row">
+                      <input id="settingClosingMatheusDay" class="input" type="number" inputmode="numeric" min="1" max="23" value="4">
+                      <div id="closingQuickDaysMatheus" class="closing-day-chips"></div>
+                    </div>
+                  </div>
+                  <div id="settingClosingMatheusPreview" class="closing-preview"></div>
+                </div>
+
+                <div class="closing-user-box">
+                  <div class="closing-user-head">
+                    <span class="closing-user-title">Scarlet</span>
+                    <span id="closingBadgeScarlet" class="closing-active-pill"></span>
+                  </div>
+                  <div class="field" style="margin-bottom:0;">
+                    <label for="settingClosingScarletMode">Quando o mês encerra</label>
+                    <select id="settingClosingScarletMode" class="select">
+                      <option value="calendar_end">Fim do mês civil</option>
+                      <option value="next_business_day">Dia útil do mês seguinte</option>
+                      <option value="next_fixed_day">Dia fixo do mês seguinte</option>
+                      <option value="same_fixed_day">Dia fixo no próprio mês</option>
+                    </select>
+                  </div>
+                  <div id="settingClosingScarletDayWrap" class="field hidden" style="margin-bottom:0;">
+                    <label id="settingClosingScarletDayLabel" for="settingClosingScarletDay">Dia</label>
+                    <div class="closing-day-row">
+                      <input id="settingClosingScarletDay" class="input" type="number" inputmode="numeric" min="1" max="28" value="5">
+                      <div id="closingQuickDaysScarlet" class="closing-day-chips"></div>
+                    </div>
+                  </div>
+                  <div id="settingClosingScarletPreview" class="closing-preview"></div>
+                </div>
+              </div>
+            </div>
 
             <div class="settings-section">
               <div class="settings-heading">Aparência</div>
