@@ -8,6 +8,14 @@
 
 ---
 
+## [2027-01-02] - Ordem das sub-abas: Investimentos primeiro (`financas-pwa-v58`)
+
+### Alterações
+- **Ordem visual (`index.html`):** na aba **Metas**, os botões das sub-abas passaram a aparecer como **Investimentos** à esquerda e **Simulação de Investimentos** à direita. A sub-aba ativa continua sendo controlada por `ui.goalsSubTab`, e a navegação principal **Metas** continua abrindo o simulador.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v58`; teste estático agora verifica a ordem dos botões. **58/58 testes passando**.
+
+---
+
 ## [2027-01-02] - Aba Backup vira Configurações e página reorganizada (`financas-pwa-v57`)
 
 ### Alterações

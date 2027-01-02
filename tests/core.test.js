@@ -2157,8 +2157,11 @@ test('Simulador de investimentos substitui a sub-aba Metas e usa as cotações e
   assert.match(app, /function fetchQuotesForTickers\(/);
   assert.doesNotMatch(app, /btnOpenNewGoal/);
   assert.match(app, /ui\.goalsSubTab = 'simulador'/);
-  assert.match(sw, /financas-pwa-v57/);
+  assert.match(sw, /financas-pwa-v58/);
   assert.match(sw, /\.\/invest-sim\.js/);
+  const investmentsTabPos = html.indexOf('data-goals-subtab="investimentos"');
+  const simulatorTabPos = html.indexOf('data-goals-subtab="simulador"');
+  assert.ok(investmentsTabPos > 0 && simulatorTabPos > investmentsTabPos, 'Investimentos deve vir antes de Simulação de Investimentos');
 });
 
 test('Aba Backup renomeada para Configurações e página reorganizada em grupos', () => {
