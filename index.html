@@ -1599,17 +1599,6 @@
     }
     .sim-use-btn { margin-top: 5px; }
     .sim-comparison-note { margin-top: 8px; }
-    .sim-method-card summary {
-      cursor: pointer;
-      list-style: none;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .sim-method-card summary::-webkit-details-marker { display: none; }
-    .sim-method-card summary::after { content: '▾'; color: var(--muted); }
-    .sim-method-card[open] summary::after { content: '▴'; }
     #simTargetInfo { border-color: var(--accent); background: var(--accent-soft); }
     #simIncomeCard { border-color: var(--green-fg); background: var(--green-bg); color: var(--green-fg); }
     @media (max-width: 900px) {
@@ -2050,16 +2039,6 @@
               <div id="simComparisonWrap" class="sim-compare-wrap"></div>
               <div class="page-sub sim-comparison-note">Taxas de referência editáveis. Clique em Usar para carregar um produto na simulação.</div>
             </div>
-
-            <details class="card sim-method-card">
-              <summary class="card-title serif">Como o cálculo é feito</summary>
-              <div class="goal-insight" style="margin-top:10px;">
-                Juros compostos com taxa mensal equivalente, aportes no início do mês, IR regressivo por aporte, custódia descontada da taxa e renda estimada como anuidade real para Tesouro RendA+ e Tesouro Educa+. A renda é bruta, sem o IR da fase de recebimento. Não são considerados o IOF de resgate em menos de 30 dias nem a isenção de vendas de ações até R$ 20 mil por mês.
-              </div>
-              <div class="goal-insight">
-                Taxas iniciais de referência: planilha 001. Tesouros e Tesouro Direto. Elas são editáveis, assim como o prazo, a custódia e a tributação. Confira as condições atuais antes de investir.
-              </div>
-            </details>
           </div>
 
           <div id="goalsSub-investimentos" class="hidden">

@@ -8,6 +8,14 @@
 
 ---
 
+## [2027-01-02] - Removido o bloco “Como o cálculo é feito” do simulador (`financas-pwa-v59`)
+
+### Alterações
+- **Simulador (`index.html`):** removido o bloco recolhível **Como o cálculo é feito** e os estilos `.sim-method-card` associados. O comparativo e a nota curta de taxas editáveis permanecem.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v59`; teste estático garante que o bloco não volte. **58/58 testes passando**.
+
+---
+
 ## [2027-01-02] - Ordem das sub-abas: Investimentos primeiro (`financas-pwa-v58`)
 
 ### Alterações
