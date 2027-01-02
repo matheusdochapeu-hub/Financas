@@ -24,7 +24,7 @@
     orcamento: 'Orçamento',
     metas: 'Metas',
     beneficios: 'VA & VR',
-    backup: 'Backup e conexões'
+    backup: 'Configurações'
   };
   const BODY_FONTS = {
     inter: { label: 'Inter', stack: "'Inter', system-ui, -apple-system, sans-serif" },
@@ -883,7 +883,7 @@
     ui.tab = 'backup';
     render();
     renderSettingsUI();
-    const card = document.getElementById('appSettingsCard');
+    const card = document.getElementById('settingsHero') || document.getElementById('view-backup');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -1025,7 +1025,7 @@
     const banner = document.getElementById('syncBanner');
     if (banner) {
       const text = ui.cloudConflict
-        ? 'A planilha tem alterações mais recentes. Abra Backup e escolha qual versão manter.'
+        ? 'A planilha tem alterações mais recentes. Abra Configurações e escolha qual versão manter.'
         : (ui.cloudLastError || '');
       banner.classList.toggle('hidden', !text);
       const label = document.getElementById('syncBannerText');
@@ -5394,7 +5394,7 @@
     if (!state.scarletFisio) {
       box.innerHTML = `
         ${errHtml}
-        <div class="empty-txt" style="padding:4px 0 8px;">Conecte o App Fisio da Scarlet em Backup para ver a previs\u00e3o de ${C.escapeHtml(res.prevLabel || 'm\u00eas anterior')}.</div>
+        <div class="empty-txt" style="padding:4px 0 8px;">Conecte o App Fisio da Scarlet em Configurações para ver a previs\u00e3o de ${C.escapeHtml(res.prevLabel || 'm\u00eas anterior')}.</div>
         <button type="button" class="btn-sm" data-go-fisio-cfg="1" style="margin-bottom:8px;">Configurar conex\u00e3o</button>
         ${realRow}`;
       return;
@@ -5793,7 +5793,7 @@
         }
         if (subEl) {
           if (!state.scarletFisio) {
-            subEl.textContent = launchedCents > 0 ? 'Real lançado' : 'Conectar em Backup';
+            subEl.textContent = launchedCents > 0 ? 'Real lançado' : 'Conectar em Configurações';
           } else if (launchedCents > 0) {
             subEl.textContent = `${res.prevLabel} · real ${C.formatBRL(launchedCents)}`;
           } else {
@@ -6101,7 +6101,7 @@
       }
     }
 
-    // Atualiza card de preferências na aba Backup e configurações + resumo na aba Contas
+    // Atualiza card de preferências na aba Configurações + resumo na aba Contas
     const inAppChk = document.getElementById('chkBillInAppAlert');
     if (inAppChk) inAppChk.checked = cfg.inAppEnabled !== false;
     const emailChk = document.getElementById('chkBillEmailAlert');
@@ -7388,7 +7388,7 @@
       } else if (errCode === 'BRIDGE_OUTDATED') {
         statusEl.textContent = 'QR lido, mas o Apps Script da planilha está em uma versão antiga. Reimplante o apps_script.gs atualizado — ou toque em "Abrir na SEFAZ", copie a nota e use "Colar da SEFAZ".';
       } else if (parsed.rawUrl && !cloudConfigValid(cfg)) {
-        statusEl.textContent = 'QR lido! Para busca automática na SEFAZ, conecte a planilha em Backup e conexões. Você pode tocar em "Abrir na SEFAZ", copiar a nota e usar "Colar da SEFAZ" (ou "Continuar sem itens").';
+        statusEl.textContent = 'QR lido! Para busca automática na SEFAZ, conecte a planilha em Configurações. Você pode tocar em "Abrir na SEFAZ", copiar a nota e usar "Colar da SEFAZ" (ou "Continuar sem itens").';
       } else if (parsed.rawUrl) {
         const firstReason = onlineResult && Array.isArray(onlineResult.fetchErrors) && onlineResult.fetchErrors.length
           ? ` (${onlineResult.fetchErrors[0]})`
@@ -10514,7 +10514,7 @@
 
     }
 
-    // Preferências de alerta de contas (In-App + E-mail Apps Script na aba Backup e configurações)
+    // Preferências de alerta de contas (In-App + E-mail Apps Script na aba Configurações)
     const setBillEmailStatus = (msg, err) => {
       const statusEl = document.getElementById('billEmailAlertStatus');
       if (!statusEl) return;
@@ -10656,6 +10656,12 @@
 
     // Configurações do app
     document.getElementById('btnOpenSettings').addEventListener('click', openSettings);
+    document.querySelectorAll('[data-settings-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(btn.dataset.settingsJump);
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
 
     const syncPeriodAfterClosingChange = () => {
       const active = getActivePeriod(new Date());

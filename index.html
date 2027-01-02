@@ -1428,6 +1428,64 @@
     .closing-preview { font-size: 12px; line-height: 1.45; color: var(--muted); background: var(--surface); border: 1px solid var(--line-soft); border-radius: 9px; padding: 8px 10px; }
     .period-closing-note { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
 
+    /* Página de configurações */
+    .settings-hero { position: relative; overflow: hidden; padding: 18px; margin-bottom: 14px; background: linear-gradient(135deg, var(--accent-soft), var(--surface) 70%); }
+    .settings-hero::after { content: ''; position: absolute; width: 190px; height: 190px; border-radius: 50%; right: -70px; top: -90px; background: var(--accent-soft); opacity: .6; pointer-events: none; }
+    .settings-hero-top { position: relative; z-index: 1; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .settings-hero-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .settings-hero-icon { width: 50px; height: 50px; border-radius: 15px; background: var(--surface); border: 1px solid var(--line); display: grid; place-items: center; font-size: 23px; flex-shrink: 0; box-shadow: 0 4px 14px rgba(45, 32, 26, 0.07); }
+    .settings-hero .page-title { margin: 0; }
+    .settings-hero .page-sub { max-width: 620px; }
+    .settings-shortcuts { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .settings-jump { appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s ease, border-color .15s ease, color .15s ease, transform .12s ease; }
+    .settings-jump:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); transform: translateY(-1px); }
+    .settings-jump:focus-visible, .settings-card .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .settings-group-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 18px 2px 10px; }
+    .settings-group-title { margin: 0; font-size: 18px; font-weight: 600; }
+    .settings-group-heading .page-sub { margin: 0; }
+    .settings-preferences-block { display: flex; flex-direction: column; gap: 14px; }
+    .settings-preferences-block > .card { margin-bottom: 0; }
+    .settings-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+    .settings-grid-2 > .card { margin-bottom: 0; }
+    .settings-card { border-radius: 18px; box-shadow: 0 6px 20px rgba(45, 32, 26, 0.055); }
+    .settings-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .settings-card-head > div:nth-child(2) { flex: 1; min-width: 0; }
+    .settings-card-icon { width: 38px; height: 38px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-size: 19px; flex-shrink: 0; }
+    .settings-card-head .card-title { font-size: 18px; }
+    .settings-card-head .page-sub { margin-top: 2px; }
+    .settings-card .settings-section { margin-top: 0; }
+    .settings-card .settings-section + .settings-section { padding-top: 0; border-top: 0; }
+    .settings-two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .settings-alert-stack { display: flex; flex-direction: column; gap: 14px; }
+    .settings-subcard { background: var(--bg); border: 1px solid var(--line-soft); border-radius: 14px; padding: 14px; }
+    .settings-subcard .settings-heading { margin-bottom: 10px; }
+    .settings-hint { padding: 10px 12px; border-radius: 12px; background: var(--month-tint); border: 1px solid var(--line-soft); color: var(--muted); font-size: 12px; line-height: 1.45; }
+    .settings-appearance-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .settings-appearance-top .accent-swatches { grid-template-columns: repeat(8, 34px); }
+    .settings-wallpaper-layout { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 14px; align-items: stretch; }
+    .settings-wallpaper-layout .wallpaper-preview { height: 100%; min-height: 150px; margin-bottom: 0; }
+    .settings-data-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; align-items: stretch; }
+    .settings-data-grid > .card { margin-bottom: 0; display: flex; flex-direction: column; }
+    .settings-copy-card .page-sub { margin-bottom: 16px; }
+    .settings-copy-card .btn { margin-top: auto; }
+    .settings-copy-card .status-msg { margin-top: 8px; }
+    .settings-data-grid .card .field:last-child { margin-bottom: 0; }
+    .settings-hero [id], .settings-preferences-block [id], #billAlertsCard, #settings-data, #settings-copy, #settings-cloud, #fisioSyncConfigCard { scroll-margin-top: 16px; }
+    @media (max-width: 900px) {
+      .settings-grid-2, .settings-two-col, .settings-appearance-top, .settings-wallpaper-layout { grid-template-columns: 1fr; }
+      .settings-wallpaper-layout .wallpaper-preview { min-height: 120px; }
+    }
+    @media (max-width: 520px) {
+      .settings-card .seg-row { grid-template-columns: 1fr; gap: 10px; }
+      .settings-hero { padding: 16px; }
+      .settings-hero-icon { width: 44px; height: 44px; border-radius: 13px; font-size: 20px; }
+      .settings-jump { min-height: 38px; }
+      .settings-card-head { align-items: flex-start; }
+      .settings-data-grid { grid-template-columns: 1fr; }
+    }
+    :root[data-theme="dark"] .settings-card { box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2); }
+    :root[data-theme="dark"] .settings-hero { background: linear-gradient(135deg, rgba(181, 84, 46, 0.28), var(--surface) 70%); }
+
     /* Modal de ações rápidas (Adicionar nota VA & VR) */
     .quick-action-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
     .quick-action-btn {
@@ -1614,7 +1672,7 @@
       </button>
       <button type="button" class="nav-btn" data-tab="backup">
         <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-        <span>Backup</span>
+        <span>Configurações</span>
       </button>
     </nav>
 
@@ -1631,7 +1689,7 @@
 
         <div id="syncBanner" class="update-banner hidden" role="status">
           <span id="syncBannerText"></span>
-          <button type="button" class="btn-sm" id="btnSyncBanner">Abrir backup</button>
+          <button type="button" class="btn-sm" id="btnSyncBanner">Abrir configurações</button>
         </div>
 
         <div id="billAlertBanner" class="budget-uncat-banner hidden" role="status" style="margin-bottom:14px;"></div>
@@ -2128,7 +2186,7 @@
             <p id="billsAlertShortcutSummary" class="page-sub" style="margin-top:0;">
               Avisos com 1 dia de antecedência no app, celular e e-mail (Matheus e Scarlet).
             </p>
-            <button type="button" class="btn-sm" id="btnGoBillAlertsConfig">Configurar alertas em Backup e configurações</button>
+            <button type="button" class="btn-sm" id="btnGoBillAlertsConfig">Configurar alertas em Configurações</button>
           </div>
         </section>
 
@@ -2489,286 +2547,360 @@
           </div>
         </section>
 
-        <!-- Tela: Backup -->
+        <!-- Tela: Configurações -->
         <section id="view-backup" class="tab-view hidden">
-          <div class="top-row">
-            <div>
-              <h1 class="page-title serif">Backup e conexões</h1>
-              <div class="page-sub">Configurações do app, cópia de segurança e integrações</div>
+          <div class="card settings-hero" id="settingsHero">
+            <div class="settings-hero-top">
+              <div class="settings-hero-main">
+                <div class="settings-hero-icon" aria-hidden="true">⚙️</div>
+                <div>
+                  <h1 class="page-title serif">Configurações</h1>
+                  <div class="page-sub">Aparência, navegação, alertas, backup e conexões em um só lugar.</div>
+                </div>
+              </div>
+              <button type="button" class="btn-ghost" id="btnInstallPwa">📲 Instalar app</button>
             </div>
-            <button type="button" class="btn-ghost" id="btnInstallPwa">📲 Instalar app</button>
+            <div class="settings-shortcuts" role="navigation" aria-label="Atalhos das configurações">
+              <button type="button" class="settings-jump" data-settings-jump="settings-appearance">🎨 Aparência</button>
+              <button type="button" class="settings-jump" data-settings-jump="monthClosingSettingsSection">🗓️ Fechamento</button>
+              <button type="button" class="settings-jump" data-settings-jump="settings-navigation">🧭 Navegação</button>
+              <button type="button" class="settings-jump" data-settings-jump="billAlertsCard">🔔 Alertas</button>
+              <button type="button" class="settings-jump" data-settings-jump="settings-data">💾 Dados e conexões</button>
+            </div>
           </div>
 
-          <div class="card" id="appSettingsCard">
-            <div class="card-head">
-              <h2 class="card-title serif">Configurações do app</h2>
-            </div>
-            <p class="page-sub" style="margin-top:0;">Encerramento do mês, aparência, fontes, papel de parede e navegação.</p>
+          <div class="settings-group-heading">
+            <h2 class="settings-group-title serif">Preferências do app</h2>
+            <span class="page-sub">Personalize o visual, o mês e a navegação.</span>
+          </div>
 
-            <div class="settings-section" id="monthClosingSettingsSection">
-              <div class="settings-heading">Encerramento do mês (por usuário)</div>
-              <p class="page-sub" style="margin:0 0 10px;">
-                Escolha quando o mês encerra para cada pessoa (ex.: 4º dia útil ao receber o salário). O mês exibido ao abrir o app, o botão <strong>Hoje</strong> e os dias restantes acompanham esse ajuste. As regras de cada pessoa sincronizam com a planilha.
-              </p>
-
-              <div class="field">
-                <label for="settingDeviceClosingUser">Na visão "Todos" deste aparelho, seguir:</label>
-                <select id="settingDeviceClosingUser" class="select">
-                  <option value="auto">Automático</option>
-                  <option value="matheus">Regra do Matheus</option>
-                  <option value="scarlet">Regra da Scarlet</option>
-                  <option value="calendar">Mês civil (último dia)</option>
-                </select>
-                <div class="page-sub">Fica salvo só neste aparelho. Ao filtrar por Matheus ou Scarlet no topo, vale sempre a regra de quem foi selecionado.</div>
+          <div id="appSettingsCard" class="settings-preferences-block">
+            <div class="card settings-card" id="settings-appearance">
+              <div class="settings-card-head">
+                <div class="settings-card-icon" aria-hidden="true">🎨</div>
+                <div>
+                  <h2 class="card-title serif">Aparência</h2>
+                  <div class="page-sub">Tema, cor, fontes e papel de parede.</div>
+                </div>
               </div>
 
-              <div class="closing-users-grid">
-                <div class="closing-user-box">
-                  <div class="closing-user-head">
-                    <span class="closing-user-title">Matheus</span>
-                    <span id="closingBadgeMatheus" class="closing-active-pill"></span>
-                  </div>
-                  <div class="field" style="margin-bottom:0;">
-                    <label for="settingClosingMatheusMode">Quando o mês encerra</label>
-                    <select id="settingClosingMatheusMode" class="select">
-                      <option value="calendar_end">Fim do mês civil</option>
-                      <option value="next_business_day">Dia útil do mês seguinte</option>
-                      <option value="next_fixed_day">Dia fixo do mês seguinte</option>
-                      <option value="same_fixed_day">Dia fixo no próprio mês</option>
+              <div class="settings-appearance-top">
+                <div>
+                  <div class="field">
+                    <label for="settingTheme">Tema</label>
+                    <select id="settingTheme" class="select">
+                      <option value="light">Claro</option>
+                      <option value="dark">Escuro</option>
+                      <option value="auto">Automático</option>
                     </select>
                   </div>
-                  <div id="settingClosingMatheusDayWrap" class="field hidden" style="margin-bottom:0;">
-                    <label id="settingClosingMatheusDayLabel" for="settingClosingMatheusDay">Dia</label>
-                    <div class="closing-day-row">
-                      <input id="settingClosingMatheusDay" class="input" type="number" inputmode="numeric" min="1" max="23" value="4">
-                      <div id="closingQuickDaysMatheus" class="closing-day-chips"></div>
+                  <div class="seg-row">
+                    <div class="field">
+                      <label for="settingFontBody">Fonte do texto</label>
+                      <select id="settingFontBody" class="select"></select>
+                    </div>
+                    <div class="field">
+                      <label for="settingFontHeading">Fonte dos títulos</label>
+                      <select id="settingFontHeading" class="select"></select>
                     </div>
                   </div>
-                  <div id="settingClosingMatheusPreview" class="closing-preview"></div>
                 </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label>Cor do app</label>
+                  <div id="accentSwatches" class="accent-swatches" role="group" aria-label="Cores predefinidas"></div>
+                  <div class="accent-choice-row">
+                    <span id="accentChoiceLabel" class="accent-choice-label" aria-live="polite">Terracota</span>
+                    <button type="button" class="btn-sm" id="btnResetAccent">Cor padrão</button>
+                  </div>
+                </div>
+              </div>
 
-                <div class="closing-user-box">
-                  <div class="closing-user-head">
-                    <span class="closing-user-title">Scarlet</span>
-                    <span id="closingBadgeScarlet" class="closing-active-pill"></span>
-                  </div>
-                  <div class="field" style="margin-bottom:0;">
-                    <label for="settingClosingScarletMode">Quando o mês encerra</label>
-                    <select id="settingClosingScarletMode" class="select">
-                      <option value="calendar_end">Fim do mês civil</option>
-                      <option value="next_business_day">Dia útil do mês seguinte</option>
-                      <option value="next_fixed_day">Dia fixo do mês seguinte</option>
-                      <option value="same_fixed_day">Dia fixo no próprio mês</option>
-                    </select>
-                  </div>
-                  <div id="settingClosingScarletDayWrap" class="field hidden" style="margin-bottom:0;">
-                    <label id="settingClosingScarletDayLabel" for="settingClosingScarletDay">Dia</label>
-                    <div class="closing-day-row">
-                      <input id="settingClosingScarletDay" class="input" type="number" inputmode="numeric" min="1" max="28" value="5">
-                      <div id="closingQuickDaysScarlet" class="closing-day-chips"></div>
-                    </div>
-                  </div>
-                  <div id="settingClosingScarletPreview" class="closing-preview"></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="settings-section">
-              <div class="settings-heading">Aparência</div>
-              <div class="field">
-                <label for="settingTheme">Tema</label>
-                <select id="settingTheme" class="select">
-                  <option value="light">Claro</option>
-                  <option value="dark">Escuro</option>
-                  <option value="auto">Automático</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Cor do app</label>
-                <div id="accentSwatches" class="accent-swatches" role="group" aria-label="Cores predefinidas"></div>
-                <div class="accent-choice-row">
-                  <span id="accentChoiceLabel" class="accent-choice-label" aria-live="polite">Terracota</span>
-                  <button type="button" class="btn-sm" id="btnResetAccent">Cor padrão</button>
-                </div>
-              </div>
-              <div class="seg-row">
-                <div class="field">
-                  <label for="settingFontBody">Fonte do texto</label>
-                  <select id="settingFontBody" class="select"></select>
-                </div>
-                <div class="field">
-                  <label for="settingFontHeading">Fonte dos títulos</label>
-                  <select id="settingFontHeading" class="select"></select>
-                </div>
-              </div>
-              <div class="field">
+              <div class="field" style="margin-top:14px;margin-bottom:0;">
                 <label>Papel de parede</label>
-                <div id="wallpaperPreview" class="wallpaper-preview empty">Sem papel de parede</div>
-                <div id="wallpaperPresets" class="wallpaper-grid"></div>
-                <div class="wallpaper-actions">
-                  <label class="btn-sm" style="cursor:pointer;">
-                    Escolher imagem
-                    <input id="wallpaperInput" type="file" accept="image/*" style="display:none;">
-                  </label>
-                  <button type="button" class="btn-sm" id="btnRemoveWallpaper">Remover papel de parede</button>
+                <div class="settings-wallpaper-layout">
+                  <div id="wallpaperPreview" class="wallpaper-preview empty">Sem papel de parede</div>
+                  <div>
+                    <div id="wallpaperPresets" class="wallpaper-grid"></div>
+                    <div class="wallpaper-actions">
+                      <label class="btn-sm" style="cursor:pointer;">
+                        Escolher imagem
+                        <input id="wallpaperInput" type="file" accept="image/*" style="display:none;">
+                      </label>
+                      <button type="button" class="btn-sm" id="btnRemoveWallpaper">Remover papel de parede</button>
+                    </div>
+                    <div id="wallpaperStatus" class="status-msg hidden"></div>
+                  </div>
                 </div>
-                <div id="wallpaperStatus" class="status-msg hidden"></div>
               </div>
             </div>
 
-            <div class="settings-section">
-              <div class="settings-heading">Navegação</div>
-              <div class="field">
-                <label for="settingStartTab">Aba inicial</label>
-                <select id="settingStartTab" class="select"></select>
-                <div class="page-sub">Aplicada na próxima vez que o app for aberto.</div>
+            <div class="settings-grid-2">
+              <div class="card settings-card" id="monthClosingSettingsSection">
+                <div class="settings-card-head">
+                  <div class="settings-card-icon" aria-hidden="true">🗓️</div>
+                  <div>
+                    <h2 class="card-title serif">Fechamento do mês</h2>
+                    <div class="page-sub">Defina o ciclo de cada pessoa.</div>
+                  </div>
+                </div>
+                <p class="page-sub" style="margin-top:0;">
+                  Escolha quando o mês encerra para cada pessoa (ex.: 4º dia útil ao receber o salário). O mês exibido ao abrir o app, o botão <strong>Hoje</strong> e os dias restantes acompanham esse ajuste. As regras de cada pessoa sincronizam com a planilha.
+                </p>
+
+                <div class="field">
+                  <label for="settingDeviceClosingUser">Na visão "Todos" deste aparelho, seguir:</label>
+                  <select id="settingDeviceClosingUser" class="select">
+                    <option value="auto">Automático</option>
+                    <option value="matheus">Regra do Matheus</option>
+                    <option value="scarlet">Regra da Scarlet</option>
+                    <option value="calendar">Mês civil (último dia)</option>
+                  </select>
+                  <div class="page-sub">Fica salvo só neste aparelho. Ao filtrar por Matheus ou Scarlet no topo, vale sempre a regra de quem foi selecionado.</div>
+                </div>
+
+                <div class="closing-users-grid">
+                  <div class="closing-user-box">
+                    <div class="closing-user-head">
+                      <span class="closing-user-title">Matheus</span>
+                      <span id="closingBadgeMatheus" class="closing-active-pill"></span>
+                    </div>
+                    <div class="field" style="margin-bottom:0;">
+                      <label for="settingClosingMatheusMode">Quando o mês encerra</label>
+                      <select id="settingClosingMatheusMode" class="select">
+                        <option value="calendar_end">Fim do mês civil</option>
+                        <option value="next_business_day">Dia útil do mês seguinte</option>
+                        <option value="next_fixed_day">Dia fixo do mês seguinte</option>
+                        <option value="same_fixed_day">Dia fixo no próprio mês</option>
+                      </select>
+                    </div>
+                    <div id="settingClosingMatheusDayWrap" class="field hidden" style="margin-bottom:0;">
+                      <label id="settingClosingMatheusDayLabel" for="settingClosingMatheusDay">Dia</label>
+                      <div class="closing-day-row">
+                        <input id="settingClosingMatheusDay" class="input" type="number" inputmode="numeric" min="1" max="23" value="4">
+                        <div id="closingQuickDaysMatheus" class="closing-day-chips"></div>
+                      </div>
+                    </div>
+                    <div id="settingClosingMatheusPreview" class="closing-preview"></div>
+                  </div>
+
+                  <div class="closing-user-box">
+                    <div class="closing-user-head">
+                      <span class="closing-user-title">Scarlet</span>
+                      <span id="closingBadgeScarlet" class="closing-active-pill"></span>
+                    </div>
+                    <div class="field" style="margin-bottom:0;">
+                      <label for="settingClosingScarletMode">Quando o mês encerra</label>
+                      <select id="settingClosingScarletMode" class="select">
+                        <option value="calendar_end">Fim do mês civil</option>
+                        <option value="next_business_day">Dia útil do mês seguinte</option>
+                        <option value="next_fixed_day">Dia fixo do mês seguinte</option>
+                        <option value="same_fixed_day">Dia fixo no próprio mês</option>
+                      </select>
+                    </div>
+                    <div id="settingClosingScarletDayWrap" class="field hidden" style="margin-bottom:0;">
+                      <label id="settingClosingScarletDayLabel" for="settingClosingScarletDay">Dia</label>
+                      <div class="closing-day-row">
+                        <input id="settingClosingScarletDay" class="input" type="number" inputmode="numeric" min="1" max="28" value="5">
+                        <div id="closingQuickDaysScarlet" class="closing-day-chips"></div>
+                      </div>
+                    </div>
+                    <div id="settingClosingScarletPreview" class="closing-preview"></div>
+                  </div>
+                </div>
               </div>
-              <div class="field">
-                <label>Ordem das páginas</label>
-                <div id="tabOrderList" class="tab-order-list"></div>
-                <div class="tab-order-footer">
-                  <div class="page-sub" style="margin:0;flex:1;min-width:200px;">A ordem escolhida aqui aparece no menu lateral e na barra rolável do celular.</div>
-                  <button type="button" class="btn-sm" id="btnResetTabOrder">Restaurar ordem</button>
+
+              <div class="card settings-card" id="settings-navigation">
+                <div class="settings-card-head">
+                  <div class="settings-card-icon" aria-hidden="true">🧭</div>
+                  <div>
+                    <h2 class="card-title serif">Navegação</h2>
+                    <div class="page-sub">Aba inicial e ordem das páginas.</div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="settingStartTab">Aba inicial</label>
+                  <select id="settingStartTab" class="select"></select>
+                  <div class="page-sub">Aplicada na próxima vez que o app for aberto.</div>
+                </div>
+                <div class="field" style="margin-bottom:0;">
+                  <label>Ordem das páginas</label>
+                  <div id="tabOrderList" class="tab-order-list"></div>
+                  <div class="tab-order-footer">
+                    <div class="page-sub" style="margin:0;flex:1;min-width:200px;">A ordem escolhida aqui aparece no menu lateral e na barra rolável do celular.</div>
+                    <button type="button" class="btn-sm" id="btnResetTabOrder">Restaurar ordem</button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="card" id="billAlertsCard">
-            <div class="card-head">
-              <h2 class="card-title serif">Alertas diários de vencimento (1 dia antes)</h2>
+          <div class="settings-group-heading">
+            <h2 class="settings-group-title serif">Alertas</h2>
+            <span class="page-sub">Avisos no app, no celular e por e-mail.</span>
+          </div>
+
+          <div class="card settings-card" id="billAlertsCard">
+            <div class="settings-card-head">
+              <div class="settings-card-icon" aria-hidden="true">🔔</div>
+              <div>
+                <h2 class="card-title serif">Alertas de vencimento</h2>
+                <div class="page-sub">Avisos um dia antes no app, no celular e por e-mail. As preferências de e-mail sincronizam com a planilha.</div>
+              </div>
               <span id="billPushStatusBadge" class="status-badge">Celular</span>
             </div>
-            <p class="page-sub" style="margin-top:0;">
-              Configure avisos no app, no celular e por e-mail diário para Matheus e Scarlet. As preferências de e-mail sincronizam com a planilha.
-            </p>
 
-            <div class="settings-section">
-              <div class="settings-heading">No app e no celular</div>
-              <label class="check-row" style="margin-bottom:10px;">
-                <input id="chkBillInAppAlert" type="checkbox" checked>
-                <span>Mostrar alerta dentro do app para contas vencendo amanhã, hoje ou atrasadas</span>
-              </label>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn-sm" id="btnEnableBillPush">Ativar notificação no celular</button>
-                <button type="button" class="btn-sm" id="btnTestBillPush">Testar no celular</button>
+            <div class="settings-alert-stack">
+              <div class="settings-subcard">
+                <div class="settings-heading">No app e no celular</div>
+                <label class="check-row" style="margin-bottom:10px;">
+                  <input id="chkBillInAppAlert" type="checkbox" checked>
+                  <span>Mostrar alerta dentro do app para contas vencendo amanhã, hoje ou atrasadas</span>
+                </label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-sm" id="btnEnableBillPush">Ativar notificação no celular</button>
+                  <button type="button" class="btn-sm" id="btnTestBillPush">Testar no celular</button>
+                </div>
+                <div class="settings-hint" style="margin-top:12px;">
+                  Os alertas no celular dependem da permissão de notificações deste navegador. O teste envia uma notificação imediata.
+                </div>
+              </div>
+
+              <div class="settings-subcard">
+                <div class="settings-heading">Alertas diários por e-mail</div>
+                <label class="check-row" style="margin-bottom:12px;">
+                  <input id="chkBillEmailAlert" type="checkbox">
+                  <span>Enviar aviso diário por e-mail às 08h (1 dia antes do vencimento)</span>
+                </label>
+
+                <div class="seg-row">
+                  <div class="field">
+                    <label class="check-row" style="margin-bottom:6px;">
+                      <input id="chkBillEmailMatheus" type="checkbox" checked>
+                      <span>Enviar para Matheus</span>
+                    </label>
+                    <label for="billAlertEmailMatheus">E-mail do Matheus (opcional)</label>
+                    <input id="billAlertEmailMatheus" class="input" type="email" autocomplete="email" placeholder="Deixe vazio para usar o e-mail dono da planilha">
+                  </div>
+                  <div class="field">
+                    <label class="check-row" style="margin-bottom:6px;">
+                      <input id="chkBillEmailScarlet" type="checkbox" checked>
+                      <span>Enviar para Scarlet</span>
+                    </label>
+                    <label for="billAlertEmailScarlet">E-mail da Scarlet</label>
+                    <input id="billAlertEmailScarlet" class="input" type="email" autocomplete="email" placeholder="Digite o e-mail da Scarlet">
+                  </div>
+                </div>
+
+                <div class="seg-row">
+                  <div class="field">
+                    <label for="billAlertScarletScope">Contas enviadas para a Scarlet</label>
+                    <select id="billAlertScarletScope" class="select">
+                      <option value="all">Todas as contas (Casal, Matheus e Scarlet)</option>
+                      <option value="own_and_casal">Apenas contas do Casal e da Scarlet</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="billAlertEmailInput">Outros e-mails (opcional, separados por vírgula)</label>
+                    <input id="billAlertEmailInput" class="input" type="text" autocomplete="email" placeholder="outro@exemplo.com">
+                  </div>
+                </div>
+
+                <div id="billEmailRecipientsSummary" class="page-sub" style="margin:0 0 10px;"></div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <button type="button" class="btn" id="btnSaveBillAlerts" style="flex:1;min-width:180px;">Salvar e sincronizar alertas</button>
+                  <button type="button" class="btn-ghost" id="btnTestBillEmail" style="flex:1;min-width:180px;">Enviar e-mail de teste agora</button>
+                </div>
+                <div id="billEmailAlertStatus" class="status-msg hidden"></div>
+                <p class="page-sub" style="margin:8px 0 0;">
+                  Para receber por e-mail todo dia mesmo com o app fechado, atualize <code>apps_script.gs</code> na planilha e execute <code>ativarAlertasDiarios</code> uma vez no editor do script.
+                </p>
               </div>
             </div>
+          </div>
 
-            <div class="settings-section">
-              <div class="settings-heading">Alertas diários por e-mail (Apps Script)</div>
-              <label class="check-row" style="margin-bottom:12px;">
-                <input id="chkBillEmailAlert" type="checkbox">
-                <span>Enviar aviso diário por e-mail às 08h (1 dia antes do vencimento)</span>
-              </label>
+          <div class="settings-group-heading" id="settings-data">
+            <h2 class="settings-group-title serif">Dados e conexões</h2>
+            <span class="page-sub">Backup local, planilha e integrações.</span>
+          </div>
 
+          <div class="settings-data-grid">
+            <div class="card settings-card settings-copy-card" id="settings-copy">
+              <div class="settings-card-head">
+                <div class="settings-card-icon" aria-hidden="true">💾</div>
+                <div>
+                  <h2 class="card-title serif">Cópia de segurança</h2>
+                  <div class="page-sub">Um retrato completo dos dados do app.</div>
+                </div>
+              </div>
+              <p class="page-sub" style="margin-top:0;">
+                Copia lançamentos, orçamentos, metas, investimentos e os dados já importados do Maracaju e Faturas. Tokens de nuvem nunca entram nesta cópia.
+              </p>
+              <button type="button" class="btn" id="btnCopyBackup">Copiar dados para a área de transferência</button>
+              <div id="copyStatus" class="status-msg ok hidden"></div>
+            </div>
+
+            <div class="card settings-card" id="settings-cloud">
+              <div class="settings-card-head">
+                <div class="settings-card-icon" aria-hidden="true">☁️</div>
+                <div>
+                  <h2 class="card-title serif">Sincronização</h2>
+                  <div class="page-sub">Backup automático e seguro na nuvem.</div>
+                </div>
+              </div>
+              <p class="page-sub" style="margin-top:0;">
+                O app confere primeiro a planilha e só envia quando não há uma atualização mais recente em outro aparelho.
+              </p>
               <div class="field">
-                <label class="check-row" style="margin-bottom:6px;">
-                  <input id="chkBillEmailMatheus" type="checkbox" checked>
-                  <span>Enviar alertas diários para Matheus</span>
-                </label>
-                <label for="billAlertEmailMatheus">E-mail do Matheus (opcional)</label>
-                <input id="billAlertEmailMatheus" class="input" type="email" autocomplete="email" placeholder="Deixe vazio para usar o e-mail dono da planilha">
+                <label for="cloudUrlInput">URL do Apps Script</label>
+                <input id="cloudUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
               </div>
-
-              <div class="field" style="padding-top:10px;border-top:1px solid var(--line-soft);">
-                <label class="check-row" style="margin-bottom:6px;">
-                  <input id="chkBillEmailScarlet" type="checkbox" checked>
-                  <span>Enviar alertas diários para Scarlet</span>
-                </label>
-                <label for="billAlertEmailScarlet">E-mail da Scarlet</label>
-                <input id="billAlertEmailScarlet" class="input" type="email" autocomplete="email" placeholder="Digite o e-mail da Scarlet">
-              </div>
-
               <div class="field">
-                <label for="billAlertScarletScope">Contas enviadas para a Scarlet</label>
-                <select id="billAlertScarletScope" class="select">
-                  <option value="all">Todas as contas (Casal, Matheus e Scarlet)</option>
-                  <option value="own_and_casal">Apenas contas do Casal e da Scarlet</option>
-                </select>
+                <label for="cloudTokenInput">Token de segurança</label>
+                <input id="cloudTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole seu token secreto">
               </div>
-
-              <div class="field" style="padding-top:10px;border-top:1px solid var(--line-soft);">
-                <label for="billAlertEmailInput">Outros e-mails (opcional, separados por vírgula)</label>
-                <input id="billAlertEmailInput" class="input" type="text" autocomplete="email" placeholder="outro@exemplo.com">
+              <button type="button" class="btn" id="btnCloudSync" style="width:100%;">Sincronizar com a planilha</button>
+              <div id="cloudSyncInfo" class="page-sub" style="margin-top:8px;"></div>
+              <div id="cloudStatus" class="status-msg hidden"></div>
+              <div id="cloudConfirmBox" class="confirm-box hidden">
+                <div id="cloudConfirmText"></div>
+                <div class="confirm-actions">
+                  <button type="button" class="btn" id="btnConfirmCloudPull">Trazer da planilha</button>
+                  <button type="button" class="btn-ghost" id="btnConfirmCloudPush">Enviar deste aparelho</button>
+                  <button type="button" class="btn-ghost" id="btnCancelCloudPull">Cancelar</button>
+                </div>
               </div>
-
-              <div id="billEmailRecipientsSummary" class="page-sub" style="margin:0 0 10px;"></div>
-
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                <button type="button" class="btn" id="btnSaveBillAlerts" style="flex:1;min-width:180px;">Salvar e sincronizar alertas</button>
-                <button type="button" class="btn-ghost" id="btnTestBillEmail" style="flex:1;min-width:180px;">Enviar e-mail de teste agora</button>
-              </div>
-              <div id="billEmailAlertStatus" class="status-msg hidden"></div>
-              <p class="page-sub" style="margin:8px 0 0;">
-                Para receber por e-mail todo dia mesmo com o app fechado, atualize <code>apps_script.gs</code> na planilha e execute <code>ativarAlertasDiarios</code> uma vez no editor do script.
+              <p class="page-sub" style="margin-bottom:0;">
+                Para backups mais rápidos, publique a versão atual de <code>apps_script.gs</code>.
               </p>
             </div>
-          </div>
 
-          <div class="card">
-            <div class="card-head">
-              <h2 class="card-title serif">Cópia de segurança</h2>
-            </div>
-            <p class="page-sub" style="margin-top:0;">
-              Copia lançamentos, orçamentos, metas, investimentos e os dados já importados do Maracaju e Faturas. Tokens de nuvem nunca entram nesta cópia.
-            </p>
-            <button type="button" class="btn" id="btnCopyBackup">Copiar dados para a área de transferência</button>
-            <div id="copyStatus" class="status-msg ok hidden"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2 class="card-title serif">Sincronizar com a planilha</h2>
-            </div>
-            <p class="page-sub" style="margin-top:0;">
-              O app confere primeiro a planilha e só envia quando não há uma atualização mais recente em outro aparelho.
-            </p>
-            <div class="field">
-              <label for="cloudUrlInput">URL do Apps Script</label>
-              <input id="cloudUrlInput" class="input" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec">
-            </div>
-            <div class="field">
-              <label for="cloudTokenInput">Token de segurança</label>
-              <input id="cloudTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole seu token secreto">
-            </div>
-            <button type="button" class="btn" id="btnCloudSync" style="width:100%;">Sincronizar com a planilha</button>
-            <div id="cloudSyncInfo" class="page-sub" style="margin-top:8px;"></div>
-            <div id="cloudStatus" class="status-msg hidden"></div>
-            <div id="cloudConfirmBox" class="confirm-box hidden">
-              <div id="cloudConfirmText"></div>
-              <div class="confirm-actions">
-                <button type="button" class="btn" id="btnConfirmCloudPull">Trazer da planilha</button>
-                <button type="button" class="btn-ghost" id="btnConfirmCloudPush">Enviar deste aparelho</button>
-                <button type="button" class="btn-ghost" id="btnCancelCloudPull">Cancelar</button>
+            <div class="card settings-card" id="fisioSyncConfigCard">
+              <div class="settings-card-head">
+                <div class="settings-card-icon" aria-hidden="true">🩺</div>
+                <div>
+                  <h2 class="card-title serif">App Fisio da Scarlet</h2>
+                  <div class="page-sub">Previsão de atendimentos, somente leitura.</div>
+                </div>
               </div>
+              <p class="page-sub" style="margin-top:0;">
+                Consulta a agenda e os atendimentos da Scarlet. A competência M−1 aparece como previsão no mês M, por exemplo Dezembro em Janeiro. O app da Scarlet não é alterado e o valor real continua sendo lançado manualmente.
+              </p>
+              <div class="field">
+                <label for="fisioUrlInput">URL do Apps Script do Fisio</label>
+                <input id="fisioUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
+              </div>
+              <div class="field">
+                <label for="fisioTokenInput">Token do App Fisio</label>
+                <input id="fisioTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token de leitura do Fisio">
+              </div>
+              <label class="check-row" style="margin-bottom:10px;">
+                <input id="fisioAutoSyncCheck" type="checkbox" checked>
+                <span>Atualizar previsão do Fisio automaticamente ao abrir o app</span>
+              </label>
+              <button type="button" class="btn" id="btnSyncFisioBackup" style="width:100%;margin-bottom:4px;">Sincronizar Fisio Scarlet</button>
+              <div id="fisioImportStatus" class="status-msg hidden"></div>
             </div>
-            <p class="page-sub" style="margin-bottom:0;">
-              Para backups mais rápidos, publique a versão atual de <code>apps_script.gs</code>.
-            </p>
-          </div>
-
-          <div class="card" id="fisioSyncConfigCard">
-            <div class="card-head">
-              <h2 class="card-title serif">App Fisio da Scarlet · somente leitura</h2>
-            </div>
-            <p class="page-sub" style="margin-top:0;">
-              Consulta a agenda e os atendimentos da Scarlet. A competência M−1 aparece como previsão no mês M, por exemplo Dezembro em Janeiro. O app da Scarlet não é alterado e o valor real continua sendo lançado manualmente.
-            </p>
-            <div class="field">
-              <label for="fisioUrlInput">URL do Apps Script do Fisio</label>
-              <input id="fisioUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
-            </div>
-            <div class="field">
-              <label for="fisioTokenInput">Token do App Fisio</label>
-              <input id="fisioTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token de leitura do Fisio">
-            </div>
-            <label class="check-row" style="margin-bottom:10px;">
-              <input id="fisioAutoSyncCheck" type="checkbox" checked>
-              <span>Atualizar previsão do Fisio automaticamente ao abrir o app</span>
-            </label>
-            <button type="button" class="btn" id="btnSyncFisioBackup" style="width:100%;margin-bottom:4px;">Sincronizar Fisio Scarlet</button>
-            <div id="fisioImportStatus" class="status-msg hidden"></div>
           </div>
         </section>
       </div>

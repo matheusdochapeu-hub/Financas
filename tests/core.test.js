@@ -2157,6 +2157,30 @@ test('Simulador de investimentos substitui a sub-aba Metas e usa as cotações e
   assert.match(app, /function fetchQuotesForTickers\(/);
   assert.doesNotMatch(app, /btnOpenNewGoal/);
   assert.match(app, /ui\.goalsSubTab = 'simulador'/);
-  assert.match(sw, /financas-pwa-v56/);
+  assert.match(sw, /financas-pwa-v57/);
   assert.match(sw, /\.\/invest-sim\.js/);
+});
+
+test('Aba Backup renomeada para Configurações e página reorganizada em grupos', () => {
+  const root = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+
+  assert.match(app, /backup: 'Configurações'/);
+  assert.match(html, /<span>Configurações<\/span>/);
+  assert.match(html, /<h1 class="page-title serif">Configurações<\/h1>/);
+  assert.doesNotMatch(html, /Backup e conexões/);
+  assert.match(html, /id="settingsHero"/);
+  assert.match(html, /class="settings-shortcuts"/);
+  assert.match(html, /data-settings-jump="settings-appearance"/);
+  assert.match(html, /class="settings-group-heading"/);
+  assert.match(html, /id="settings-appearance"/);
+  assert.match(html, /id="monthClosingSettingsSection"/);
+  assert.match(html, /id="settings-navigation"/);
+  assert.match(html, /class="settings-data-grid"/);
+  assert.match(html, /id="settings-copy"/);
+  assert.match(html, /id="settings-cloud"/);
+  assert.match(html, /id="fisioSyncConfigCard"/);
+  assert.match(app, /data-settings-jump/);
+  assert.match(app, /settingsHero/);
 });

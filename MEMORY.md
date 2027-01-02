@@ -8,6 +8,24 @@
 
 ---
 
+## [2027-01-02] - Aba Backup vira Configurações e página reorganizada (`financas-pwa-v57`)
+
+### Alterações
+- **Renomeação visível (`app.js`, `index.html`):** a aba **Backup** passou a se chamar **Configurações** no menu lateral, no título da página, no seletor de aba inicial e na ordem das páginas. O id interno `backup`, o atalho `#view-backup` e a chave de preferência foram preservados para não quebrar dados nem links existentes. Mensagens que apontavam para “Backup” ou “Backup e conexões” foram atualizadas, assim como o botão de alertas da aba Contas e o aviso de armazenamento.
+- **Nova organização (`index.html`, CSS):** página com cartão de destaque `#settingsHero` com ícone, título, botão **Instalar app** e cinco atalhos com rolagem suave: Aparência, Fechamento, Navegação, Alertas e Dados e conexões. O conteúdo foi dividido em três grupos: **Preferências do app**, **Alertas** e **Dados e conexões**.
+- **Preferências em duas colunas:** **Aparência** em cartão largo com tema, fontes, paleta de cores e papel de parede em blocos internos; **Fechamento do mês** e **Navegação** lado a lado no desktop com caixas de Matheus/Scarlet, lista de ordem das páginas e cabeçalhos com ícones. No mobile, tudo empilha em uma coluna.
+- **Alertas em coluna única:** o cartão de alertas virou dois blocos full-width, um para app/celular e outro para e-mail diário, com os campos de Matheus/Scarlet e de escopo/outros e-mails em duas colunas internas. O cartão ganhou título mais curto, subtítulo e badge de status.
+- **Dados e conexões:** **Cópia de segurança**, **Sincronização** e **App Fisio da Scarlet** agora ficam em grade responsiva de três colunas no desktop, com cartões de altura igual, ícones, subtítulos e barra de rolagem preservada. A cópia local mantém o botão no rodapé do cartão.
+- **Ajustes de navegação:** `openSettings` agora rola até o topo da página de configurações, e os atalhos usam `data-settings-jump` para rolar até cada bloco. Todos os IDs funcionais foram mantidos: `settingTheme`, `accentSwatches`, `settingStartTab`, `tabOrderList`, `settingDeviceClosingUser`, `settingClosing*`, `billAlertsCard`, `cloudUrlInput`, `fisioSyncConfigCard`, entre outros.
+- **Estilos:** cartões com sombra suave, ícones em quadrados de cor de destaque, cabeçalho com gradiente suave, grupo de atalhos em chips, animação de hover e tratamento específico para tema escuro. A página mantém os botões como chips e a responsividade em 390 px.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v57`; **58/58 testes passando** em `tests/core.test.js`; teste de navegador via Chrome DevTools em desktop e mobile sem erros de console, sem overflow horizontal e com todos os controles antigos funcionais.
+
+### Decisões e armadilhas
+- O rótulo visível mudou, mas o id `backup` foi mantido para preservar a aba inicial, a ordem das páginas, o restante do código e o histórico de preferências.
+- O cartão de alertas foi mantido em coluna única para não deixar um bloco vazio ao lado do formulário de e-mail; os campos de escopo e outros e-mails ficam em uma linha de duas colunas.
+
+---
+
 ## [2027-01-02] - Simulador de investimentos, cotações de ações e fim da sincronização com Maracaju/Faturas (`financas-pwa-v56`)
 
 ### Alterações
