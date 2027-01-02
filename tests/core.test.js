@@ -8,6 +8,7 @@ const C = require('../core.js');
 const B = require('../benefits.js');
 const F = require('../faturas.js');
 const S = require('../fisio.js');
+const Sim = require('../invest-sim.js');
 
 test('parseBRL aceita formatos brasileiros, decimais e rejeita inválidos', () => {
   assert.equal(C.parseBRL('1.234,56'), 123456);
@@ -1387,9 +1388,10 @@ test('Cartões: remove simulados duplicados e impede reaparecimento após exclui
   assert.equal(mergedAgain.state.faturas.simItems.length, 0);
 });
 
-test('Backup instantâneo silencioso, persistência do e-mail ao atualizar e proteção contra auto-import do Faturas', () => {
+test('Backup instantâneo silencioso, persistência do e-mail ao atualizar e remoção da sincronização com Maracaju e Faturas', () => {
   const root = path.resolve(__dirname, '..');
   const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
   // Debounce instantâneo (<= 150ms), flag pendingLocalPush e flush no pagehide/visibilitychange
   assert.match(app, /scheduleCloudSync\(80\)/);
@@ -1399,8 +1401,30 @@ test('Backup instantâneo silencioso, persistência do e-mail ao atualizar e pro
   // Campos de e-mail salvam já no evento input e blur
   assert.match(app, /billAlertEmailScarlet.*el\.addEventListener\('input'/s);
 
-  // syncAllSources em modo silencioso não reimporta Faturas/Maracaju automaticamente
-  assert.match(app, /if\s*\(!silent\s*&&\s*cfg\.faturasUrl\s*&&\s*cfg\.faturasToken\)/);
+  // A sincronização com os apps descontinuados foi removida do código e da tela.
+  assert.doesNotMatch(app, /syncMaracajuSource|syncFaturasSource|syncAllSources|btnPullMaracajuCloud|btnPullFaturasCloud|maracajuUrlInput|faturasUrlInput/);
+  assert.doesNotMatch(html, /Importar do Maracaju|Importar do Faturas|maracajuUrlInput|faturasUrlInput|btnPullMaracajuCloud|btnPullFaturasCloud/);
+  assert.match(app, /cleanupDiscontinuedSourceConfig\(\)/);
+
+  // Os dados já sincronizados continuam no estado e no backup.
+  const imported = C.createEmptyState();
+  const maracaju = C.mergeMaracajuBackupPayload(imported, JSON.stringify({
+    comprasRegistros: [
+      { id: 'nfe_m1', marketName: 'Atacadão', date: '2026-12-12', total: '264,33', paymentMethod: 'va', items: [] }
+    ]
+  }));
+  assert.equal(maracaju.ok, true);
+  const faturas = F.mergeFaturasBackupPayload(maracaju.state, JSON.stringify({
+    extraItems: [{ desc: 'Farmácia Extra', val: 89.9, de: 2, ate: 2 }],
+    purchHist: [{ name: 'Geladeira', cashPrice: 3000, instTot: 3200, maxN: 10, bestN: 10, date: '2026-10-01' }]
+  }));
+  assert.equal(faturas.ok, true);
+  const preserved = C.validateBackupPayload(JSON.stringify(faturas.state));
+  assert.equal(preserved.ok, true);
+  assert.equal(preserved.state.purchases.length, 1);
+  assert.equal(preserved.state.purchases[0].total, 264.33);
+  assert.equal(preserved.state.faturas.extraItems.length, 1);
+  assert.equal(preserved.state.faturas.purchHist.length, 1);
 });
 
 test('Contas e lançamentos: contagem de dias úteis (4º dia útil), receitas e antecipação de sábado/domingo para sexta', () => {
@@ -1948,4 +1972,191 @@ test('Encerramento do mês por usuário: 4º dia útil (07/01/2027), dia fixo se
   assert.equal(backup.ok, true);
   assert.deepEqual(backup.state.monthClosing.matheus, { mode: 'next_business_day', day: 23 });
   assert.deepEqual(backup.state.monthClosing.scarlet, { mode: 'calendar_end', day: 1 });
+});
+
+test('Simulador de investimentos: catálogo de produtos e taxas mensais equivalentes', () => {
+  assert.equal(Sim.PRODUCTS.length, 15);
+  assert.equal(Sim.getProduct('tesouro-selic').label, 'Tesouro Selic');
+  assert.equal(Sim.getProduct('tesouro-renda').incomeMonths, 240);
+  assert.equal(Sim.getProduct('tesouro-educa').incomeMonths, 60);
+  assert.equal(Sim.getProduct('lci').taxKind, 'exempt');
+  assert.equal(Sim.defaultParams('cdb').cdiPercent, 120);
+  assert.equal(Sim.getTaxKind('profit20').label, '20% sobre o lucro');
+  assert.ok(Math.abs(Sim.monthlyRateFromAnnual(12) - (Math.pow(1.12, 1 / 12) - 1)) < 1e-12);
+  assert.equal(Sim.taxRateRegressive(180), 0.225);
+  assert.equal(Sim.taxRateRegressive(181), 0.20);
+  assert.equal(Sim.taxRateRegressive(360), 0.20);
+  assert.equal(Sim.taxRateRegressive(361), 0.175);
+  assert.equal(Sim.taxRateRegressive(721), 0.15);
+});
+
+test('Simulador de investimentos: projeção, CDI, IPCA, isenção, taxa e aportes', () => {
+  const cdbExempt = Sim.simulate({
+    productId: 'cdb',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    cdiAnnual: 10,
+    cdiPercent: 100,
+    feeAnnual: 0,
+    taxKind: 'exempt'
+  });
+  assert.equal(cdbExempt.netFinalCents, 110000);
+  assert.equal(cdbExempt.taxCents, 0);
+
+  const lci = Sim.simulate({
+    productId: 'lci',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    cdiAnnual: 10,
+    cdiPercent: 90,
+    feeAnnual: 0
+  });
+  assert.equal(lci.netFinalCents, 109000);
+  assert.equal(lci.taxCents, 0);
+
+  const ipca = Sim.simulate({
+    productId: 'tesouro-ipca',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    realAnnual: 7,
+    inflationAnnual: 4,
+    feeAnnual: 0,
+    taxKind: 'exempt'
+  });
+  assert.equal(ipca.netFinalCents, 111280);
+  assert.ok(Math.abs(ipca.grossAnnualPct - 11.28) < 1e-9);
+
+  const aportes = Sim.simulate({
+    productId: 'outro',
+    initialCents: 0,
+    monthlyCents: 10000,
+    months: 12,
+    fixedAnnual: 0,
+    feeAnnual: 0,
+    taxKind: 'exempt'
+  });
+  assert.equal(aportes.totalInvestedCents, 120000);
+  assert.equal(aportes.netFinalCents, 120000);
+
+  const comTaxa = Sim.simulate({
+    productId: 'cdb',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    cdiAnnual: 10,
+    cdiPercent: 100,
+    feeAnnual: 1,
+    taxKind: 'exempt'
+  });
+  assert.equal(comTaxa.netFinalCents, 109000);
+  assert.equal(comTaxa.feeCostCents, 1000);
+
+  const regressivo = Sim.simulate({
+    productId: 'cdb',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    cdiAnnual: 10,
+    cdiPercent: 100,
+    feeAnnual: 0,
+    taxKind: 'regressive'
+  });
+  assert.equal(regressivo.netFinalCents, 108250);
+  assert.equal(regressivo.taxCents, 1750);
+});
+
+test('Simulador de investimentos: meta, aporte necessário, comparação e renda de aposentadoria', () => {
+  const semAporte = Sim.requiredMonthlyCents({
+    productId: 'outro',
+    initialCents: 0,
+    monthlyCents: 0,
+    months: 12,
+    fixedAnnual: 0,
+    feeAnnual: 0,
+    taxKind: 'exempt',
+    targetCents: 120000
+  });
+  assert.equal(semAporte, 10000);
+
+  const metaJaCoberta = Sim.requiredMonthlyCents({
+    productId: 'outro',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    fixedAnnual: 0,
+    feeAnnual: 0,
+    taxKind: 'exempt',
+    targetCents: 100000
+  });
+  assert.equal(metaJaCoberta, 0);
+
+  const comparativo = Sim.compare({
+    productId: 'cdb',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    cdiAnnual: 10,
+    cdiPercent: 100,
+    feeAnnual: 0,
+    taxKind: 'exempt'
+  });
+  assert.equal(comparativo.length, 15);
+  assert.equal(comparativo.filter((row) => row.isSelected).length, 1);
+  const rowCdb = comparativo.find((row) => row.product.id === 'cdb');
+  assert.equal(rowCdb.result.netFinalCents, 110000);
+
+  const comparativoComMeta = Sim.compare({
+    productId: 'cdb',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    targetCents: 120000,
+    cdiAnnual: 10,
+    cdiPercent: 100,
+    feeAnnual: 0,
+    taxKind: 'exempt'
+  });
+  assert.equal(comparativoComMeta.length, 15);
+  assert.equal(comparativoComMeta.every((row) => typeof row.requiredMonthlyCents === 'number'), true);
+
+  const renda = Sim.simulate({
+    productId: 'tesouro-renda',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    realAnnual: 7,
+    inflationAnnual: 4,
+    feeAnnual: 0,
+    taxKind: 'exempt'
+  });
+  assert.ok(renda.income);
+  assert.equal(renda.income.months, 240);
+  assert.ok(renda.income.firstCents > renda.income.realCents);
+  assert.equal(Sim.getProduct('tesouro-educa').incomeMonths, 60);
+  assert.equal(Sim.monthsBetweenDates('2027-01-02', '2032-01-02'), 60);
+  assert.equal(Sim.monthsBetweenDates('2032-01-02', '2027-01-02'), 0);
+});
+
+test('Simulador de investimentos substitui a sub-aba Metas e usa as cotações existentes', () => {
+  const root = path.resolve(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+
+  assert.match(html, /id="goalsSub-simulador"/);
+  assert.doesNotMatch(html, /id="goalsSub-metas"/);
+  assert.match(html, /data-goals-subtab="simulador"/);
+  assert.match(html, /Simulação de Investimentos/);
+  assert.match(html, /<script src="\.\/invest-sim\.js"><\/script>/);
+  assert.doesNotMatch(html, /id="btnOpenNewGoal"/);
+  assert.match(app, /function renderSimulator\(/);
+  assert.match(app, /function syncSimStateFromForm\(/);
+  assert.match(app, /function fetchQuotesForTickers\(/);
+  assert.doesNotMatch(app, /btnOpenNewGoal/);
+  assert.match(app, /ui\.goalsSubTab = 'simulador'/);
+  assert.match(sw, /financas-pwa-v56/);
+  assert.match(sw, /\.\/invest-sim\.js/);
 });

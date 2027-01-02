@@ -1486,6 +1486,81 @@
     .quick-action-chevron { font-size: 20px; line-height: 1; color: var(--muted); opacity: 0.65; flex-shrink: 0; }
     .quick-action-btn.primary .quick-action-chevron { color: var(--accent-text); opacity: 0.9; }
 
+    /* Simulador de investimentos */
+    .sim-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .sim-layout > * { min-width: 0; }
+    .sim-layout .chip-select.chip-select-many .chip-select-row { max-height: none; overflow-y: visible; }
+    .sim-result-shell { margin-bottom: 0; }
+    .sim-result-shell .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sim-quote-box {
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      background: var(--bg);
+    }
+    .sim-quote-price { font-size: 18px; font-weight: 700; color: var(--text); line-height: 1.3; }
+    .sim-quote-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .sim-compare-wrap { overflow-x: auto; margin-top: 4px; }
+    .sim-compare-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 560px; }
+    .sim-compare-table th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      padding: 8px 8px;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .sim-compare-table td {
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--line-soft);
+      vertical-align: middle;
+    }
+    .sim-compare-table tr.is-selected { background: var(--accent-soft); }
+    .sim-compare-table tr:last-child td { border-bottom: 0; }
+    .sim-compare-prod { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sim-compare-prod strong { color: var(--text); }
+    .sim-compare-sub { margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .sim-selected-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .sim-use-btn { margin-top: 5px; }
+    .sim-comparison-note { margin-top: 8px; }
+    .sim-method-card summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sim-method-card summary::-webkit-details-marker { display: none; }
+    .sim-method-card summary::after { content: '▾'; color: var(--muted); }
+    .sim-method-card[open] summary::after { content: '▴'; }
+    #simTargetInfo { border-color: var(--accent); background: var(--accent-soft); }
+    #simIncomeCard { border-color: var(--green-fg); background: var(--green-bg); color: var(--green-fg); }
+    @media (max-width: 900px) {
+      .sim-layout { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 380px) {
+      .sim-result-shell .kpi-grid { grid-template-columns: 1fr; }
+    }
+
     :root[data-theme="dark"] .storage-banner { background: var(--orange-bg); border-color: var(--orange-fg); color: var(--orange-fg); }
     :root[data-theme="dark"] .toast { background: var(--surface); color: var(--text); border: 1px solid var(--line); }
     :root[data-theme="dark"] .cal-cell.weekend { background: #1B1512; }
@@ -1750,49 +1825,183 @@
           <div class="top-row">
             <div>
               <h1 class="page-title serif">Metas</h1>
-              <div id="goalsSubtitle" class="page-sub">Acompanhe objetivos, ritmo atual e histórico de aportes</div>
+              <div id="goalsSubtitle" class="page-sub">Simule e compare investimentos para os seus objetivos</div>
             </div>
-            <div class="owner-pills" role="tablist" aria-label="Visão de metas">
-              <button type="button" class="pill-btn active" data-goals-subtab="metas">Metas</button>
+            <div class="owner-pills" role="tablist" aria-label="Visão de investimentos">
+              <button type="button" class="pill-btn active" data-goals-subtab="simulador">Simulação de Investimentos</button>
               <button type="button" class="pill-btn" data-goals-subtab="investimentos">Investimentos</button>
             </div>
           </div>
 
-          <div id="goalsSub-metas">
+          <div id="goalsSub-simulador">
             <div class="subtab-actions">
-              <h2 class="card-title serif" style="margin:0;">Minhas metas</h2>
-              <button type="button" class="btn" id="btnOpenNewGoal">Nova meta</button>
-            </div>
-            <div class="card mi-filter-card" id="goalsFiltersCard">
-              <div class="mi-toolbar">
-                <div class="mi-owner-seg" role="group" aria-label="Filtrar metas por titular">
-                  <button type="button" class="mi-chip active" data-goal-filter-owner="todos">Todos</button>
-                  <button type="button" class="mi-chip" data-goal-filter-owner="casal">Casal</button>
-                  <button type="button" class="mi-chip" data-goal-filter-owner="matheus">Matheus</button>
-                  <button type="button" class="mi-chip" data-goal-filter-owner="scarlet">Scarlet</button>
-                </div>
-                <input id="goalsSearchInput" class="input mi-search-input" type="search" placeholder="Buscar meta…">
-                <button type="button" class="mi-filter-toggle" id="btnToggleGoalsFilters" aria-expanded="false">Filtros ▾</button>
+              <h2 class="card-title serif" style="margin:0;">Simulação de investimentos</h2>
+              <div class="header-actions">
+                <button type="button" class="btn-ghost" id="btnSimRefreshQuotes">↻ Atualizar cotações</button>
+                <button type="button" class="btn-ghost" id="btnSimReset">Restaurar padrões</button>
               </div>
-              <div id="goalsActiveTags" class="mi-active-tags hidden"></div>
-              <div id="goalsFiltersDrawer" class="mi-filter-drawer hidden">
-                <div class="mi-filter-row" role="group" aria-label="Filtrar metas por situação">
-                  <span class="mi-filter-lbl">Situação</span>
-                  <div class="mi-filter-chips">
-                    <button type="button" class="mi-chip active" data-goal-filter-status="all">Todas</button>
-                    <button type="button" class="mi-chip" data-goal-filter-status="active">Em andamento</button>
-                    <button type="button" class="mi-chip" data-goal-filter-status="done">Concluídas</button>
+            </div>
+
+            <div class="sim-layout">
+              <div class="card" id="simFormCard">
+                <div class="field">
+                  <label for="simProduct">Produto</label>
+                  <select id="simProduct" class="select"></select>
+                </div>
+                <div id="simProductInfo" class="goal-insight"></div>
+
+                <div class="seg-row">
+                  <div class="field">
+                    <label for="simInitial">Valor inicial</label>
+                    <input id="simInitial" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="simMonthly">Aporte mensal</label>
+                    <input id="simMonthly" class="input" type="text" inputmode="decimal" placeholder="0,00" autocomplete="off">
                   </div>
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <div id="goalsFilterInfo" class="page-sub" style="margin:0;"></div>
-                  <button type="button" class="btn-sm hidden" id="btnClearGoalsFilters">Limpar filtros</button>
+
+                <div class="seg-row">
+                  <div class="field">
+                    <label for="simEndDate" id="simEndDateLabel">Data final</label>
+                    <input id="simEndDate" class="input" type="date">
+                  </div>
+                  <div class="field">
+                    <label for="simTarget">Meta de valor final</label>
+                    <input id="simTarget" class="input" type="text" inputmode="decimal" placeholder="Opcional" autocomplete="off">
+                  </div>
+                </div>
+                <div id="simPeriodHint" class="page-sub" style="margin-top:-4px;margin-bottom:10px;"></div>
+
+                <div id="simRateSelicWrap" class="field">
+                  <label for="simSelicAnnual">Selic ao ano</label>
+                  <input id="simSelicAnnual" class="input" type="text" inputmode="decimal" value="13,75" autocomplete="off">
+                </div>
+                <div id="simRatePrefixadoWrap" class="field hidden">
+                  <label for="simFixedAnnual">Taxa prefixada ao ano</label>
+                  <input id="simFixedAnnual" class="input" type="text" inputmode="decimal" value="14,07" autocomplete="off">
+                </div>
+                <div id="simRateIpcaWrap" class="seg-row hidden">
+                  <div class="field">
+                    <label for="simInflationAnnual">IPCA ao ano</label>
+                    <input id="simInflationAnnual" class="input" type="text" inputmode="decimal" value="4,00" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="simRealAnnual">Juros reais ao ano</label>
+                    <input id="simRealAnnual" class="input" type="text" inputmode="decimal" value="7,15" autocomplete="off">
+                  </div>
+                </div>
+                <div id="simRateCdiWrap" class="seg-row hidden">
+                  <div class="field">
+                    <label for="simCdiAnnual">CDI ao ano</label>
+                    <input id="simCdiAnnual" class="input" type="text" inputmode="decimal" value="13,75" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="simCdiPercent">% do CDI</label>
+                    <input id="simCdiPercent" class="input" type="text" inputmode="decimal" value="120" autocomplete="off">
+                  </div>
+                </div>
+                <div id="simRateVariableWrap" class="field hidden">
+                  <label for="simVariableAnnual">Rentabilidade esperada ao ano</label>
+                  <input id="simVariableAnnual" class="input" type="text" inputmode="decimal" value="12,00" autocomplete="off">
+                </div>
+
+                <div class="seg-row">
+                  <div class="field">
+                    <label for="simFeeAnnual">Custódia/administração ao ano</label>
+                    <input id="simFeeAnnual" class="input" type="text" inputmode="decimal" value="0,20" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="simTaxKind">Tributação</label>
+                    <select id="simTaxKind" class="select">
+                      <option value="regressive">IR regressivo</option>
+                      <option value="exempt">Isento</option>
+                      <option value="profit15">15% sobre o lucro</option>
+                      <option value="profit20">20% sobre o lucro</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="simVariableFields" class="sim-quote-box hidden">
+                  <div class="field">
+                    <label for="simTicker">Ticker da bolsa</label>
+                    <input id="simTicker" class="input" type="text" maxlength="20" list="simTickerList" placeholder="Ex.: PETR4, MXRF11, IVVB11" autocomplete="off" autocapitalize="characters">
+                    <datalist id="simTickerList"></datalist>
+                  </div>
+                  <div class="seg-row">
+                    <div class="field">
+                      <label for="simQuantity">Quantidade</label>
+                      <input id="simQuantity" class="input" type="text" inputmode="decimal" placeholder="Ex.: 100" autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label>Cotação atual</label>
+                      <div id="simQuotePrice" class="sim-quote-price">—</div>
+                    </div>
+                  </div>
+                  <div id="simQuoteMeta" class="page-sub" style="margin:0 0 8px;"></div>
+                  <div class="sim-quote-actions">
+                    <button type="button" class="btn-sm" id="btnSimFetchQuote">Buscar cotação</button>
+                    <button type="button" class="btn-sm" id="btnSimUseQuote">Usar no valor inicial</button>
+                  </div>
+                </div>
+
+                <div id="simFormError" class="status-msg err hidden"></div>
+              </div>
+
+              <div id="simResultShell" class="summary-shell sim-result-shell hidden">
+                <div class="hero-free">
+                  <div class="hero-label">Valor final líquido</div>
+                  <div id="simResultValue" class="hero-value serif">R$ 0,00</div>
+                  <div id="simResultSub" class="hero-daily"></div>
+                </div>
+                <div class="kpi-grid">
+                  <div class="kpi-card orange">
+                    <div class="kpi-lbl">Total investido</div>
+                    <div id="simInvestedTotal" class="kpi-val serif">R$ 0,00</div>
+                    <div class="kpi-sub">Valor inicial + aportes</div>
+                  </div>
+                  <div class="kpi-card green" id="simProfitCard">
+                    <div class="kpi-lbl">Rendimento líquido</div>
+                    <div id="simNetProfit" class="kpi-val serif">R$ 0,00</div>
+                    <div class="kpi-sub">Após IR e custódia</div>
+                  </div>
+                  <div class="kpi-card yellow">
+                    <div class="kpi-lbl">IR estimado</div>
+                    <div id="simTaxTotal" class="kpi-val serif">R$ 0,00</div>
+                    <div id="simTaxLabel" class="kpi-sub">Regressivo por aporte</div>
+                  </div>
+                  <div class="kpi-card neutral">
+                    <div class="kpi-lbl">Taxa líquida</div>
+                    <div id="simNetAnnual" class="kpi-val serif">0,00% a.a.</div>
+                    <div class="kpi-sub">Já descontada a custódia</div>
+                  </div>
                 </div>
               </div>
             </div>
-            <div id="goalsSummaryShell" class="summary-shell hidden"></div>
-            <div id="goalsChartsBox" class="mi-charts-grid hidden"></div>
-            <div id="goalsList"></div>
+
+            <div id="simTargetInfo" class="goal-insight hidden"></div>
+            <div id="simIncomeCard" class="goal-insight hidden"></div>
+
+            <div class="card" id="simComparisonCard">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title serif">Comparativo entre produtos</h2>
+                  <div class="page-sub">Mesmo valor inicial, aporte, prazo e meta. A linha do produto selecionado usa as taxas editadas.</div>
+                </div>
+              </div>
+              <div id="simComparisonWrap" class="sim-compare-wrap"></div>
+              <div class="page-sub sim-comparison-note">Taxas de referência editáveis. Clique em Usar para carregar um produto na simulação.</div>
+            </div>
+
+            <details class="card sim-method-card">
+              <summary class="card-title serif">Como o cálculo é feito</summary>
+              <div class="goal-insight" style="margin-top:10px;">
+                Juros compostos com taxa mensal equivalente, aportes no início do mês, IR regressivo por aporte, custódia descontada da taxa e renda estimada como anuidade real para Tesouro RendA+ e Tesouro Educa+. A renda é bruta, sem o IR da fase de recebimento. Não são considerados o IOF de resgate em menos de 30 dias nem a isenção de vendas de ações até R$ 20 mil por mês.
+              </div>
+              <div class="goal-insight">
+                Taxas iniciais de referência: planilha 001. Tesouros e Tesouro Direto. Elas são editáveis, assim como o prazo, a custódia e a tributação. Confira as condições atuais antes de investir.
+              </div>
+            </details>
           </div>
 
           <div id="goalsSub-investimentos" class="hidden">
@@ -2502,7 +2711,7 @@
               <h2 class="card-title serif">Cópia de segurança</h2>
             </div>
             <p class="page-sub" style="margin-top:0;">
-              Copia lançamentos, orçamentos, metas e investimentos para a área de transferência. Tokens de nuvem nunca entram nesta cópia.
+              Copia lançamentos, orçamentos, metas, investimentos e os dados já importados do Maracaju e Faturas. Tokens de nuvem nunca entram nesta cópia.
             </p>
             <button type="button" class="btn" id="btnCopyBackup">Copiar dados para a área de transferência</button>
             <div id="copyStatus" class="status-msg ok hidden"></div>
@@ -2537,44 +2746,6 @@
             <p class="page-sub" style="margin-bottom:0;">
               Para backups mais rápidos, publique a versão atual de <code>apps_script.gs</code>.
             </p>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2 class="card-title serif">Importar do Maracaju</h2>
-            </div>
-            <p class="page-sub" style="margin-top:0;">
-              Traz as notas fiscais e os saldos de VA/VR da planilha do Maracaju sem apagar seus lançamentos do Finanças.
-            </p>
-            <div class="field">
-              <label for="maracajuUrlInput">URL do Apps Script do Maracaju</label>
-              <input id="maracajuUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
-            </div>
-            <div class="field">
-              <label for="maracajuTokenInput">Token do Maracaju</label>
-              <input id="maracajuTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token configurado no script">
-            </div>
-            <button type="button" class="btn" id="btnPullMaracajuCloud" style="width:100%;margin-bottom:4px;">Sincronizar Maracaju</button>
-            <div id="maracajuImportStatus" class="status-msg hidden"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2 class="card-title serif">Importar do Faturas</h2>
-            </div>
-            <p class="page-sub" style="margin-top:0;">
-              Traz compras extras, simulações, histórico e regras de categorização da planilha do Faturas.
-            </p>
-            <div class="field">
-              <label for="faturasUrlInput">URL do Apps Script do Faturas</label>
-              <input id="faturasUrlInput" class="input" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
-            </div>
-            <div class="field">
-              <label for="faturasTokenInput">Token do Faturas</label>
-              <input id="faturasTokenInput" class="input" type="password" autocomplete="off" placeholder="Cole o token configurado no script">
-            </div>
-            <button type="button" class="btn" id="btnPullFaturasCloud" style="width:100%;margin-bottom:4px;">Sincronizar Faturas</button>
-            <div id="faturasImportStatus" class="status-msg hidden"></div>
           </div>
 
           <div class="card" id="fisioSyncConfigCard">
@@ -3561,6 +3732,7 @@
   <script src="./benefits.js"></script>
   <script src="./faturas.js"></script>
   <script src="./fisio.js"></script>
+  <script src="./invest-sim.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

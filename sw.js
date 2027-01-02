@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financas-pwa-v55';
+const CACHE_NAME = 'financas-pwa-v56';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const STATIC_ASSETS = [
   './benefits.js',
   './faturas.js',
   './fisio.js',
+  './invest-sim.js',
   './app.js',
   './manifest.json',
   './icons/favicon.svg',

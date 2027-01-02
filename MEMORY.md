@@ -4,7 +4,27 @@
 - **GitHub Pages:** `https://matheusdochapeu-hub.github.io/Financas/`
 - **Planilha Backup Google Sheets:** `https://docs.google.com/spreadsheets/d/1n0J0Q9HsaZ4mWJvzxYyPyGlBdwQk1sjpifKx4TdhqG8/edit`
 - **Web App Apps Script atual:** `https://script.google.com/macros/s/AKfycbw44zgeWxGh7O1zFBpTfqLYrxs8oJBC4s__n6d0Ysze1l2gGF36YN3TejxLJGk_SAUHmQ/exec`
-- **Arquivos principais:** `index.html`, `app.js`, `core.js`, `benefits.js`, `faturas.js`, `fisio.js`, `sw.js`, `apps_script.gs`, `tests/core.test.js`
+- **Arquivos principais:** `index.html`, `app.js`, `core.js`, `benefits.js`, `faturas.js`, `fisio.js`, `invest-sim.js`, `sw.js`, `apps_script.gs`, `tests/core.test.js`
+
+---
+
+## [2027-01-02] - Simulador de investimentos, cotações de ações e fim da sincronização com Maracaju/Faturas (`financas-pwa-v56`)
+
+### Alterações
+- **Novo motor `invest-sim.js`:** catálogo com 15 produtos: Tesouro Reserva, Tesouro Selic, Tesouro Prefixado, Tesouro IPCA+, Tesouro Educa+, Tesouro RendA+, CDB, LCI, LCA, Ações, FIIs, Fundos, Cripto, Poupança e Outro. Calcula valor inicial + aportes mensais no início do mês, taxa mensal equivalente, IPCA + juros reais, percentual do CDI, custódia/administração, IR regressivo por aporte e IR fixo de 15% ou 20% sobre o lucro. Também calcula o aporte necessário para uma meta por busca binária e a renda mensal estimada de Educa+ (60 parcelas) e RendA+ (240 parcelas) por anuidade real.
+- **Sub-aba `Metas › Simulação de Investimentos` (`index.html`, `app.js`):** a antiga sub-aba de metas foi substituída. A sub-aba **Investimentos** continua ao lado. O simulador tem produto em botões, valor inicial, aporte, data final/data de conversão, meta opcional, taxas editáveis, custódia, tributação, comparativo dos 15 produtos, renda estimada, IR estimado, custódia estimada, taxa líquida, persistência local dos últimos dados e reprodução do cálculo com IR regressivo e taxa líquida. O FAB fica oculto no simulador e continua abrindo novo investimento na carteira. A navegação principal **Metas** abre o simulador; a carteira fica acessível pelo botão **Investimentos**.
+- **Cotações de ações:** o simulador usa a lista pública `data/quotes.json` e também as cotações dos ativos da carteira. O campo de ticker tem autocomplete, mostra preço, variação, data e fonte, permite busca ao vivo via Apps Script com fallback para o arquivo público, e o botão **Usar no valor inicial** multiplica quantidade × cotação. Foi corrigida a conversão de preço em reais para centavos no simulador.
+- **Dados antigos preservados:** a tela e os dados de metas antigas deixam de ser editáveis, mas permanecem em `state.goals`, no backup e nas integrações históricas de gráficos/relatórios. Nenhum dado sincronizado foi apagado.
+- **Fim das integrações Maracaju e Faturas (`app.js`, `index.html`):** removidos os cards de importação, os campos de URL/token, os listeners, as funções de sincronização e as limpezas de configuração antiga. As chaves `maracajuUrl`, `maracajuToken`, `faturasUrl` e `faturasToken` são removidas do `financas_ms_cloud_v1` ao abrir, preservando a sincronização principal e o App Fisio da Scarlet. Os dados já importados de compras, VA/VR, faturas, extras e histórico continuam no estado e na cópia de segurança.
+- **Textos e documentação:** README e textos da aba Backup atualizados para refletir a descontinuação. O teste de backup agora verifica que os dados do Maracaju e do Faturas sobrevivem ao ciclo de validação/restauração.
+- **Cache & Testes:** `sw.js` atualizado para `financas-pwa-v56` com `./invest-sim.js`; **57/57 testes passando** em `tests/core.test.js`; teste de navegador via Chrome DevTools em desktop e mobile, sem erros de console e sem overflow horizontal. Cotações PETR4 de teste: R$ 41,80, posição de 100 ações = R$ 4.180,00.
+
+### Decisões e armadilhas
+- A sub-aba principal passou a ser **Simulação de Investimentos**, mas o rótulo da aba principal continua **Metas**.
+- A taxa de custódia padrão dos títulos do Tesouro é 0,20% ao ano, editável; o IOF de resgate em menos de 30 dias e a isenção de vendas de ações até R$ 20 mil/mês não são considerados.
+- A renda de RendA+/Educa+ é bruta, sem IR da fase de recebimento.
+- O preço das cotações pode vir em reais ou em centavos; o normalizador do simulador agora trata os dois formatos.
+- A navegação lateral **Metas** força a sub-aba do simulador; o link de carteira é o botão **Investimentos**.
 
 ---
 

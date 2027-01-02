@@ -5,9 +5,12 @@
   const B = window.FinancasBenefits;
   const F = window.FinancasFaturas;
   const S = window.FinancasFisio;
+  const IS = window.FinancasInvest;
   const DATA_KEY = 'financas_ms_data_v1';
   const CLOUD_KEY = 'financas_ms_cloud_v1';
   const UI_KEY = 'financas_ms_ui_v1';
+  const SIM_KEY = 'financas_ms_sim_v1';
+  const SIM_QUOTES_KEY = 'financas_ms_sim_quotes_v1';
   const WALLPAPER_KEY = 'financas_ms_wallpaper_v1';
   const BILL_NOTIF_KEY = 'financas_bill_notif_last_v1';
   const DEFAULT_ACCENT = '#B5542E';
@@ -128,7 +131,14 @@
     fisioSyncing: false,
     fisioError: '',
     faturaSubTab: 'faturas',
-    goalsSubTab: 'metas',
+    goalsSubTab: 'simulador',
+    sim: null,
+    simQuotes: null,
+    simQuotesLoading: false,
+    simQuotesFetched: false,
+    simQuotesError: '',
+    simQuoteFetching: false,
+    simFormReady: false,
     goalsOwnerFilter: 'todos',
     goalsStatusFilter: 'all',
     goalsSearch: '',
@@ -170,11 +180,13 @@
   };
 
   let state = loadState();
+  let simCalcTimer = null;
   {
     const prefs = loadUiPrefs();
     if (prefs && typeof prefs.hideValues === 'boolean') ui.hideValues = prefs.hideValues;
     if (prefs && typeof prefs.faturaSubTab === 'string' && ['faturas', 'calc'].includes(prefs.faturaSubTab)) ui.faturaSubTab = prefs.faturaSubTab;
-    if (prefs && typeof prefs.goalsSubTab === 'string' && ['metas', 'investimentos'].includes(prefs.goalsSubTab)) ui.goalsSubTab = prefs.goalsSubTab;
+    if (prefs && prefs.goalsSubTab === 'metas') ui.goalsSubTab = 'simulador';
+    else if (prefs && ['simulador', 'investimentos'].includes(prefs.goalsSubTab)) ui.goalsSubTab = prefs.goalsSubTab;
     if (prefs && typeof prefs.gastosFiltersCollapsed === 'boolean') ui.gastosFiltersCollapsed = prefs.gastosFiltersCollapsed;
     else if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 899px)').matches) ui.gastosFiltersCollapsed = true;
     if (prefs && ([1, 3, 6, 12].includes(prefs.reportMonths) || prefs.reportMonths === 'ytd')) ui.reportMonths = prefs.reportMonths;
@@ -192,6 +204,9 @@
       if (isWallpaperValue(savedWallpaper)) ui.wallpaper = savedWallpaper;
     } catch (_) {}
   }
+  ui.sim = loadSimPrefs();
+  ui.simQuotes = loadSimQuotesCache();
+  cleanupDiscontinuedSourceConfig();
   ui.tab = DEFAULT_TAB_ORDER.includes(ui.startTab) ? ui.startTab : 'inicio';
   C.setHideValues(ui.hideValues);
   if (B) B.setHideValues(ui.hideValues);
@@ -286,6 +301,152 @@
       }));
     } catch {
       // Preferência visual; não bloqueia o app.
+    }
+  }
+
+  function defaultSimEndDate() {
+    const dt = new Date();
+    dt.setFullYear(dt.getFullYear() + 5);
+    return C.localDateISO(dt);
+  }
+
+  function defaultSimInputs() {
+    const base = IS ? IS.defaultParams('tesouro-selic') : {
+      productId: 'tesouro-selic',
+      initialCents: 0,
+      monthlyCents: 50000,
+      targetCents: 0,
+      selicAnnual: 13.75,
+      cdiAnnual: 13.75,
+      cdiPercent: 100,
+      fixedAnnual: 10,
+      realAnnual: 7.15,
+      inflationAnnual: 4,
+      variableAnnual: 10,
+      feeAnnual: 0.2,
+      taxKind: 'regressive',
+      ticker: '',
+      quantity: 0
+    };
+    return { ...base, endDate: defaultSimEndDate() };
+  }
+
+  function loadSimPrefs() {
+    const fallback = defaultSimInputs();
+    try {
+      const raw = localStorage.getItem(SIM_KEY);
+      if (!raw) return fallback;
+      const saved = C.stripProto(JSON.parse(raw));
+      if (!saved || typeof saved !== 'object') return fallback;
+      const out = { ...fallback };
+      if (IS) {
+        const product = IS.getProduct(saved.productId);
+        if (product) out.productId = product.id;
+      }
+      ['initialCents', 'monthlyCents', 'targetCents', 'quantity'].forEach((key) => {
+        const n = Number(saved[key]);
+        if (Number.isFinite(n) && n >= 0) out[key] = key === 'quantity' ? n : Math.round(n);
+      });
+      ['selicAnnual', 'cdiAnnual', 'cdiPercent', 'fixedAnnual', 'realAnnual', 'inflationAnnual', 'variableAnnual', 'feeAnnual'].forEach((key) => {
+        const n = Number(saved[key]);
+        if (Number.isFinite(n)) out[key] = n;
+      });
+      if (['regressive', 'exempt', 'profit15', 'profit20'].includes(saved.taxKind)) out.taxKind = saved.taxKind;
+      if (typeof saved.endDate === 'string' && C.isValidDateISO(saved.endDate) && saved.endDate > C.localDateISO(new Date())) {
+        out.endDate = saved.endDate;
+      }
+      if (typeof saved.ticker === 'string') out.ticker = C.normalizeTicker(saved.ticker).slice(0, 20);
+      return out;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveSimPrefs() {
+    if (!ui.sim) return;
+    try {
+      localStorage.setItem(SIM_KEY, JSON.stringify(ui.sim));
+    } catch {
+      // Preferência local; não bloqueia o simulador.
+    }
+  }
+
+  function simMoneyInputValue(cents) {
+    return ((Number(cents) || 0) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function simRateInputValue(value) {
+    return (Number(value) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function parseSimMoney(raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text) return 0;
+    const compact = text.replace(/R\$\s*/gi, '').replace(/\s+/g, '');
+    if (/^0(?:[.,]0+)?$/.test(compact)) return 0;
+    return C.parseBRL(compact);
+  }
+
+  function parseSimNumber(raw, fallback) {
+    const text = String(raw == null ? '' : raw).trim().replace(/\s+/g, '').replace(/%/g, '');
+    if (!text) return fallback;
+    const normalized = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text;
+    const n = Number(normalized);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function parseSimQuantity(raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text) return 0;
+    const compact = text.replace(/\s+/g, '');
+    if (/^0(?:[.,]0+)?$/.test(compact)) return 0;
+    const cents = C.parseBRL(compact);
+    if (cents === null) return null;
+    const qty = cents / 100;
+    if (qty < 0 || qty > 1000000000) return null;
+    return Math.round(qty * 100) / 100;
+  }
+
+  function loadSimQuotesCache() {
+    try {
+      const raw = localStorage.getItem(SIM_QUOTES_KEY);
+      if (!raw) return { quotes: {}, updatedAt: '', source: '' };
+      const parsed = C.stripProto(JSON.parse(raw));
+      if (!parsed || typeof parsed !== 'object' || !parsed.quotes || typeof parsed.quotes !== 'object') {
+        return { quotes: {}, updatedAt: '', source: '' };
+      }
+      const quotes = {};
+      Object.entries(parsed.quotes).forEach(([ticker, quote]) => {
+        const tk = C.normalizeTicker(ticker);
+        if (!tk || !quote || !(Number(quote.priceCents) > 0)) return;
+        quotes[tk] = {
+          ticker: tk,
+          priceCents: Math.round(Number(quote.priceCents)),
+          changePct: Number.isFinite(Number(quote.changePct)) ? Number(quote.changePct) : null,
+          updatedAt: String(quote.updatedAt || ''),
+          source: String(quote.source || '')
+        };
+      });
+      return {
+        quotes,
+        updatedAt: String(parsed.updatedAt || ''),
+        source: String(parsed.source || '')
+      };
+    } catch {
+      return { quotes: {}, updatedAt: '', source: '' };
+    }
+  }
+
+  function saveSimQuotesCache(store) {
+    if (!store || !store.quotes) return;
+    try {
+      localStorage.setItem(SIM_QUOTES_KEY, JSON.stringify({
+        quotes: store.quotes,
+        updatedAt: store.updatedAt || '',
+        source: store.source || ''
+      }));
+    } catch {
+      // Cache local de cotações; o simulador continua com o que estiver em memória.
     }
   }
 
@@ -732,6 +893,24 @@
     renderBillAlerts();
     const card = document.getElementById('billAlertsCard');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function cleanupDiscontinuedSourceConfig() {
+    try {
+      const raw = localStorage.getItem(CLOUD_KEY);
+      if (!raw) return;
+      const cfg = C.stripProto(JSON.parse(raw));
+      let changed = false;
+      ['maracajuUrl', 'maracajuToken', 'faturasUrl', 'faturasToken'].forEach((key) => {
+        if (Object.prototype.hasOwnProperty.call(cfg, key)) {
+          delete cfg[key];
+          changed = true;
+        }
+      });
+      if (changed) localStorage.setItem(CLOUD_KEY, JSON.stringify(cfg));
+    } catch {
+      // Configuração antiga; os dados do app permanecem intactos.
+    }
   }
 
   function loadCloudConfig() {
@@ -1959,11 +2138,11 @@
   }
 
   function renderGoalsView() {
-    const sub = ui.goalsSubTab === 'investimentos' ? 'investimentos' : 'metas';
+    const sub = ui.goalsSubTab === 'investimentos' ? 'investimentos' : 'simulador';
     document.querySelectorAll('[data-goals-subtab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.goalsSubtab === sub);
     });
-    ['metas', 'investimentos'].forEach((key) => {
+    ['simulador', 'investimentos'].forEach((key) => {
       const el = document.getElementById(`goalsSub-${key}`);
       if (el) el.classList.toggle('hidden', sub !== key);
     });
@@ -1971,10 +2150,691 @@
     if (subtitle) {
       subtitle.textContent = sub === 'investimentos'
         ? 'Acompanhe CDBs, Tesouro Direto, ações e metas específicas'
-        : 'Acompanhe objetivos, ritmo atual e histórico de aportes';
+        : 'Simule e compare investimentos para os seus objetivos';
     }
     if (sub === 'investimentos') renderInvestments();
-    else renderGoals();
+    else renderSimulator();
+  }
+
+  function simPct(value) {
+    return (Number(value) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
+  }
+
+  function scheduleSimResults(delay) {
+    if (simCalcTimer) clearTimeout(simCalcTimer);
+    simCalcTimer = setTimeout(() => {
+      simCalcTimer = null;
+      renderSimulationResults();
+    }, typeof delay === 'number' ? delay : 120);
+  }
+
+  function simShowError(message) {
+    const el = document.getElementById('simFormError');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'status-msg err';
+  }
+
+  function simHideError() {
+    const el = document.getElementById('simFormError');
+    if (!el) return;
+    el.textContent = '';
+    el.className = 'status-msg err hidden';
+  }
+
+  function updateSimPeriodHint(endDate, months) {
+    const el = document.getElementById('simPeriodHint');
+    if (!el) return;
+    if (!C.isValidDateISO(endDate)) {
+      el.textContent = 'Informe uma data futura para calcular o prazo.';
+      return;
+    }
+    if (!months || months < 1) {
+      el.textContent = 'Informe uma data futura para calcular o prazo.';
+      return;
+    }
+    el.textContent = `Prazo de ${months} ${months === 1 ? 'mês' : 'meses'} até ${C.formatDateBR(endDate)}.`;
+  }
+
+  function populateSimProducts() {
+    if (!IS) return;
+    const select = document.getElementById('simProduct');
+    if (!select) return;
+    if (!select.options.length) {
+      IS.PRODUCTS.forEach((product) => {
+        const option = document.createElement('option');
+        option.value = product.id;
+        option.textContent = `${product.icon} ${product.label}`;
+        select.appendChild(option);
+      });
+      if (select.__chipRow) rebuildChipSelect(select);
+    }
+    const current = IS.getProduct(ui.sim && ui.sim.productId).id;
+    select.value = current;
+    syncChipSelect(select);
+  }
+
+  function syncSimFormFromState() {
+    if (!IS) return;
+    const stateValues = ui.sim || defaultSimInputs();
+    populateSimProducts();
+    const select = document.getElementById('simProduct');
+    if (select) {
+      select.value = IS.getProduct(stateValues.productId).id;
+      syncChipSelect(select);
+    }
+    const setValue = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.value = value;
+    };
+    setValue('simInitial', simMoneyInputValue(stateValues.initialCents));
+    setValue('simMonthly', simMoneyInputValue(stateValues.monthlyCents));
+    setValue('simTarget', stateValues.targetCents > 0 ? simMoneyInputValue(stateValues.targetCents) : '');
+    setValue('simEndDate', stateValues.endDate || defaultSimEndDate());
+    setValue('simSelicAnnual', simRateInputValue(stateValues.selicAnnual));
+    setValue('simFixedAnnual', simRateInputValue(stateValues.fixedAnnual));
+    setValue('simInflationAnnual', simRateInputValue(stateValues.inflationAnnual));
+    setValue('simRealAnnual', simRateInputValue(stateValues.realAnnual));
+    setValue('simCdiAnnual', simRateInputValue(stateValues.cdiAnnual));
+    setValue('simCdiPercent', simRateInputValue(stateValues.cdiPercent));
+    setValue('simVariableAnnual', simRateInputValue(stateValues.variableAnnual));
+    setValue('simFeeAnnual', simRateInputValue(stateValues.feeAnnual));
+    setValue('simTicker', stateValues.ticker || '');
+    setValue('simQuantity', stateValues.quantity > 0 ? String(stateValues.quantity) : '');
+    const taxSelect = document.getElementById('simTaxKind');
+    if (taxSelect) {
+      taxSelect.value = stateValues.taxKind || 'regressive';
+      syncChipSelect(taxSelect);
+    }
+    updateSimPeriodHint(stateValues.endDate, IS.monthsBetweenDates(C.localDateISO(new Date()), stateValues.endDate || ''));
+  }
+
+  function renderSimProductInfo(product) {
+    const box = document.getElementById('simProductInfo');
+    if (!box) return;
+    const taxLabel = IS.getTaxKind(product.taxKind).label;
+    const feeLine = product.feeAnnualPct > 0
+      ? `Custódia inicial de referência: ${simPct(product.feeAnnualPct)} ao ano.`
+      : 'Sem custódia inicial de referência.';
+    box.innerHTML = `
+      <div><strong>${C.escapeHtml(product.icon)} ${C.escapeHtml(product.label)}</strong> <span class="page-sub">· ${C.escapeHtml(product.group)}</span></div>
+      <div class="page-sub">${C.escapeHtml(product.description)}</div>
+      <div class="page-sub">Tributação inicial: ${C.escapeHtml(taxLabel)}. ${C.escapeHtml(feeLine)}</div>
+    `;
+  }
+
+  function updateSimProductUi() {
+    if (!IS) return;
+    const select = document.getElementById('simProduct');
+    const product = IS.getProduct(select && select.value);
+    const wrappers = {
+      selic: 'simRateSelicWrap',
+      fixed: 'simRatePrefixadoWrap',
+      ipca: 'simRateIpcaWrap',
+      cdi: 'simRateCdiWrap',
+      variable: 'simRateVariableWrap'
+    };
+    Object.entries(wrappers).forEach(([kind, id]) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('hidden', product.rateKind !== kind);
+    });
+    const endLabel = document.getElementById('simEndDateLabel');
+    if (endLabel) endLabel.textContent = product.incomeMonths > 0 ? 'Data de conversão' : 'Data final';
+    const variableFields = document.getElementById('simVariableFields');
+    if (variableFields) variableFields.classList.toggle('hidden', !product.supportsTicker);
+    renderSimProductInfo(product);
+    syncChipSelect(select);
+    const taxSelect = document.getElementById('simTaxKind');
+    if (taxSelect) syncChipSelect(taxSelect);
+    renderSimQuotePanel();
+  }
+
+  function syncSimStateFromForm() {
+    if (!IS) return { ok: false, error: 'Simulador indisponível.' };
+    const productSelect = document.getElementById('simProduct');
+    if (!productSelect) return { ok: false, error: 'Formulário do simulador não encontrado.' };
+    const product = IS.getProduct(productSelect.value);
+    const initialCents = parseSimMoney((document.getElementById('simInitial') || {}).value);
+    if (initialCents === null) return { ok: false, error: 'Informe um valor inicial válido.' };
+    const monthlyCents = parseSimMoney((document.getElementById('simMonthly') || {}).value);
+    if (monthlyCents === null) return { ok: false, error: 'Informe um aporte mensal válido.' };
+    const targetCents = parseSimMoney((document.getElementById('simTarget') || {}).value);
+    if (targetCents === null) return { ok: false, error: 'Informe uma meta válida ou deixe o campo em branco.' };
+    const endDate = ((document.getElementById('simEndDate') || {}).value || '');
+    const todayISO = C.localDateISO(new Date());
+    const months = IS.monthsBetweenDates(todayISO, endDate);
+    updateSimPeriodHint(endDate, months);
+    if (!C.isValidDateISO(endDate) || endDate <= todayISO) {
+      return { ok: false, error: 'Informe uma data futura para a simulação.' };
+    }
+    if (months < 1) return { ok: false, error: 'O prazo precisa ser de pelo menos um mês.' };
+
+    const rateFields = [
+      ['selicAnnual', 'simSelicAnnual', 'a Selic'],
+      ['fixedAnnual', 'simFixedAnnual', 'a taxa prefixada'],
+      ['inflationAnnual', 'simInflationAnnual', 'o IPCA'],
+      ['realAnnual', 'simRealAnnual', 'os juros reais'],
+      ['cdiAnnual', 'simCdiAnnual', 'o CDI'],
+      ['cdiPercent', 'simCdiPercent', 'o percentual do CDI'],
+      ['variableAnnual', 'simVariableAnnual', 'a rentabilidade esperada']
+    ];
+    const rates = {};
+    for (const [key, id, label] of rateFields) {
+      const value = parseSimNumber((document.getElementById(id) || {}).value, null);
+      if (value === null) return { ok: false, error: `Informe ${label} em formato numérico.` };
+      rates[key] = value;
+    }
+    const feeAnnual = parseSimNumber((document.getElementById('simFeeAnnual') || {}).value, null);
+    if (feeAnnual === null || feeAnnual < 0) return { ok: false, error: 'Informe uma custódia válida, maior ou igual a zero.' };
+    const quantity = parseSimQuantity((document.getElementById('simQuantity') || {}).value);
+    if (quantity === null) return { ok: false, error: 'Informe uma quantidade válida.' };
+    const taxSelect = document.getElementById('simTaxKind');
+    const taxKind = taxSelect && IS.getTaxKind(taxSelect.value) ? IS.getTaxKind(taxSelect.value).id : product.taxKind;
+    const ticker = C.normalizeTicker((document.getElementById('simTicker') || {}).value).slice(0, 20);
+
+    const params = {
+      productId: product.id,
+      initialCents,
+      monthlyCents,
+      months,
+      targetCents,
+      ...rates,
+      feeAnnual,
+      taxKind,
+      ticker,
+      quantity
+    };
+    ui.sim = {
+      ...(ui.sim || defaultSimInputs()),
+      ...params,
+      endDate,
+      months
+    };
+    saveSimPrefs();
+    return { ok: true, params, product, months, endDate };
+  }
+
+  function renderSimTargetInfo(params, result) {
+    const box = document.getElementById('simTargetInfo');
+    if (!box) return;
+    if (!params.targetCents) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const required = IS.requiredMonthlyCents(params);
+    const reached = result.netFinalCents >= params.targetCents;
+    const lines = [];
+    lines.push(`<div><strong>Meta de ${C.escapeHtml(C.formatBRL(params.targetCents))}</strong></div>`);
+    lines.push(`<div>Com o aporte atual, o valor final estimado é ${C.escapeHtml(C.formatBRL(result.netFinalCents))}.</div>`);
+    if (reached) {
+      lines.push('<div><strong>A meta é atingida com o aporte atual.</strong></div>');
+    } else if (required === null) {
+      lines.push('<div>Não foi possível calcular o aporte necessário com os dados atuais.</div>');
+    } else if (required === 0) {
+      lines.push('<div>O valor inicial já cobre a meta.</div>');
+    } else {
+      lines.push(`<div>Aporte necessário: <strong>${C.escapeHtml(C.formatBRL(required))} por mês</strong>.</div>`);
+    }
+    lines.push('<div class="page-sub">Mesmo prazo, taxa, custódia e tributação desta simulação.</div>');
+    box.innerHTML = lines.join('');
+    box.classList.remove('hidden');
+  }
+
+  function renderSimIncomeCard(result) {
+    const box = document.getElementById('simIncomeCard');
+    if (!box) return;
+    if (!result.income) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const product = result.product;
+    const paymentLabel = result.income.months === 240 ? '240 parcelas mensais' : `${result.income.months} parcelas mensais`;
+    box.innerHTML = `
+      <div><strong>Renda mensal estimada · ${C.escapeHtml(product.label)}</strong></div>
+      <div>Em valores de hoje: <strong>${C.escapeHtml(C.formatBRL(result.income.realCents))}</strong></div>
+      <div>No início dos recebimentos: <strong>${C.escapeHtml(C.formatBRL(result.income.firstCents))}</strong></div>
+      <div>${C.escapeHtml(paymentLabel)}, corrigidas pela inflação projetada.</div>
+      <div class="page-sub">Renda bruta, sem o IR da fase de recebimento. Estimativa por anuidade real.</div>
+    `;
+    box.classList.remove('hidden');
+  }
+
+  function renderSimComparison(params) {
+    const wrap = document.getElementById('simComparisonWrap');
+    if (!wrap) return;
+    if (!IS) {
+      wrap.innerHTML = '<div class="empty-txt">Simulador indisponível.</div>';
+      return;
+    }
+    const rows = IS.compare(params);
+    const hasTarget = params.targetCents > 0;
+    const headers = [
+      'Produto',
+      'Valor final líquido',
+      'Rendimento líquido',
+      'Renda mensal hoje',
+      ...(hasTarget ? ['Aporte para a meta'] : [])
+    ];
+    const body = rows.map((row) => {
+      const r = row.result;
+      const taxLabel = IS.getTaxKind(r.taxKind).label;
+      const required = row.requiredMonthlyCents;
+      const requiredLabel = !hasTarget
+        ? ''
+        : required === null
+          ? '—'
+          : required === 0
+            ? 'Sem aporte'
+            : `${C.formatBRL(required)}/mês`;
+      const incomeLabel = r.income ? C.formatBRL(r.income.realCents) : '—';
+      return `
+        <tr class="${row.isSelected ? 'is-selected' : ''}">
+          <td>
+            <div class="sim-compare-prod">
+              <strong>${C.escapeHtml(row.product.icon)} ${C.escapeHtml(row.product.label)}</strong>
+              ${row.isSelected ? '<span class="sim-selected-badge">Selecionado</span>' : ''}
+            </div>
+            <div class="sim-compare-sub">${C.escapeHtml(row.product.group)} · ${C.escapeHtml(taxLabel)} · ${C.escapeHtml(simPct(r.netAnnualPct))} a.a.</div>
+            ${row.isSelected ? '' : `<button type="button" class="btn-sm sim-use-btn" data-sim-pick="${C.escapeHtml(row.product.id)}">Usar</button>`}
+          </td>
+          <td>${C.escapeHtml(C.formatBRL(r.netFinalCents))}</td>
+          <td>${C.escapeHtml(C.formatBRL(r.netProfitCents))}</td>
+          <td>${C.escapeHtml(incomeLabel)}</td>
+          ${hasTarget ? `<td>${C.escapeHtml(requiredLabel)}</td>` : ''}
+        </tr>
+      `;
+    }).join('');
+    wrap.innerHTML = `
+      <table class="sim-compare-table">
+        <thead><tr>${headers.map((h) => `<th>${C.escapeHtml(h)}</th>`).join('')}</tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    `;
+  }
+
+  function renderSimulationResults() {
+    const shell = document.getElementById('simResultShell');
+    if (!shell) return;
+    const parsed = syncSimStateFromForm();
+    if (!parsed.ok) {
+      simShowError(parsed.error || 'Não foi possível interpretar os dados.');
+      shell.classList.add('hidden');
+      const targetInfo = document.getElementById('simTargetInfo');
+      if (targetInfo) targetInfo.classList.add('hidden');
+      const incomeCard = document.getElementById('simIncomeCard');
+      if (incomeCard) incomeCard.classList.add('hidden');
+      const comparison = document.getElementById('simComparisonWrap');
+      if (comparison) comparison.innerHTML = '<div class="empty-txt">Corrija os dados acima para comparar os produtos.</div>';
+      return;
+    }
+    simHideError();
+    const result = IS.simulate(parsed.params);
+    shell.classList.remove('hidden');
+    const hero = document.getElementById('simResultValue');
+    if (hero) hero.textContent = C.formatBRL(result.netFinalCents);
+    const sub = document.getElementById('simResultSub');
+    if (sub) {
+      const feeText = result.feeAnnualPct > 0
+        ? `Custódia estimada: ${C.formatBRL(result.feeCostCents)}`
+        : 'Sem custódia/administração';
+      sub.textContent = `Taxa líquida de ${simPct(result.netAnnualPct)} ao ano · Prazo de ${result.months} meses · ${feeText}`;
+    }
+    const invested = document.getElementById('simInvestedTotal');
+    if (invested) invested.textContent = C.formatBRL(result.totalInvestedCents);
+    const profit = document.getElementById('simNetProfit');
+    if (profit) profit.textContent = C.formatBRL(result.netProfitCents);
+    const profitCard = document.getElementById('simProfitCard');
+    if (profitCard) {
+      profitCard.classList.toggle('red', result.netProfitCents < 0);
+      profitCard.classList.toggle('green', result.netProfitCents >= 0);
+    }
+    const tax = document.getElementById('simTaxTotal');
+    if (tax) tax.textContent = C.formatBRL(result.taxCents);
+    const taxLabel = document.getElementById('simTaxLabel');
+    if (taxLabel) {
+      taxLabel.textContent = result.taxKind === 'regressive'
+        ? 'Regressivo por aporte'
+        : result.taxKind === 'exempt'
+          ? 'Isento para este produto'
+          : result.taxKind === 'profit15'
+            ? '15% sobre o lucro'
+            : result.taxKind === 'profit20'
+              ? '20% sobre o lucro'
+              : 'Tributação estimada';
+    }
+    const annual = document.getElementById('simNetAnnual');
+    if (annual) annual.textContent = `${simPct(result.netAnnualPct)} a.a.`;
+    renderSimTargetInfo(parsed.params, result);
+    renderSimIncomeCard(result);
+    renderSimComparison(parsed.params);
+  }
+
+  function renderSimulator() {
+    if (!IS) return;
+    populateSimProducts();
+    if (!ui.simFormReady) {
+      syncSimFormFromState();
+      ui.simFormReady = true;
+    }
+    updateSimProductUi();
+    renderSimulationResults();
+    loadSimulatorQuotes(false);
+    renderSimQuotePanel();
+  }
+
+  function applySimProductDefaults(productId) {
+    if (!IS) return;
+    const product = IS.getProduct(productId);
+    ui.sim = {
+      ...(ui.sim || defaultSimInputs()),
+      ...product.defaults,
+      productId: product.id,
+      feeAnnual: product.feeAnnualPct,
+      taxKind: product.taxKind
+    };
+    ui.simFormReady = true;
+    saveSimPrefs();
+    syncSimFormFromState();
+    renderSimulator();
+  }
+
+  function handleSimProductChange() {
+    if (!IS) return;
+    const select = document.getElementById('simProduct');
+    applySimProductDefaults(IS.getProduct(select && select.value).id);
+  }
+
+  function resetSimulator() {
+    ui.sim = defaultSimInputs();
+    ui.simFormReady = false;
+    saveSimPrefs();
+    simHideError();
+    renderSimulator();
+  }
+
+  function normalizeSimQuote(ticker, quote, fallbackUpdatedAt, fallbackSource) {
+    const tk = C.normalizeTicker(ticker);
+    const rawCents = Number(quote && quote.priceCents);
+    const rawPrice = Number(quote && quote.price);
+    let priceCents = 0;
+    if (rawCents > 0) priceCents = Math.round(rawCents);
+    else if (rawPrice > 0) priceCents = Math.round(rawPrice * 100);
+    if (!tk || !(priceCents > 0)) return null;
+    return {
+      ticker: tk,
+      priceCents,
+      changePct: Number.isFinite(Number(quote.changePct)) ? Number(quote.changePct) : null,
+      updatedAt: String(quote.updatedAt || fallbackUpdatedAt || ''),
+      source: String(quote.source || fallbackSource || '')
+    };
+  }
+
+  function normalizeSimQuoteFromCents(ticker, quote) {
+    const tk = C.normalizeTicker(ticker);
+    const priceCents = Number(quote && quote.priceCents);
+    if (!tk || !(priceCents > 0)) return null;
+    return {
+      ticker: tk,
+      priceCents: Math.round(priceCents),
+      changePct: quote.changePct === null || quote.changePct === undefined || !Number.isFinite(Number(quote.changePct)) ? null : Number(quote.changePct),
+      updatedAt: String(quote.updatedAt || ''),
+      source: String(quote.source || '')
+    };
+  }
+
+  function mergeSimQuoteStore(quotes, options) {
+    const opts = options || {};
+    if (!ui.simQuotes || !ui.simQuotes.quotes) ui.simQuotes = { quotes: {}, updatedAt: '', source: '' };
+    const store = ui.simQuotes;
+    Object.entries(quotes || {}).forEach(([ticker, quote]) => {
+      const q = normalizeSimQuoteFromCents(ticker, quote);
+      if (!q) return;
+      const existing = store.quotes[q.ticker];
+      if (!opts.force && existing && existing.updatedAt && q.updatedAt && q.updatedAt < existing.updatedAt) return;
+      store.quotes[q.ticker] = q;
+    });
+    if (opts.updatedAt) store.updatedAt = opts.updatedAt;
+    if (opts.source) store.source = opts.source;
+    saveSimQuotesCache(store);
+  }
+
+  function mergeSimQuoteStoreFromResponse(quotes, options) {
+    const opts = options || {};
+    const normalized = {};
+    Object.entries(quotes || {}).forEach(([ticker, quote]) => {
+      const q = normalizeSimQuote(ticker, quote, opts.updatedAt || '', opts.source || '');
+      if (q) normalized[q.ticker] = q;
+    });
+    mergeSimQuoteStore(normalized, opts);
+  }
+
+  function getSimQuoteMap() {
+    const map = {};
+    const store = ui.simQuotes || { quotes: {} };
+    Object.entries(store.quotes || {}).forEach(([ticker, quote]) => {
+      const q = normalizeSimQuoteFromCents(ticker, quote);
+      if (q) map[q.ticker] = q;
+    });
+    (state.investments || []).forEach((inv) => {
+      if (!inv || !(Number(inv.quotePriceCents) > 0)) return;
+      const ticker = C.inferTickerFromInvestment(inv);
+      if (!ticker) return;
+      const candidate = {
+        ticker,
+        priceCents: Math.round(Number(inv.quotePriceCents)),
+        changePct: Number.isFinite(Number(inv.quoteChangePct)) ? Number(inv.quoteChangePct) : null,
+        updatedAt: String(inv.quoteUpdatedAt || ''),
+        source: String(inv.quoteSource || '')
+      };
+      const existing = map[ticker];
+      if (!existing) {
+        map[ticker] = candidate;
+      } else if (candidate.updatedAt && (!existing.updatedAt || candidate.updatedAt >= existing.updatedAt)) {
+        map[ticker] = candidate;
+      }
+    });
+    return map;
+  }
+
+  async function fetchQuotesForTickers(tickers) {
+    const list = Array.from(new Set((tickers || []).map((tk) => C.normalizeTicker(tk)).filter(Boolean)));
+    const result = { quotes: {}, sourcesUsed: [] };
+    if (!list.length) return result;
+    const sources = new Set();
+    const cfg = loadCloudConfig();
+    if (cloudConfigValid(cfg)) {
+      try {
+        const res = await fetch(cfg.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'fetchQuotes', token: cfg.token, tickers: list }),
+          redirect: 'follow'
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok && data.quotes && typeof data.quotes === 'object') {
+            Object.entries(data.quotes).forEach(([ticker, quote]) => {
+              const normalized = normalizeSimQuote(ticker, quote, '', 'Google Finance');
+              if (normalized) {
+                result.quotes[normalized.ticker] = { ...quote, source: quote.source || 'Google Finance' };
+                sources.add('Google Finance');
+              }
+            });
+          }
+        }
+      } catch (_) {
+        // Fallback para a lista pública de cotações.
+      }
+    }
+    const missing = list.filter((ticker) => !result.quotes[ticker]);
+    if (missing.length) {
+      try {
+        const res = await fetch(`./data/quotes.json?_t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          const map = (json && json.quotes && typeof json.quotes === 'object') ? json.quotes : {};
+          for (const ticker of missing) {
+            const quote = map[ticker];
+            if (quote && Number(quote.price) > 0) {
+              result.quotes[ticker] = {
+                ...quote,
+                updatedAt: quote.updatedAt || json.updatedAt || new Date().toISOString(),
+                source: quote.source || 'GitHub / Mercado'
+              };
+              sources.add(quote.source || 'GitHub Actions');
+            }
+          }
+        }
+      } catch (_) {
+        // Sem lista local/online.
+      }
+    }
+    result.sourcesUsed = Array.from(sources);
+    return result;
+  }
+
+  async function loadSimulatorQuotes(force) {
+    if (ui.simQuotesLoading) return;
+    if (!force && ui.simQuotesFetched) return;
+    ui.simQuotesLoading = true;
+    const btn = document.getElementById('btnSimRefreshQuotes');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '↻ Atualizando…';
+    }
+    try {
+      const res = await fetch(`./data/quotes.json?_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('quotes');
+      const json = await res.json();
+      const quotes = {};
+      Object.entries((json && json.quotes) || {}).forEach(([ticker, quote]) => {
+        const normalized = normalizeSimQuote(ticker, quote, json.updatedAt || '', 'GitHub Actions');
+        if (normalized) quotes[normalized.ticker] = normalized;
+      });
+      mergeSimQuoteStore(quotes, { updatedAt: json.updatedAt || '', source: 'GitHub Actions' });
+      ui.simQuotesFetched = true;
+      ui.simQuotesError = '';
+    } catch (_) {
+      ui.simQuotesFetched = true;
+      ui.simQuotesError = 'Não foi possível carregar a lista pública de cotações.';
+    } finally {
+      ui.simQuotesLoading = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '↻ Atualizar cotações';
+      }
+      if (ui.tab === 'metas' && ui.goalsSubTab === 'simulador') renderSimQuotePanel();
+    }
+  }
+
+  function renderSimQuotePanel() {
+    const productSelect = document.getElementById('simProduct');
+    if (!IS || !productSelect) return;
+    const product = IS.getProduct(productSelect.value);
+    const variableFields = document.getElementById('simVariableFields');
+    if (variableFields) variableFields.classList.toggle('hidden', !product.supportsTicker);
+    const map = getSimQuoteMap();
+    const tickers = Object.keys(map).sort();
+    const datalist = document.getElementById('simTickerList');
+    if (datalist) {
+      datalist.innerHTML = tickers.map((ticker) => `<option value="${C.escapeHtml(ticker)}"></option>`).join('');
+    }
+    const tickerInput = document.getElementById('simTicker');
+    const quantityInput = document.getElementById('simQuantity');
+    const ticker = tickerInput ? C.normalizeTicker(tickerInput.value) : '';
+    const quantity = quantityInput ? (parseSimQuantity(quantityInput.value) || 0) : 0;
+    const quote = ticker ? map[ticker] : null;
+    const priceEl = document.getElementById('simQuotePrice');
+    const metaEl = document.getElementById('simQuoteMeta');
+    const useBtn = document.getElementById('btnSimUseQuote');
+    const fetchBtn = document.getElementById('btnSimFetchQuote');
+    if (priceEl) priceEl.textContent = quote ? C.formatBRL(quote.priceCents) : '—';
+    if (metaEl) {
+      if (quote) {
+        const parts = [];
+        if (quote.changePct !== null) {
+          const sign = quote.changePct > 0 ? '+' : quote.changePct < 0 ? '−' : '';
+          parts.push(`Variação ${sign}${Math.abs(quote.changePct).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`);
+        }
+        if (quote.updatedAt) {
+          const date = new Date(quote.updatedAt);
+          if (!Number.isNaN(date.getTime())) parts.push(`Atualizada em ${date.toLocaleDateString('pt-BR')}`);
+        }
+        if (quote.source) parts.push(quote.source);
+        if (quantity > 0) parts.push(`Posição: ${quantity.toLocaleString('pt-BR')} × ${C.formatBRL(quote.priceCents)} = ${C.formatBRL(Math.round(quantity * quote.priceCents))}`);
+        metaEl.textContent = parts.join(' · ');
+      } else if (ticker) {
+        metaEl.textContent = `Sem cotação para ${ticker}. Use Buscar cotação ou informe o valor inicial manualmente.${ui.simQuotesError ? ' ' + ui.simQuotesError : ''}`;
+      } else {
+        metaEl.textContent = `Escolha um ticker ou busque uma cotação. A quantidade multiplica a cotação para preencher o valor inicial.${ui.simQuotesError ? ' ' + ui.simQuotesError : ''}`;
+      }
+    }
+    if (useBtn) useBtn.disabled = !quote || !(quantity > 0);
+    if (fetchBtn) {
+      fetchBtn.disabled = ui.simQuoteFetching || !ticker;
+      fetchBtn.textContent = ui.simQuoteFetching ? 'Buscando…' : 'Buscar cotação';
+    }
+  }
+
+  async function handleSimFetchQuote() {
+    if (!IS || ui.simQuoteFetching) return;
+    const tickerInput = document.getElementById('simTicker');
+    const ticker = tickerInput ? C.normalizeTicker(tickerInput.value) : '';
+    if (!ticker) {
+      ui.simQuotesError = 'Informe um ticker para buscar a cotação.';
+      renderSimQuotePanel();
+      return;
+    }
+    ui.simQuoteFetching = true;
+    ui.simQuotesError = '';
+    renderSimQuotePanel();
+    try {
+      const response = await fetchQuotesForTickers([ticker]);
+      const quote = response.quotes[ticker];
+      if (!quote) {
+        ui.simQuotesError = `Cotação não encontrada para ${ticker}.`;
+      } else {
+        mergeSimQuoteStoreFromResponse({ [ticker]: quote }, {
+          updatedAt: quote.updatedAt || '',
+          source: response.sourcesUsed.join(' + ') || 'Google Finance',
+          force: true
+        });
+        ui.sim.ticker = ticker;
+        ui.sim.quantity = parseSimQuantity((document.getElementById('simQuantity') || {}).value) || 0;
+        saveSimPrefs();
+        ui.simQuotesError = '';
+      }
+    } catch (_) {
+      ui.simQuotesError = `Não foi possível buscar a cotação de ${ticker}.`;
+    } finally {
+      ui.simQuoteFetching = false;
+      renderSimQuotePanel();
+      scheduleSimResults(80);
+    }
+  }
+
+  function useSimQuoteValue() {
+    if (!IS) return;
+    const tickerInput = document.getElementById('simTicker');
+    const quantityInput = document.getElementById('simQuantity');
+    const ticker = tickerInput ? C.normalizeTicker(tickerInput.value) : '';
+    const quantity = quantityInput ? parseSimQuantity(quantityInput.value) : 0;
+    const quote = ticker ? getSimQuoteMap()[ticker] : null;
+    if (!quote) {
+      simShowError('Busque uma cotação para o ticker antes de usar o valor.');
+      return;
+    }
+    if (!quantity || quantity <= 0) {
+      simShowError('Informe a quantidade para calcular o valor da posição.');
+      return;
+    }
+    const initialEl = document.getElementById('simInitial');
+    if (initialEl) initialEl.value = simMoneyInputValue(Math.round(quantity * quote.priceCents));
+    simHideError();
+    renderSimQuotePanel();
+    scheduleSimResults(40);
   }
 
   function formatSignedBRL(cents) {
@@ -4601,59 +5461,6 @@
     }
   }
 
-  async function parseAppsScriptResponse(res) {
-    const text = await res.text();
-    const trimmed = String(text || '').trim();
-    if (!trimmed) return { ok: false, nonJson: true, error: 'Resposta vazia do Apps Script.' };
-    if (trimmed.startsWith('<')) {
-      return {
-        ok: false,
-        htmlBlocked: true,
-        error: 'O Google Apps Script retornou uma página HTML em vez de JSON. Confira se a implantação está publicada como "Qualquer pessoa".'
-      };
-    }
-    try {
-      return { ok: true, json: JSON.parse(trimmed) };
-    } catch {
-      return { ok: false, nonJson: true, error: 'Resposta inválida recebida do Apps Script.' };
-    }
-  }
-
-  async function fetchAppsScriptRestore(url, token, preferMethod) {
-    const first = preferMethod === 'GET' ? 'GET' : 'POST';
-    const order = [first, first === 'GET' ? 'POST' : 'GET'];
-    let lastError = 'Erro de conexão ao acessar a planilha.';
-
-    for (const method of order) {
-      try {
-        let res;
-        if (method === 'GET') {
-          const sep = url.includes('?') ? '&' : '?';
-          res = await fetch(`${url}${sep}action=restore&token=${encodeURIComponent(token)}&_t=${Date.now()}`, {
-            method: 'GET',
-            mode: 'cors',
-            redirect: 'follow',
-            cache: 'no-store'
-          });
-        } else {
-          res = await fetch(url, {
-            method: 'POST',
-            mode: 'cors',
-            redirect: 'follow',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'restore', token })
-          });
-        }
-        const parsed = await parseAppsScriptResponse(res);
-        if (parsed.ok && parsed.json) return { ok: true, json: parsed.json };
-        if (parsed.error) lastError = parsed.error;
-      } catch {
-        // tenta o método alternativo no loop
-      }
-    }
-    return { ok: false, error: lastError };
-  }
-
   async function syncScarletFisio(silent) {
     if (!S || ui.fisioSyncing) return { ok: false, changed: false };
     const cfg = loadCloudConfig();
@@ -4722,155 +5529,6 @@
       if (!silent || changed || ui.fisioError) render();
       else if (ui.tab === 'inicio') renderScarletFisioCard();
     }
-  }
-
-  function sourceConfig(prefix, silent) {
-    const cfg = loadCloudConfig();
-    const urlInput = document.getElementById(`${prefix}UrlInput`);
-    const tokenInput = document.getElementById(`${prefix}TokenInput`);
-    const inputUrl = urlInput ? urlInput.value.trim() : '';
-    const inputToken = tokenInput ? tokenInput.value.trim() : '';
-    return {
-      url: ((!silent && inputUrl) || cfg[`${prefix}Url`] || inputUrl || '').trim(),
-      token: ((!silent && inputToken) || cfg[`${prefix}Token`] || inputToken || '').trim()
-    };
-  }
-
-  async function syncMaracajuSource(silent) {
-    const { url: rawUrl, token } = sourceConfig('maracaju', silent);
-    const urlCheck = C.normalizeAppsScriptUrl(rawUrl);
-    const status = document.getElementById('maracajuImportStatus');
-    const btn = document.getElementById('btnPullMaracajuCloud');
-    const show = (msg, isErr) => {
-      if (!status || (silent && !isErr)) return;
-      status.textContent = msg;
-      status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
-    };
-    if (!urlCheck.ok || !token) {
-      if (!silent) show(!urlCheck.ok ? (urlCheck.error || 'Informe a URL do Maracaju.') : 'Informe o Token do Maracaju.', true);
-      return { ok: false, changed: false };
-    }
-    const url = urlCheck.url;
-    const urlInput = document.getElementById('maracajuUrlInput');
-    if (urlInput && urlInput.value.trim() !== url) urlInput.value = url;
-    saveCloudPatch({ maracajuUrl: url, maracajuToken: token });
-    if (!silent) {
-      show('Buscando notas e VA/VR do Maracaju…', false);
-      if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando…'; }
-    }
-    try {
-      const fetchRes = await fetchAppsScriptRestore(url, token, 'POST');
-      if (!fetchRes.ok) {
-        if (!silent) show(fetchRes.error, true);
-        return { ok: false, changed: false };
-      }
-      const json = fetchRes.json;
-      if (!json || json.status !== 'success' || !json.data) {
-        if (!silent) show((json && json.message) || 'Não foi possível ler o backup do Maracaju.', true);
-        return { ok: false, changed: false };
-      }
-      const before = JSON.stringify(state);
-      const merged = C.mergeMaracajuBackupPayload(state, json.data);
-      if (!merged.ok) {
-        if (!silent) show(merged.error, true);
-        return { ok: false, changed: false };
-      }
-      const changed = before !== JSON.stringify(merged.state);
-      state = merged.state;
-      saveCloudPatch({ lastSourceSyncAt: Date.now() });
-      if (changed) {
-        saveState();
-        render();
-      }
-      if (!silent) show(`Maracaju sincronizado: ${merged.addedCount} novas notas, ${merged.totalPurchases} no total e VA/VR atualizado.`, false);
-      return { ok: true, changed };
-    } catch {
-      if (!silent) show('Erro de conexão ao acessar a planilha do Maracaju.', true);
-      return { ok: false, changed: false };
-    } finally {
-      if (!silent && btn) { btn.disabled = false; btn.textContent = 'Sincronizar Maracaju'; }
-    }
-  }
-
-  async function syncFaturasSource(silent) {
-    if (!F) return { ok: false, changed: false };
-    const { url: rawUrl, token } = sourceConfig('faturas', silent);
-    const urlCheck = C.normalizeAppsScriptUrl(rawUrl);
-    const status = document.getElementById('faturasImportStatus');
-    const btn = document.getElementById('btnPullFaturasCloud');
-    const show = (msg, isErr) => {
-      if (!status || (silent && !isErr)) return;
-      status.textContent = msg;
-      status.className = `status-msg ${isErr ? 'err' : 'ok'}`;
-    };
-    if (!urlCheck.ok || !token) {
-      if (!silent) show(!urlCheck.ok ? (urlCheck.error || 'Informe a URL do Faturas.') : 'Informe o Token do Faturas.', true);
-      return { ok: false, changed: false };
-    }
-    const url = urlCheck.url;
-    const urlInput = document.getElementById('faturasUrlInput');
-    if (urlInput && urlInput.value.trim() !== url) urlInput.value = url;
-    saveCloudPatch({ faturasUrl: url, faturasToken: token });
-    if (!silent) {
-      show('Buscando histórico e categorias do Faturas…', false);
-      if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando…'; }
-    }
-    try {
-      const fetchRes = await fetchAppsScriptRestore(url, token, 'GET');
-      if (!fetchRes.ok) {
-        if (!silent) show(fetchRes.error, true);
-        return { ok: false, changed: false };
-      }
-      const json = fetchRes.json;
-      if (!json || !json.ok) {
-        if (!silent) show((json && json.error) || 'Não foi possível ler o backup do Faturas.', true);
-        return { ok: false, changed: false };
-      }
-      const before = JSON.stringify(state);
-      const merged = F.mergeFaturasBackupPayload(state, json);
-      if (!merged.ok) {
-        if (!silent) show(merged.error, true);
-        return { ok: false, changed: false };
-      }
-      const changed = before !== JSON.stringify(merged.state);
-      state = merged.state;
-      saveCloudPatch({ lastSourceSyncAt: Date.now() });
-      if (changed) {
-        saveState();
-        render();
-      }
-      if (!silent) show(`Faturas sincronizado: ${merged.extraCount} compras extras e ${merged.histCount} simulações no histórico.`, false);
-      return { ok: true, changed };
-    } catch {
-      if (!silent) show('Erro de conexão ao acessar a planilha do Faturas.', true);
-      return { ok: false, changed: false };
-    } finally {
-      if (!silent && btn) { btn.disabled = false; btn.textContent = 'Sincronizar Faturas'; }
-    }
-  }
-
-  async function syncAllSources(silent) {
-    const cfg = loadCloudConfig();
-    let changed = false;
-    let ok = true;
-    // Maracaju (VA/VR migrado) e Faturas (arquivado) só sincronizam quando acionados manualmente em Backup,
-    // evitando reimportar itens antigos ou simulados já excluídos ao abrir o app.
-    if (!silent && cfg.maracajuUrl && cfg.maracajuToken) {
-      const r = await syncMaracajuSource(silent);
-      if (!r.ok) ok = false;
-      if (r.changed) changed = true;
-    }
-    if (!silent && cfg.faturasUrl && cfg.faturasToken) {
-      const r = await syncFaturasSource(silent);
-      if (!r.ok) ok = false;
-      if (r.changed) changed = true;
-    }
-    if (S && cfg.fisioUrl && cfg.fisioToken && cfg.fisioAutoSync !== false && !cfg.fisioAuthBlocked) {
-      const r = await syncScarletFisio(silent);
-      if (r && !r.ok) ok = false;
-      if (r && r.changed) changed = true;
-    }
-    return { ok, changed };
   }
 
   async function autoSyncOnOpen() {
@@ -5069,7 +5727,7 @@
     const fab = document.getElementById('btnOpenNewTx');
     if (fab) {
       const fabLabels = {
-        metas: ui.goalsSubTab === 'investimentos' ? 'Novo investimento' : 'Nova meta',
+        metas: 'Novo investimento',
         contas: 'Nova conta',
         beneficios: 'Adicionar nota ou ler QR Code',
         faturas: 'Nova compra no cartão'
@@ -5077,6 +5735,7 @@
       const label = fabLabels[ui.tab] || 'Novo lançamento';
       fab.setAttribute('aria-label', label);
       fab.setAttribute('title', label);
+      fab.classList.toggle('hidden', ui.tab === 'metas' && ui.goalsSubTab !== 'investimentos');
     }
     updatePrivacyButtons();
     syncAllChipSelects();
@@ -7032,7 +7691,6 @@
   function handleFabClick() {
     if (ui.tab === 'metas') {
       if (ui.goalsSubTab === 'investimentos') openInvestmentModal(null);
-      else openGoalModal(null);
       return;
     }
     if (ui.tab === 'contas') {
@@ -7235,7 +7893,7 @@
       switchTab('contas');
       scrollTop();
     } else if (nav === 'metas') {
-      ui.goalsSubTab = 'metas';
+      ui.goalsSubTab = 'simulador';
       saveUiPrefs();
       switchTab('metas');
       scrollTop();
@@ -7255,7 +7913,13 @@
 
   function bindEvents() {
     document.querySelectorAll('.nav-btn[data-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      btn.addEventListener('click', () => {
+        if (btn.dataset.tab === 'metas') {
+          ui.goalsSubTab = 'simulador';
+          saveUiPrefs();
+        }
+        switchTab(btn.dataset.tab);
+      });
     });
 
     // Gesto de carrossel (swipe horizontal no celular) para trocar de aba
@@ -7735,10 +8399,23 @@
       const goalsSubBtn = e.target.closest('[data-goals-subtab]');
       if (goalsSubBtn) {
         const nextSub = goalsSubBtn.dataset.goalsSubtab;
-        if (nextSub === 'metas' || nextSub === 'investimentos') {
+        if (nextSub === 'simulador' || nextSub === 'investimentos') {
           ui.goalsSubTab = nextSub;
           saveUiPrefs();
           render();
+        }
+        return;
+      }
+      const simPick = e.target.closest('[data-sim-pick]');
+      if (simPick) {
+        const picked = IS ? IS.getProduct(simPick.dataset.simPick) : null;
+        if (picked) {
+          const select = document.getElementById('simProduct');
+          if (select) {
+            select.value = picked.id;
+            syncChipSelect(select);
+          }
+          applySimProductDefaults(picked.id);
         }
         return;
       }
@@ -8625,8 +9302,38 @@
       });
     }
 
+    // Simulador de investimentos
+    const simFormCard = document.getElementById('simFormCard');
+    if (simFormCard) {
+      simFormCard.addEventListener('input', (e) => {
+        if (!e.target) return;
+        if (e.target.id === 'simTicker' || e.target.id === 'simQuantity') renderSimQuotePanel();
+        if (e.target.id === 'simEndDate') {
+          const dateValue = e.target.value;
+          updateSimPeriodHint(dateValue, IS ? IS.monthsBetweenDates(C.localDateISO(new Date()), dateValue) : 0);
+        }
+        if (e.target.id !== 'simProduct') scheduleSimResults(140);
+      });
+      simFormCard.addEventListener('change', (e) => {
+        if (!e.target) return;
+        if (e.target.id === 'simProduct') {
+          handleSimProductChange();
+          return;
+        }
+        if (e.target.id === 'simTicker' || e.target.id === 'simQuantity') renderSimQuotePanel();
+        scheduleSimResults(80);
+      });
+    }
+    const simReset = document.getElementById('btnSimReset');
+    if (simReset) simReset.addEventListener('click', () => resetSimulator());
+    const simRefreshQuotes = document.getElementById('btnSimRefreshQuotes');
+    if (simRefreshQuotes) simRefreshQuotes.addEventListener('click', () => loadSimulatorQuotes(true));
+    const simFetchQuote = document.getElementById('btnSimFetchQuote');
+    if (simFetchQuote) simFetchQuote.addEventListener('click', () => handleSimFetchQuote());
+    const simUseQuote = document.getElementById('btnSimUseQuote');
+    if (simUseQuote) simUseQuote.addEventListener('click', () => useSimQuoteValue());
+
     // Modal Meta
-    document.getElementById('btnOpenNewGoal').addEventListener('click', () => openGoalModal(null));
     document.getElementById('btnCloseGoalModal').addEventListener('click', () => document.getElementById('goalModal').classList.add('hidden'));
     document.getElementById('goalModal').addEventListener('click', (e) => {
       if (e.target.id === 'goalModal') document.getElementById('goalModal').classList.add('hidden');
@@ -9218,8 +9925,6 @@
       return null;
     });
     bindCloudFieldPair('fisioUrlInput', 'fisioTokenInput', 'fisioUrl', 'fisioToken', () => ({ fisioAuthBlocked: false }));
-    bindCloudFieldPair('maracajuUrlInput', 'maracajuTokenInput', 'maracajuUrl', 'maracajuToken');
-    bindCloudFieldPair('faturasUrlInput', 'faturasTokenInput', 'faturasUrl', 'faturasToken');
     document.getElementById('fisioAutoSyncCheck').checked = cloudCfg.fisioAutoSync !== false;
     document.getElementById('fisioAutoSyncCheck').addEventListener('change', (e) => {
       saveCloudPatch({ fisioAutoSync: e.target.checked });
@@ -9517,14 +10222,6 @@
       }
     });
 
-    // Sincronizar planilha do Maracaju
-    document.getElementById('btnPullMaracajuCloud').addEventListener('click', async () => {
-      const res = await syncMaracajuSource(false);
-      if (res.ok && res.changed && cloudConfigValid(loadCloudConfig())) {
-        scheduleCloudSync(1200);
-      }
-    });
-
     // Faturas: modal edição/adição, perfil, CSV/OFX, calculadora, combo, categorização, notas e import backup
     if (F) {
       document.getElementById('btnFaturaNewItem').addEventListener('click', () => openFaturaEditModal({ mode: 'new' }));
@@ -9815,12 +10512,6 @@
         renderGastosCategorization(F.ensureFaturasState(state));
       });
 
-      document.getElementById('btnPullFaturasCloud').addEventListener('click', async () => {
-        const res = await syncFaturasSource(false);
-        if (res.ok && res.changed && cloudConfigValid(loadCloudConfig())) {
-          scheduleCloudSync(1200);
-        }
-      });
     }
 
     // Preferências de alerta de contas (In-App + E-mail Apps Script na aba Backup e configurações)
@@ -10172,6 +10863,7 @@
   const gfLink = document.getElementById('googleFontsLink');
   if (gfLink) gfLink.media = 'all';
 
+  populateSimProducts();
   bindEvents();
   applyAppearance();
   applyTabNavigation();
