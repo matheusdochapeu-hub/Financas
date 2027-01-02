@@ -249,7 +249,9 @@
       feeAnnual: product.feeAnnualPct,
       taxKind: product.taxKind,
       ticker: '',
-      quantity: 0
+      quantity: 0,
+      earlyRedemption: false,
+      redemptionDate: ''
     };
   }
 
@@ -351,7 +353,7 @@
     const netReturnPct = totalInvestedCents > 0 ? (netProfitCents / totalInvestedCents) * 100 : 0;
 
     let income = null;
-    if (product.incomeMonths > 0) {
+    if (product.incomeMonths > 0 && !(params && params.earlyRedemption)) {
       const realAnnualPct = rates.realAnnualPct === null ? 7 : rates.realAnnualPct;
       const inflationAnnualPct = rates.inflationAnnualPct === null ? 4 : rates.inflationAnnualPct;
       const realMonthlyRate = monthlyRateFromAnnual(realAnnualPct);

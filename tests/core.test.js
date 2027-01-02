@@ -2135,6 +2135,18 @@ test('Simulador de investimentos: meta, aporte necessário, comparação e renda
   assert.ok(renda.income);
   assert.equal(renda.income.months, 240);
   assert.ok(renda.income.firstCents > renda.income.realCents);
+  const rendaAntecipada = Sim.simulate({
+    productId: 'tesouro-renda',
+    initialCents: 100000,
+    monthlyCents: 0,
+    months: 12,
+    realAnnual: 7,
+    inflationAnnual: 4,
+    feeAnnual: 0,
+    taxKind: 'exempt',
+    earlyRedemption: true
+  });
+  assert.equal(rendaAntecipada.income, null);
   assert.equal(Sim.getProduct('tesouro-educa').incomeMonths, 60);
   assert.equal(Sim.monthsBetweenDates('2027-01-02', '2032-01-02'), 60);
   assert.equal(Sim.monthsBetweenDates('2032-01-02', '2027-01-02'), 0);
@@ -2157,13 +2169,26 @@ test('Simulador de investimentos substitui a sub-aba Metas e usa as cotações e
   assert.match(app, /function fetchQuotesForTickers\(/);
   assert.doesNotMatch(app, /btnOpenNewGoal/);
   assert.match(app, /ui\.goalsSubTab = 'simulador'/);
-  assert.match(sw, /financas-pwa-v59/);
+  assert.match(sw, /financas-pwa-v60/);
   assert.match(sw, /\.\/invest-sim\.js/);
   const investmentsTabPos = html.indexOf('data-goals-subtab="investimentos"');
   const simulatorTabPos = html.indexOf('data-goals-subtab="simulador"');
   assert.ok(investmentsTabPos > 0 && simulatorTabPos > investmentsTabPos, 'Investimentos deve vir antes de Simulação de Investimentos');
   assert.doesNotMatch(html, /Como o cálculo é feito/);
   assert.doesNotMatch(html, /sim-method-card/);
+  assert.match(html, /id="simEarlyRedemption"/);
+  assert.match(html, /id="simRedemptionDate"/);
+  assert.match(html, /id="simMonthsToMaturity"/);
+  assert.match(html, /id="simSavedCard"/);
+  assert.match(html, /id="simChartsCard"/);
+  assert.match(html, /id="simSaveModal"/);
+  assert.match(html, /id="btnSimExportJson"/);
+  assert.match(html, /id="btnSimExportCsv"/);
+  assert.match(html, /connect-src 'self' blob:/);
+  assert.match(app, /function renderSimCharts/);
+  assert.match(app, /function renderSimSaved/);
+  assert.match(app, /function exportSimJson/);
+  assert.match(app, /function exportSimCsv/);
 });
 
 test('Aba Backup renomeada para Configurações e página reorganizada em grupos', () => {
@@ -2188,4 +2213,59 @@ test('Aba Backup renomeada para Configurações e página reorganizada em grupos
   assert.match(html, /id="fisioSyncConfigCard"/);
   assert.match(app, /data-settings-jump/);
   assert.match(app, /settingsHero/);
+});
+
+test('Simulações de investimentos salvas são preservadas e sanitizadas no backup', () => {
+  const st = C.createEmptyState();
+  st.investmentSimulations = [
+    {
+      id: 'sim_tesouro',
+      name: 'Aposentadoria 2055',
+      productId: 'tesouro-prefixado',
+      initialCents: 100000,
+      monthlyCents: 50000,
+      targetCents: 1000000,
+      endDate: '2032-01-02',
+      earlyRedemption: true,
+      redemptionDate: '2029-01-02',
+      selicAnnual: 13.75,
+      cdiAnnual: 13.75,
+      cdiPercent: 120,
+      fixedAnnual: 14.07,
+      realAnnual: 7.15,
+      inflationAnnual: 4,
+      variableAnnual: 12,
+      feeAnnual: 0.2,
+      taxKind: 'regressive',
+      ticker: 'PETR4',
+      quantity: 100,
+      createdAt: 1,
+      updatedAt: 2
+    },
+    {
+      id: 'sim_sem_resgate',
+      name: 'Sem resgate',
+      productId: 'cdb',
+      initialCents: 0,
+      monthlyCents: 0,
+      targetCents: 0,
+      endDate: '2030-01-02',
+      earlyRedemption: true,
+      redemptionDate: '',
+      createdAt: 3,
+      updatedAt: 4
+    }
+  ];
+  const res = C.validateBackupPayload(JSON.stringify(st));
+  assert.equal(res.ok, true);
+  assert.equal(res.state.investmentSimulations.length, 2);
+  assert.equal(res.state.investmentSimulations[0].name, 'Aposentadoria 2055');
+  assert.equal(res.state.investmentSimulations[0].earlyRedemption, true);
+  assert.equal(res.state.investmentSimulations[0].redemptionDate, '2029-01-02');
+  assert.equal(res.state.investmentSimulations[0].endDate, '2032-01-02');
+  assert.equal(res.state.investmentSimulations[1].earlyRedemption, false);
+  assert.equal(res.state.investmentSimulations[1].redemptionDate, '');
+  const noField = C.validateBackupPayload(JSON.stringify({ transactions: [] }));
+  assert.equal(noField.ok, true);
+  assert.deepEqual(noField.state.investmentSimulations, []);
 });

@@ -45,6 +45,12 @@
     { id: 'outro', label: 'Outro', emoji: '📌' }
   ];
 
+  const INVESTMENT_SIM_PRODUCT_IDS = [
+    'tesouro-reserva', 'tesouro-selic', 'tesouro-prefixado', 'tesouro-ipca',
+    'tesouro-educa', 'tesouro-renda', 'cdb', 'lci', 'lca', 'acoes', 'fii',
+    'fundo', 'cripto', 'poupanca', 'outro'
+  ];
+
   const OWNERS = [
     { id: 'casal', label: 'Casal' },
     { id: 'matheus', label: 'Matheus' },
@@ -95,6 +101,7 @@
       budgets: {},
       goals: [],
       investments: [],
+      investmentSimulations: [],
       bills: [],
       billPayments: {},
       monthClosing: {
@@ -2044,6 +2051,73 @@
     return safe;
   }
 
+  function sanitizeInvestmentSimulations(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const validProducts = new Set(INVESTMENT_SIM_PRODUCT_IDS);
+    const validTaxKinds = new Set(['regressive', 'exempt', 'profit15', 'profit20']);
+    const safe = [];
+    const seenIds = new Set();
+    for (const sim of rawList) {
+      if (!sim || typeof sim !== 'object') continue;
+      if (!isValidDateISO(sim.endDate)) continue;
+      const productId = validProducts.has(sim.productId) ? sim.productId : 'outro';
+      const initialCents = Number.isInteger(sim.initialCents) && sim.initialCents >= 0 && sim.initialCents <= MAX_AMOUNT_CENTS
+        ? sim.initialCents
+        : 0;
+      const monthlyCents = Number.isInteger(sim.monthlyCents) && sim.monthlyCents >= 0 && sim.monthlyCents <= MAX_AMOUNT_CENTS
+        ? sim.monthlyCents
+        : 0;
+      const targetCents = Number.isInteger(sim.targetCents) && sim.targetCents >= 0 && sim.targetCents <= MAX_AMOUNT_CENTS
+        ? sim.targetCents
+        : 0;
+      let earlyRedemption = Boolean(sim.earlyRedemption);
+      let redemptionDate = '';
+      if (earlyRedemption && isValidDateISO(sim.redemptionDate) && sim.redemptionDate < sim.endDate) {
+        redemptionDate = sim.redemptionDate;
+      } else if (earlyRedemption) {
+        earlyRedemption = false;
+      }
+      const rateOr = (value, fallback) => {
+        const n = Number(value);
+        return Number.isFinite(n) && n >= -100 && n <= 10000 ? Math.round(n * 10000) / 10000 : fallback;
+      };
+      const feeAnnual = Number(sim.feeAnnual);
+      const quantity = Number(sim.quantity);
+      const ticker = normalizeTicker(sim.ticker);
+      const id = typeof sim.id === 'string' && /^[a-zA-Z0-9_-]{3,64}$/.test(sim.id)
+        ? sim.id
+        : 'sim_' + Math.random().toString(36).slice(2, 10);
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+      safe.push({
+        id,
+        name: String(sim.name || 'Simulação').trim().slice(0, 80) || 'Simulação',
+        productId,
+        initialCents,
+        monthlyCents,
+        targetCents,
+        endDate: sim.endDate,
+        earlyRedemption,
+        redemptionDate,
+        selicAnnual: rateOr(sim.selicAnnual, 0),
+        cdiAnnual: rateOr(sim.cdiAnnual, 0),
+        cdiPercent: rateOr(sim.cdiPercent, 0),
+        fixedAnnual: rateOr(sim.fixedAnnual, 0),
+        realAnnual: rateOr(sim.realAnnual, 0),
+        inflationAnnual: rateOr(sim.inflationAnnual, 0),
+        variableAnnual: rateOr(sim.variableAnnual, 0),
+        feeAnnual: Number.isFinite(feeAnnual) && feeAnnual >= 0 && feeAnnual <= 10000 ? Math.round(feeAnnual * 10000) / 10000 : 0,
+        taxKind: validTaxKinds.has(sim.taxKind) ? sim.taxKind : 'regressive',
+        ticker: ticker ? ticker.slice(0, 20) : '',
+        quantity: Number.isFinite(quantity) && quantity >= 0 && quantity <= 1000000000 ? Math.round(quantity * 100000000) / 100000000 : 0,
+        createdAt: Number.isFinite(sim.createdAt) ? sim.createdAt : Date.now(),
+        updatedAt: Number.isFinite(sim.updatedAt) ? sim.updatedAt : (Number.isFinite(sim.createdAt) ? sim.createdAt : Date.now())
+      });
+      if (safe.length >= 100) break;
+    }
+    return safe;
+  }
+
   function sanitizePurchases(rawList) {
     if (!Array.isArray(rawList)) return [];
     const safe = [];
@@ -2424,6 +2498,7 @@
     state.budgets = sanitizeBudgets(clean.budgets, customCategories);
     state.goals = sanitizeGoals(clean.goals);
     state.investments = sanitizeInvestments(clean.investments);
+    state.investmentSimulations = sanitizeInvestmentSimulations(clean.investmentSimulations);
     state.bills = sanitizeBills(clean.bills, customCategories);
     state.billPayments = sanitizeBillPayments(clean.billPayments);
     state.monthClosing = sanitizeMonthClosing(clean.monthClosing);
@@ -2588,6 +2663,7 @@
     sanitizeCategoryEdits,
     sanitizeDescriptionHistory,
     sanitizeInvestments,
+    sanitizeInvestmentSimulations,
     getCategories,
     setHideValues,
     isHidingValues,

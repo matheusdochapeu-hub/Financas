@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://r.jina.ai; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' blob: https://script.google.com https://script.googleusercontent.com https://r.jina.ai; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="color-scheme" content="light only">
   <meta name="theme-color" content="#B5542E">
@@ -1599,6 +1599,49 @@
     }
     .sim-use-btn { margin-top: 5px; }
     .sim-comparison-note { margin-top: 8px; }
+    .sim-horizon-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: -2px 0 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-soft); font-size: 12px; color: var(--muted); }
+    .sim-horizon-line strong { color: var(--text); font-size: 14px; }
+    .sim-readout { display: flex; align-items: center; min-height: 42px; padding: 9px 11px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line-soft); font-size: 14px; font-weight: 700; color: var(--text); }
+    .sim-early-box { margin: 0 0 10px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--bg); }
+    .sim-early-box .check-row { margin-bottom: 0; }
+    .sim-early-box .seg-row { margin-bottom: 0; }
+    .sim-early-box .page-sub { line-height: 1.4; }
+    .sim-saved-card { margin-top: 4px; }
+    .sim-saved-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .sim-saved-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    .sim-saved-toolbar .status-msg { margin: 0; }
+    .sim-saved-list { display: flex; flex-direction: column; gap: 8px; }
+    .sim-saved-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--bg); }
+    .sim-saved-main { min-width: 0; flex: 1; }
+    .sim-saved-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13.5px; font-weight: 700; color: var(--text); }
+    .sim-saved-meta { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+    .sim-saved-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: var(--yellow-bg); color: var(--yellow-fg); font-size: 10px; font-weight: 700; white-space: nowrap; }
+    .sim-saved-row-actions { display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+    #simSavedEmpty { margin: 4px 0 0; }
+    .sim-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 4px; }
+    .sim-chart-panel { min-width: 0; padding: 12px; border: 1px solid var(--line-soft); border-radius: 14px; background: var(--bg); }
+    .sim-chart-panel-wide { grid-column: 1 / -1; }
+    .sim-chart-title { font-size: 14px; font-weight: 700; color: var(--text); }
+    .sim-chart-sub { margin: 2px 0 10px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+    .sim-chart-bars { display: flex; flex-direction: column; gap: 5px; }
+    .sim-bar-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) 96px; grid-template-areas: "label track value"; align-items: center; gap: 8px; padding: 3px 5px; border-radius: 8px; }
+    .sim-bar-row.selected { background: var(--accent-soft); }
+    .sim-bar-label { grid-area: label; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--text); }
+    .sim-bar-track { grid-area: track; height: 10px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+    .sim-bar-fill { height: 100%; border-radius: 999px; }
+    .sim-bar-value { grid-area: value; text-align: right; white-space: nowrap; font-size: 11.5px; font-weight: 700; color: var(--text); }
+    .sim-chart-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+    .sim-chart-legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+    .sim-chart-legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .sim-chart-empty { padding: 8px 0; font-size: 12px; color: var(--muted); }
+    #simSaveModal .goal-insight { margin-bottom: 10px; }
+    @media (max-width: 760px) {
+      .sim-chart-grid { grid-template-columns: 1fr; }
+      .sim-chart-panel-wide { grid-column: auto; }
+      .sim-bar-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label value" "track track"; gap: 4px 8px; }
+      .sim-saved-row { flex-direction: column; }
+      .sim-saved-row-actions { width: 100%; }
+    }
     #simTargetInfo { border-color: var(--accent); background: var(--accent-soft); }
     #simIncomeCard { border-color: var(--green-fg); background: var(--green-bg); color: var(--green-fg); }
     @media (max-width: 900px) {
@@ -1884,6 +1927,7 @@
             <div class="subtab-actions">
               <h2 class="card-title serif" style="margin:0;">Simulação de investimentos</h2>
               <div class="header-actions">
+                <button type="button" class="btn" id="btnSimSaveTop">Salvar simulação</button>
                 <button type="button" class="btn-ghost" id="btnSimRefreshQuotes">↻ Atualizar cotações</button>
                 <button type="button" class="btn-ghost" id="btnSimReset">Restaurar padrões</button>
               </div>
@@ -1910,7 +1954,7 @@
 
                 <div class="seg-row">
                   <div class="field">
-                    <label for="simEndDate" id="simEndDateLabel">Data final</label>
+                    <label for="simEndDate" id="simEndDateLabel">Vencimento</label>
                     <input id="simEndDate" class="input" type="date">
                   </div>
                   <div class="field">
@@ -1918,7 +1962,30 @@
                     <input id="simTarget" class="input" type="text" inputmode="decimal" placeholder="Opcional" autocomplete="off">
                   </div>
                 </div>
-                <div id="simPeriodHint" class="page-sub" style="margin-top:-4px;margin-bottom:10px;"></div>
+                <div class="sim-horizon-line">
+                  <span>Meses até o vencimento</span>
+                  <strong id="simMonthsToMaturity">—</strong>
+                </div>
+                <div class="sim-early-box">
+                  <label class="check-row" style="margin-bottom:0;">
+                    <input id="simEarlyRedemption" type="checkbox">
+                    <span>Simular resgate antecipado</span>
+                  </label>
+                  <div id="simEarlyFields" class="seg-row hidden" style="margin-top:8px;">
+                    <div class="field" style="margin-bottom:0;">
+                      <label for="simRedemptionDate">Data do resgate</label>
+                      <input id="simRedemptionDate" class="input" type="date">
+                    </div>
+                    <div class="field" style="margin-bottom:0;">
+                      <label>Meses até o resgate</label>
+                      <div id="simMonthsToRedemption" class="sim-readout">—</div>
+                    </div>
+                  </div>
+                  <div id="simEarlyHint" class="page-sub hidden" style="margin:6px 0 0;">
+                    O resgate antecipado usa a mesma taxa do produto. Para simular venda com ágio ou deságio, ajuste a taxa antes de resgatar.
+                  </div>
+                </div>
+                <div id="simPeriodHint" class="page-sub" style="margin:-2px 0 10px;"></div>
 
                 <div id="simRateSelicWrap" class="field">
                   <label for="simSelicAnnual">Selic ao ano</label>
@@ -2033,11 +2100,62 @@
               <div class="card-head">
                 <div>
                   <h2 class="card-title serif">Comparativo entre produtos</h2>
-                  <div class="page-sub">Mesmo valor inicial, aporte, prazo e meta. A linha do produto selecionado usa as taxas editadas.</div>
+                  <div id="simComparisonSubtitle" class="page-sub">Mesmo valor inicial, aporte, prazo e meta. A linha do produto selecionado usa as taxas editadas.</div>
                 </div>
               </div>
               <div id="simComparisonWrap" class="sim-compare-wrap"></div>
               <div class="page-sub sim-comparison-note">Taxas de referência editáveis. Clique em Usar para carregar um produto na simulação.</div>
+            </div>
+
+            <div class="card sim-saved-card" id="simSavedCard">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title serif">Simulações salvas</h2>
+                  <div class="page-sub">Guarde cenários para comparar depois e exporte em JSON ou CSV.</div>
+                </div>
+                <div class="sim-saved-actions">
+                  <button type="button" class="btn-sm" id="btnSimExportJson">Exportar JSON</button>
+                  <button type="button" class="btn-sm" id="btnSimExportCsv">Exportar CSV</button>
+                </div>
+              </div>
+              <div class="sim-saved-toolbar">
+                <button type="button" class="btn" id="btnSimSaveCard">Salvar simulação atual</button>
+                <span id="simSavedStatus" class="status-msg hidden"></span>
+              </div>
+              <div id="simSavedList" class="sim-saved-list"></div>
+              <div id="simSavedEmpty" class="empty-txt">Nenhuma simulação salva ainda. Ajuste a simulação acima e toque em Salvar simulação.</div>
+            </div>
+
+            <div class="card sim-charts-card" id="simChartsCard">
+              <div class="card-head">
+                <div>
+                  <h2 class="card-title serif">Gráficos comparativos</h2>
+                  <div id="simChartsSubtitle" class="page-sub">Valor final líquido, taxa líquida e aporte para a meta.</div>
+                </div>
+              </div>
+              <div class="sim-chart-grid">
+                <div class="sim-chart-panel">
+                  <div class="sim-chart-title">Valor final líquido</div>
+                  <div class="sim-chart-sub">Quanto cada produto entrega no horizonte simulado.</div>
+                  <div id="simChartNetFinal" class="sim-chart-bars"></div>
+                </div>
+                <div class="sim-chart-panel">
+                  <div class="sim-chart-title">Taxa líquida ao ano</div>
+                  <div class="sim-chart-sub">Rentabilidade anual após IR e custódia.</div>
+                  <div id="simChartNetAnnual" class="sim-chart-bars"></div>
+                </div>
+                <div class="sim-chart-panel sim-chart-panel-wide hidden" id="simChartRequiredPanel">
+                  <div class="sim-chart-title">Aporte mensal para a meta</div>
+                  <div class="sim-chart-sub">Quanto seria necessário guardar por mês em cada produto.</div>
+                  <div id="simChartRequired" class="sim-chart-bars"></div>
+                </div>
+              </div>
+              <div class="sim-chart-legend" aria-label="Legenda dos grupos">
+                <span class="sim-chart-legend-item"><span class="sim-chart-legend-dot" style="background:#C58B2E;"></span>Tesouro Direto</span>
+                <span class="sim-chart-legend-item"><span class="sim-chart-legend-dot" style="background:#3E7CB1;"></span>Renda Fixa</span>
+                <span class="sim-chart-legend-item"><span class="sim-chart-legend-dot" style="background:#2E7D5B;"></span>Renda Variável</span>
+                <span class="sim-chart-legend-item"><span class="sim-chart-legend-dot" style="background:#8C7B6A;"></span>Outros</span>
+              </div>
             </div>
           </div>
 
@@ -3050,6 +3168,25 @@
         </div>
         <div id="goalFormError" class="status-msg err hidden"></div>
         <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar meta</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Salvar simulação -->
+  <div id="simSaveModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="simSaveModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="simSaveModalTitle" class="card-title serif">Salvar simulação</h2>
+        <button type="button" class="btn-sm" id="btnCloseSimSave">Fechar</button>
+      </div>
+      <form id="simSaveForm" novalidate>
+        <div class="field">
+          <label for="simSaveName">Nome da simulação</label>
+          <input id="simSaveName" class="input" type="text" maxlength="80" placeholder="Ex.: Aposentadoria 2055, Casamento 2028" required>
+        </div>
+        <div id="simSaveSummary" class="goal-insight"></div>
+        <div id="simSaveError" class="status-msg err hidden"></div>
+        <button type="submit" class="btn" style="width:100%;margin-top:8px;">Salvar simulação</button>
       </form>
     </div>
   </div>
